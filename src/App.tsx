@@ -2123,18 +2123,6 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       setLastSavedAt(remote.lastSavedAt);
     }
   });
-  const joinedWorkspaceRefreshFailed = useJoinedWorkspaceRefresh({
-    repository: cloudRepositoryRef.current,
-    scope: `${authenticatedUser?.id ?? ''}:${activeLibraryId ?? ''}`,
-    enabled: isCloudMode && !usingStartupCache && !isTeamWorkspace && !isLoadingCloudWorkspace && !isSwitchingLibrary,
-    // Editors keep unsubmitted shared settings locally; checking access should
-    // continue while a form is open. Only pause during mutations and drags.
-    paused: activeCloudMutationCount > 0 || syncStatus === 'syncing' || Boolean(draggingSetlistSongId)
-      || Boolean(leavingSharedSetlistId) || Boolean(leavingSharedProjectId),
-    joinedSetlists,
-    joinedProjects,
-    onUpdate: (workspace) => applyJoinedWorkspace(workspace)
-  });
   const teamLibraryReloadIsUnsafe = libraryIsDirty || isPreviewEditingActive;
   const teamLibraryReloadIsUnsafeRef = useRef(teamLibraryReloadIsUnsafe);
   teamLibraryReloadIsUnsafeRef.current = teamLibraryReloadIsUnsafe;
@@ -2351,6 +2339,21 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   const canArrangeJoinedSetlist = !usingStartupCache && isJoinedSetlist && !isArchivedJoinedSetlist && (
     (selectedSetlist as JoinedSetlist).role === 'manager' || selectedSetlistJoinedProject?.role === 'manager'
   );
+  const editingJoinedSongInformation = isSetlistMode && canArrangeJoinedSetlist
+    && previewMetaEditTarget?.field === 'metadata';
+  const joinedWorkspaceRefreshFailed = useJoinedWorkspaceRefresh({
+    repository: cloudRepositoryRef.current,
+    scope: `${authenticatedUser?.id ?? ''}:${activeLibraryId ?? ''}`,
+    enabled: isCloudMode && !usingStartupCache && !isTeamWorkspace && !isLoadingCloudWorkspace && !isSwitchingLibrary,
+    // Shared song information keeps its draft inside the editor. Poll access
+    // there while preserving the normal preview protection for owned edits.
+    paused: Boolean(previewEditSession) || (Boolean(previewMetaEditTarget) && !editingJoinedSongInformation)
+      || activeCloudMutationCount > 0 || syncStatus === 'syncing' || Boolean(draggingSetlistSongId)
+      || Boolean(leavingSharedSetlistId) || Boolean(leavingSharedProjectId),
+    joinedSetlists,
+    joinedProjects,
+    onUpdate: (workspace) => applyJoinedWorkspace(workspace)
+  });
   const canEditSelectedSetlistKey = canEditSelectedSetlist || canArrangeJoinedSetlist;
   const canEditSelectedSetlistTempo = canEditSelectedSetlistContent || canArrangeJoinedSetlist;
   const canReorderSelectedSetlist = canEditSelectedSetlist || canArrangeJoinedSetlist;
