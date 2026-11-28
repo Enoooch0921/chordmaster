@@ -9,6 +9,7 @@ import type { LibraryRole, WorkspaceSnapshot } from './types';
 
 const state = vi.hoisted(() => ({ kind: 'personal', role: 'owner' as LibraryRole,
   leaveSetlist: vi.fn(), leaveProject: vi.fn(),
+  joinedRefreshPaused: false, loadJoined: vi.fn(),
   onSharedUpdate: null as ((workspace: JoinedWorkspace) => void) | null,
   reorder: vi.fn(), setRole: vi.fn(), setKey: vi.fn(), saveSettings: vi.fn(), create: vi.fn(), saveSong: vi.fn(), saveSetlist: vi.fn(), saveProject: vi.fn(), status: vi.fn() }));
 let fixture: WorkspaceSnapshot;
@@ -19,7 +20,7 @@ vi.mock('./lib/repository', () => ({ createCloudRepository: () => ({
   listLibraries: async () => [{ id: 'library', name: '測試工作區', kind: state.kind, role: state.role, ownerUserId: 'user', createdAt: '', updatedAt: '' }],
   setActiveLibrary: vi.fn(), loadLibraryWorkspace: async () => fixture,
   createShareLink: state.create, saveSong: state.saveSong, saveSetlist: state.saveSetlist, saveProject: state.saveProject,
-  loadJoinedWorkspace: async () => fixture, applyWorkspaceHistory: state.reorder,
+  loadJoinedWorkspace: state.loadJoined, applyWorkspaceHistory: state.reorder,
   leaveSharedSetlist: state.leaveSetlist, leaveSharedProject: state.leaveProject,
   setSetlistMemberRole: state.setRole, setProjectSetlistSongKey: state.setKey,
   saveSharedSetlistSongSettings: state.saveSettings,
@@ -29,8 +30,9 @@ vi.mock('./lib/repository', () => ({ createCloudRepository: () => ({
 }) }));
 vi.mock('./hooks/useLibraryWorkspaceRefresh', () => ({ useLibraryWorkspaceRefresh: () => false }));
 vi.mock('./hooks/useJoinedWorkspaceRefresh', () => ({
-  useJoinedWorkspaceRefresh: ({ onUpdate }: { onUpdate: (workspace: JoinedWorkspace) => void }) => {
+  useJoinedWorkspaceRefresh: ({ onUpdate, paused }: { onUpdate: (workspace: JoinedWorkspace) => void; paused: boolean }) => {
     state.onSharedUpdate = onUpdate;
+    state.joinedRefreshPaused = paused;
     return false;
   }
 }));
@@ -50,6 +52,7 @@ beforeAll(() => {
 });
 beforeEach(() => {
   localStorage.clear(); vi.clearAllMocks(); state.kind = 'personal'; state.role = 'owner';
+  state.loadJoined.mockImplementation(async () => fixture);
   state.leaveSetlist.mockResolvedValue(undefined); state.leaveProject.mockResolvedValue(undefined);
   state.create.mockResolvedValue('target-token'); state.saveSong.mockResolvedValue(undefined);
   state.saveSetlist.mockResolvedValue(undefined); state.saveProject.mockResolvedValue(undefined);
@@ -320,6 +323,14 @@ it('reorders a directly joined setlist and undoes it without writing to the pers
   await waitFor(() => expect(order()).toEqual(['first-entry', 'other-entry']));
   expect(state.reorder.mock.calls.map(call => call[1])).toEqual(['redo', 'undo']);
   expect(state.saveSetlist).not.toHaveBeenCalled();
+  await waitFor(() => expect(screen.getByRole('button', { name: '重做 (Shift+Cmd/Ctrl+Z)' })).toBeEnabled());
+  act(() => state.onSharedUpdate?.({
+    ...fixture, joinedSetlists: fixture.joinedSetlists.map(list => ({ ...list, role: 'viewer' }))
+  }));
+  const redo = screen.queryByRole('button', { name: '重做 (Shift+Cmd/Ctrl+Z)' });
+  expect(!redo || (redo as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.keyDown(window, { key: 'z', ctrlKey: true, shiftKey: true });
+  expect(state.reorder).toHaveBeenCalledTimes(2);
 });
 
 
@@ -382,4 +393,59 @@ it('returns to the list when a refresh removes all access to the currently open 
   expect(screen.queryByRole('button', { name: '歌單操作' })).toBeNull();
   expect(screen.queryByRole('heading', { name: '歌單1' })).toBeNull();
   await screen.findByRole('button', { name: '歌單2的歌單操作' });
+});
+
+it('continues to check access with song information open and closes the editor after a downgrade', async () => {
+  setUpOverlappingSharedGrants();
+  mount();
+  const settings = await screen.findByRole('combobox', { name: '歌曲設定' });
+  fireEvent.change(settings, { target: { value: 'info' } });
+  const info = await screen.findByRole('dialog', { name: '歌曲資訊' });
+  fireEvent.change(within(info).getByDisplayValue('測試歌曲'), { target: { value: '尚未儲存' } });
+  expect(state.joinedRefreshPaused).toBe(false);
+
+  fixture = { ...fixture, joinedSetlists: fixture.joinedSetlists.map(list => ({ ...list, role: 'viewer' })) };
+  act(() => state.onSharedUpdate?.(fixture));
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '歌曲資訊' })).toBeNull());
+  expect(screen.queryByRole('combobox', { name: '歌曲設定' })).toBeNull();
+  expect((await screen.findAllByRole('button', { name: 'Key C' })).every(button => (button as HTMLButtonElement).disabled)).toBe(true);
+  expect(state.saveSettings).not.toHaveBeenCalled();
+  expect(state.setKey).not.toHaveBeenCalled();
+  expect(loadNavigationLocation(navigationKey())).toMatchObject({ view: 'detail', setlistId: 'first', songId: 'first-entry' });
+});
+
+it('refreshes access right away when an open BPM editor is denied before the next poll', async () => {
+  setUpOverlappingSharedGrants();
+  state.saveSettings.mockRejectedValueOnce({ code: '42501', message: 'Access denied' });
+  mount();
+  const row = await waitFor(() => {
+    const element = document.querySelector<HTMLElement>('[data-setlist-song-id="first-entry"]');
+    expect(element).toBeInTheDocument();
+    return element!;
+  });
+  fireEvent.click(within(row).getByRole('button', { name: '速度 未設定 BPM' }));
+  const panel = await screen.findByRole('dialog', { name: '調整速度' });
+  fireEvent.change(within(panel).getByRole('textbox', { name: '速度 BPM' }), { target: { value: '108' } });
+  fixture = { ...fixture, joinedSetlists: [], joinedProjects: [] };
+  fireEvent.click(within(panel).getByRole('button', { name: '套用' }));
+  await waitFor(() => expect(state.loadJoined).toHaveBeenCalled());
+  expect(state.saveSettings).toHaveBeenCalledWith('first', 'first-entry', { tempo: 108 });
+  await waitFor(() => expect(loadNavigationLocation(navigationKey())).toMatchObject({ view: 'list', setlistId: null }));
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '調整速度' })).toBeNull());
+  expect(state.saveSetlist).not.toHaveBeenCalled();
+});
+
+it('closes the song-map draft on downgrade and does not reopen it if access is restored', async () => {
+  setUpOverlappingSharedGrants();
+  const original = fixture;
+  mount();
+  fireEvent.change(await screen.findByRole('combobox', { name: '歌曲設定' }), { target: { value: 'map' } });
+  const map = await screen.findByRole('dialog', { name: '本場曲序' });
+  fireEvent.click(within(map).getByRole('button', { name: '增加遍數' }));
+  act(() => state.onSharedUpdate?.({ ...original, joinedSetlists: [] }));
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '本場曲序' })).toBeNull());
+  act(() => state.onSharedUpdate?.(original));
+  await screen.findByRole('combobox', { name: '歌曲設定' });
+  expect(screen.queryByRole('dialog', { name: '本場曲序' })).toBeNull();
+  expect(state.saveSettings).not.toHaveBeenCalled();
 });

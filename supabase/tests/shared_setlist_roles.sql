@@ -83,6 +83,11 @@ select set_config('request.jwt.claim.sub','11000000-0000-4000-8000-000000000002'
 select pg_temp.check_denied($q$select public.set_project_setlist_song_key('a','D')$q$);
 select pg_temp.check_denied($q$select public.reorder_workspace_setlist('direct','["a","b"]','["b","a"]')$q$);
 select pg_temp.check_denied($q$select public.save_shared_setlist_song_settings('direct','a','{"title":"After demotion"}')$q$);
+select pg_temp.check_denied($q$select public.save_shared_setlist_song_settings('direct','a','{"tempo":135,"setlistSongMap":[{"label":"Intro","repeats":1}]}')$q$);
+select pg_temp.check_denied($q$select public.patch_workspace_history('role-lib','[{"resource":"order","id":"direct","before":{"ids":["a","b"]},"after":{"ids":["b","a"]}}]')$q$);
+select pg_temp.check_value(public.get_joined_setlists()#>'{0,songs,0}' @> '{"overrideKey":"G","songData":{"title":"Copy","tempo":100}}',
+  'Key, BPM and metadata remain at their last authorized values');
+select pg_temp.check_value(public.get_joined_setlists()#>>'{0,songs,0,id}'='a','stale order and history leave the order unchanged');
 
 reset role;
 select set_config('request.jwt.claim.sub','',true);
@@ -104,6 +109,14 @@ select pg_temp.check_denied($q$select public.set_project_member_role('project',a
 select pg_temp.check_denied($q$select public.remove_shared_member('project','project',auth.uid())$q$);
 select set_config('request.jwt.claim.sub','11000000-0000-4000-8000-000000000001',true);
 select pg_temp.check_value(public.get_setlist_share_status('direct')#>>'{participants,0,inheritsProjectManager}'='true','direct viewer also inherits project grant');
+select public.set_project_member_role('project','11000000-0000-4000-8000-000000000002','viewer');
+select set_config('request.jwt.claim.sub','11000000-0000-4000-8000-000000000002',true);
+select pg_temp.check_denied($q$select public.set_project_setlist_song_key('a','F')$q$);
+select pg_temp.check_denied($q$select public.save_shared_setlist_song_settings('sibling','c','{"tempo":125}')$q$);
+select pg_temp.check_denied($q$select public.patch_workspace_history('role-lib','[{"resource":"order","id":"direct","before":{"ids":["b","a"]},"after":{"ids":["a","b"]}}]')$q$);
+select pg_temp.check_denied($q$select public.reorder_project_setlist('direct','["a","b"]')$q$);
+select set_config('request.jwt.claim.sub','11000000-0000-4000-8000-000000000001',true);
+select public.set_project_member_role('project','11000000-0000-4000-8000-000000000002','manager');
 select pg_temp.check_value(not has_function_privilege('anon','public.set_setlist_member_role(text,uuid,text)','execute'),'anonymous role changes unavailable');
 select pg_temp.check_value(not has_function_privilege('anon','public.save_shared_setlist_song_settings(text,text,jsonb)','execute'),'anonymous song settings unavailable');
 
@@ -134,6 +147,9 @@ select public.remove_shared_member('project','project','11000000-0000-4000-8000-
 select pg_temp.check_value(public.get_project_share_status('project')#>>'{participantCount}'='0','owner can remove project member');
 
 select set_config('request.jwt.claim.sub','11000000-0000-4000-8000-000000000002',true);
+select pg_temp.check_denied($q$select public.set_project_setlist_song_key('c','F')$q$);
+select pg_temp.check_denied($q$select public.save_shared_setlist_song_settings('sibling','c','{"tempo":125}')$q$);
+select pg_temp.check_denied($q$select public.reorder_workspace_setlist('sibling','["c"]','["c"]')$q$);
 update public.user_setlist_capo_overrides set capo=5 where setlist_song_id='c';
 select pg_temp.check_value((select capo from public.user_setlist_capo_overrides where setlist_song_id='c')=4,
   'a former member cannot update the saved Capo for a project entry they no longer see');
@@ -146,7 +162,8 @@ select set_config('request.jwt.claim.sub','',true);
 insert into public.libraries(id,name,kind,owner_user_id) values
  ('role-team','Team','team','11000000-0000-4000-8000-000000000001');
 insert into public.library_members(library_id,user_id,role) values
- ('role-team','11000000-0000-4000-8000-000000000002','setlist_manager');
+ ('role-team','11000000-0000-4000-8000-000000000001','owner'),
+ ('role-team','11000000-0000-4000-8000-000000000002','setlist_manager') on conflict do nothing;
 insert into public.projects(id,library_id,name,created_by,updated_by) values
  ('team-project','role-team','Team project','11000000-0000-4000-8000-000000000002','11000000-0000-4000-8000-000000000002');
 insert into public.setlists(id,library_id,name,display_mode,created_by,updated_by) values
@@ -164,6 +181,30 @@ select pg_temp.check_denied($q$select public.revoke_project_sharing('team-projec
 select pg_temp.check_value(public.save_shared_setlist_song_settings('team-list','team-entry','{"title":"Service copy"}') @> '{"title":"Service copy","sections":[]}', 'a team arranger with a separate shared grant can update service settings');
 reset role;
 select pg_temp.check_value((select override_json from public.setlist_songs where id='team-entry') = '{"overrideKey":"C","songData":{"title":"Service copy","sections":[]}}', 'the team trigger preserves the key and removes the patch assertion');
+-- The team workspace save path also rechecks access after role changes.
+set local role authenticated;
+select set_config('request.jwt.claim.sub','11000000-0000-4000-8000-000000000001',true);
+select public.remove_shared_member('setlist','team-list','11000000-0000-4000-8000-000000000002');
+select public.update_team_member_role('role-team','11000000-0000-4000-8000-000000000002','admin');
+select set_config('request.jwt.claim.sub','11000000-0000-4000-8000-000000000002',true);
+select pg_temp.check_value(public.can_write_setlist('team-list'),'administrator can edit the team setlist');
+update public.setlist_songs set override_json=override_json||'{"overrideKey":"A"}' where id='team-entry';
+
+select set_config('request.jwt.claim.sub','11000000-0000-4000-8000-000000000001',true);
+select public.update_team_member_role('role-team','11000000-0000-4000-8000-000000000002','viewer');
+select set_config('request.jwt.claim.sub','11000000-0000-4000-8000-000000000002',true);
+select pg_temp.check_denied($q$select public.reorder_workspace_setlist('team-list','["team-entry"]','["team-entry"]')$q$);
+update public.setlist_songs set override_json=override_json||'{"overrideKey":"B"}' where id='team-entry';
+select pg_temp.check_value((select override_json->>'overrideKey' from public.setlist_songs where id='team-entry')='A',
+  'team viewer cannot save an old arrangement edit');
+select set_config('request.jwt.claim.sub','11000000-0000-4000-8000-000000000001',true);
+select public.remove_team_member('role-team','11000000-0000-4000-8000-000000000002');
+select set_config('request.jwt.claim.sub','11000000-0000-4000-8000-000000000002',true);
+select pg_temp.check_denied($q$select public.reorder_workspace_setlist('team-list','["team-entry"]','["team-entry"]')$q$);
+update public.setlist_songs set override_json=override_json||'{"overrideKey":"E"}' where id='team-entry';
+reset role;
+select pg_temp.check_value((select override_json->>'overrideKey' from public.setlist_songs where id='team-entry')='A',
+  'removed team member cannot overwrite the arrangement');
 select pg_temp.check_value(bool_and(
   has_function_privilege('authenticated', rpc, 'execute')
   and not has_function_privilege('anon', rpc, 'execute')

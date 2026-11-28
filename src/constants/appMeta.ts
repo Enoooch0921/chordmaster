@@ -95,6 +95,16 @@ const localizedMeta: Record<AppLanguage, {
       {
         version: APP_VERSION,
         date: '2026-11-29',
+        title: 'Shared setlist editing after access changes',
+        bullets: [
+          'An open shared song editor continues to check access. Viewers return to the chart and members who lose all access return to the list.',
+          'Shared song information, tempo, key, map and ordering cannot be saved after a concurrent downgrade or removal commits.',
+          'Undo and redo respect current shared-setlist access. A denied write refreshes access right away.'
+        ]
+      },
+      {
+        version: '0.12.76',
+        date: '2026-11-29',
         title: 'Leaving shared setlists and projects',
         bullets: [
           'Leave a direct setlist grant or a project grant separately. Stay on the same song while another grant still allows access.',
@@ -1468,6 +1478,16 @@ const localizedMeta: Record<AppLanguage, {
     changelogEntries: [
       {
         version: APP_VERSION,
+        date: '2026-11-29',
+        title: '共享歌單編輯權限更新',
+        bullets: [
+          '共享歌單的歌曲設定開著時也會檢查權限。降為檢視者後關閉編輯器，已移除且無其他授權時回到歌單列表。',
+          '降權或移除與儲存同時發生時，由資料庫依交易順序決定。權限先撤回，歌曲資訊、BPM、Key、曲序及排序變更就不會寫入。',
+          '無編輯權的共享歌單排序無法再復原或重做。若儲存因權限變動被拒，會重新載入最新權限。'
+        ]
+      },
+      {
+        version: '0.12.76',
         date: '2026-11-29',
         title: '退出共享歌單與專案',
         bullets: [

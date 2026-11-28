@@ -36,6 +36,7 @@ async function writeHistory(key: string, state: WorkspaceHistoryState) {
 interface Options {
   scope: string;
   enabled: boolean;
+  canApply?: (entry: WorkspaceHistoryEntry) => boolean;
   apply: (entry: WorkspaceHistoryEntry, direction: 'undo' | 'redo') => Promise<WorkspaceHistoryEntry>;
   onError: (error: unknown) => void;
   onComplete: (entry: WorkspaceHistoryEntry, direction: 'undo' | 'redo') => void;
@@ -81,7 +82,7 @@ export function useWorkspaceHistory(options: Options) {
       if(!current.ready)await current.loading;
       if(context.current!==current||current.scope!==latest.current.scope||!latest.current.enabled)return;
       const entry = direction === 'undo' ? current.state.past.at(-1) : current.state.future[0];
-      if (!entry || (expectedId && entry.id !== expectedId)) return;
+      if (!entry || (expectedId && entry.id !== expectedId) || latest.current.canApply?.(entry) === false) return;
       const applied = await latest.current.apply(structuredClone(entry), direction);
       if (context.current !== current || latest.current.scope !== current.scope) return;
       current.state = direction === 'undo'
@@ -102,10 +103,11 @@ export function useWorkspaceHistory(options: Options) {
   };
   const current = context.current;
   const ready = current.ready && current.scope === options.scope;
+  const undoEntry = ready ? current.state.past.at(-1) : undefined;
+  const redoEntry = ready ? current.state.future[0] : undefined;
   return { record, clear, undo: (expectedId?:string) => run('undo',expectedId), redo: () => run('redo'), ready, busy: current.scope===options.scope && current.busy,
     getUndoEntry: () => context.current.state.past.at(-1),
-    canUndo: ready && !current.busy && options.enabled && current.state.past.length > 0,
-    canRedo: ready && !current.busy && options.enabled && current.state.future.length > 0,
-    undoEntry: ready ? current.state.past.at(-1) : undefined,
-    redoEntry: ready ? current.state.future[0] : undefined };
+    canUndo: Boolean(undoEntry && !current.busy && options.enabled && options.canApply?.(undoEntry) !== false),
+    canRedo: Boolean(redoEntry && !current.busy && options.enabled && options.canApply?.(redoEntry) !== false),
+    undoEntry, redoEntry };
 }

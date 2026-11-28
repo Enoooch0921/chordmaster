@@ -85,7 +85,7 @@ import { invitationTarget } from './lib/invitationJourney';
 import TeamDraftRecovery from './components/TeamDraftRecovery';
 import { useTeamWorkspaceDraft } from './hooks/useTeamWorkspaceDraft';
 import { useJoinedWorkspaceRefresh } from './hooks/useJoinedWorkspaceRefresh';
-import type { JoinedWorkspace } from './lib/joinedWorkspaceRefresh';
+import { getJoinedSetlistAccess, isSetlistWritePermissionError, type JoinedWorkspace } from './lib/joinedWorkspaceRefresh';
 import { useBackendConnection } from './hooks/useBackendConnection';
 import { useLibraryWorkspaceRefresh } from './hooks/useLibraryWorkspaceRefresh';
 import { useStableEvent } from './hooks/useStableEvent';
@@ -2127,8 +2127,9 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     repository: cloudRepositoryRef.current,
     scope: `${authenticatedUser?.id ?? ''}:${activeLibraryId ?? ''}`,
     enabled: isCloudMode && !usingStartupCache && !isTeamWorkspace && !isLoadingCloudWorkspace && !isSwitchingLibrary,
-    paused: isPreviewEditingActive || activeCloudMutationCount > 0 || syncStatus === 'syncing'
-      || Boolean(previewEditSession?.dirty) || Boolean(draggingSetlistSongId)
+    // Editors keep unsubmitted shared settings locally; checking access should
+    // continue while a form is open. Only pause during mutations and drags.
+    paused: activeCloudMutationCount > 0 || syncStatus === 'syncing' || Boolean(draggingSetlistSongId)
       || Boolean(leavingSharedSetlistId) || Boolean(leavingSharedProjectId),
     joinedSetlists,
     joinedProjects,
@@ -3171,9 +3172,19 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     }
 
     // A direct grant and a project grant can be removed independently.
-    if (!isJoinedSetlist || selectedSetlist.id !== selectedSetlistId
-      || nextSetlists.some(setlist => setlist.id === selectedSetlistId)
-      || nextProjects.some(project => project.setlists.some(setlist => setlist.id === selectedSetlistId))) return;
+    if (!isJoinedSetlist || selectedSetlist.id !== selectedSetlistId) return;
+    const access = getJoinedSetlistAccess(selectedSetlist.id, {
+      joinedSetlists: nextSetlists, joinedProjects: nextProjects
+    });
+    if (isSetlistMode && !access.editable && canArrangeJoinedSetlist) {
+      setPreviewMetaEditTarget(null);
+      setIsSetlistSongSortMode(false);
+      toast.info(access.readable
+        ? (language === 'zh' ? '這份共享歌單目前僅供檢視。尚未送出的編輯未儲存。' : 'This shared setlist is now read-only. Unsubmitted edits were not saved.')
+        : (language === 'zh' ? '你已無法存取這份共享歌單。' : 'You no longer have access to this shared setlist.'),
+      { id: 'shared-setlist-access' });
+    }
+    if (access.readable) return;
 
     setAllowDefaultSetlistSelection(false);
     setSelectedSetlistId(null);
@@ -3666,8 +3677,32 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     joinedHistoryWork.current = { scope: historyScope, pending: 0, queue: Promise.resolve() };
     setHistoryForwardBusy(false);
   }, [historyScope]);
+  const joinedWriteDeniedMessage = language === 'zh'
+    ? '共享歌單的編輯權限已變更，這次修改未儲存。' : 'Editing access changed. This edit was not saved.';
+  const refreshJoinedAfterDeniedWrite = useStableEvent(async (
+    repository: ReturnType<typeof createCloudRepository>, scope: string
+  ) => {
+    const ownsScope = () => cloudRepositoryRef.current === repository && historyLive.current.scope === scope;
+    if (!ownsScope()) return;
+    toast.error(joinedWriteDeniedMessage, { id: 'shared-setlist-access' });
+    try {
+      const fresh = await repository.loadJoinedWorkspace();
+      if (ownsScope()) applyJoinedWorkspace(fresh);
+    } catch {
+      // Keep the permission error visible. Normal polling will retry the read.
+    }
+  });
+  const joinedOrderHistoryId = (entry: WorkspaceHistoryEntry, owned: Setlist[]) => {
+    const [change] = entry.changes;
+    return entry.changes.length === 1 && change.resource === 'setlist' && change.order
+      && !owned.some(list => list.id === change.id) ? change.id : null;
+  };
   const globalHistory = useWorkspaceHistory({
     scope: historyScope,
+    canApply: (entry) => {
+      const id = joinedOrderHistoryId(entry, setlists);
+      return !id || getJoinedSetlistAccess(id, { joinedSetlists, joinedProjects }).editable;
+    },
     enabled: navigationMemoryReady && !usingStartupCache && !isSwitchingLibrary && !isLoadingCloudWorkspace,
     apply: async (entry, direction) => {
       const repository = cloudRepositoryRef.current;
@@ -3681,16 +3716,24 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         if (historyLive.current.scope !== scope) throw new Error('Workspace changed.');
         const current = historyLive.current;
         // Shared project order entries use their role-checked endpoint, outside owned autosave.
-        const joinedChange = entry.changes.length === 1 && entry.changes[0].resource === 'setlist'
-          && !current.setlists.some(list => list.id === entry.changes[0].id);
-        const joinedList = joinedChange ? current.joinedSetlists.find(list => list.id === entry.changes[0].id)
-          ?? current.joinedProjects.flatMap(project => project.setlists).find(list => list.id === entry.changes[0].id) : null;
+        const joinedId = joinedOrderHistoryId(entry, current.setlists);
+        if (joinedId && !getJoinedSetlistAccess(joinedId, current).editable) {
+          throw new Error(joinedWriteDeniedMessage);
+        }
+        const joinedList = joinedId ? current.joinedSetlists.find(list => list.id === joinedId)
+          ?? current.joinedProjects.flatMap(project => project.setlists).find(list => list.id === joinedId) : null;
         const before: HistoryWorkspace = { songs: current.songs, setlists: joinedList ? [joinedList] : current.setlists, projects: current.projects };
         let next = applyHistoryToWorkspace(before, entry, direction);
         if (repository) {
           if (!navigator.onLine) throw new Error(language === 'zh' ? '請連線後再撤銷雲端操作。' : 'Go online to undo a cloud action.');
-          await persistHistoryBaseline.current(current.songs, current.setlists, current.projects);
-          entry = await repository.applyWorkspaceHistory(entry, direction, activeLibraryId ?? undefined);
+          if (!joinedId) await persistHistoryBaseline.current(current.songs, current.setlists, current.projects);
+          try {
+            entry = await repository.applyWorkspaceHistory(entry, direction, activeLibraryId ?? undefined);
+          } catch (error) {
+            if (!joinedId || !isSetlistWritePermissionError(error)) throw error;
+            await refreshJoinedAfterDeniedWrite(repository, scope);
+            throw new Error(joinedWriteDeniedMessage);
+          }
           // The server preserves unrelated collaborative edits. Re-read its result
           // before advancing the saved baseline so a later save cannot hide them.
           try {
@@ -4659,7 +4702,10 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
           ? { ...entry, overrideKey: key, ...(suggestedCapo === undefined ? {} : { personalCapoOverride: suggestedCapo }) } : entry));
         if (suggestedCapo !== undefined) savePersonalCapoOverride(entryId, suggestedCapo);
       }
-    }).catch(error => { toast.error(error instanceof Error ? error.message : copy.cloudSyncFailed); }).finally(release);
+    }).catch(async error => {
+      if (isSetlistWritePermissionError(error)) await refreshJoinedAfterDeniedWrite(repository, work.scope);
+      else if (joinedHistoryWork.current === work) toast.error(error instanceof Error ? error.message : copy.cloudSyncFailed);
+    }).finally(release);
   };
 
   const saveJoinedSetlistSongSettings = useStableEvent(async (listId: string, entryId: string, settings: SharedSetlistSongSettings) => {
@@ -4679,6 +4725,10 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     work.queue = save.catch(() => undefined);
     try {
       await save;
+    } catch (error) {
+      if (!isSetlistWritePermissionError(error)) throw error;
+      await refreshJoinedAfterDeniedWrite(repository, work.scope);
+      throw new Error(joinedWriteDeniedMessage);
     } finally {
       release();
     }
@@ -6261,14 +6311,17 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       if (historyLive.current.scope === work.scope && cloudRepositoryRef.current === repository) globalHistory.record(entry);
     }).catch(async error => {
       if (historyLive.current.scope !== work.scope || cloudRepositoryRef.current !== repository) return;
+      if (isSetlistWritePermissionError(error)) {
+        await refreshJoinedAfterDeniedWrite(repository, work.scope);
+        return;
+      }
       toast.error(error instanceof Error ? error.message : copy.cloudSyncFailed);
       try {
         const fresh = await repository.loadJoinedWorkspace();
         if (historyLive.current.scope === work.scope && cloudRepositoryRef.current === repository) {
-          setJoinedProjects(fresh.joinedProjects);
-          setJoinedSetlists(fresh.joinedSetlists);
+          applyJoinedWorkspace(fresh);
         }
-      } catch { /* Keep the dirty order visible; a retry must pass the server guard. */ }
+      } catch { /* A retry still has to pass the server guard. */ }
     }).finally(() => {
       work.pending -= 1; release();
       if (!work.pending && historyLive.current.scope === work.scope) setHistoryForwardBusy(false);
@@ -10748,9 +10801,12 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
 
   useEffect(() => {
     if (canOpenEditor && !isLyricsMode) return;
+    if (!(isSetlistMode && canArrangeJoinedSetlist && previewMetaEditTarget?.field === 'metadata')) {
+      setPreviewMetaEditTarget(null);
+    }
     setPreviewSelectedBars([]);
     setPreviewBarContextMenu(null);
-  }, [canOpenEditor, isLyricsMode]);
+  }, [canArrangeJoinedSetlist, canOpenEditor, isLyricsMode, isSetlistMode, previewMetaEditTarget?.field]);
 
   useEffect(() => {
     if (!activePreviewEditSession) return;

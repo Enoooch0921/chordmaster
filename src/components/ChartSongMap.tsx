@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Pencil, SlidersHorizontal, ChevronDown } from 'lucide-react';
 import type { AppLanguage, SongMapStep } from '../types';
 import SongMapToken from './SongMapToken';
@@ -17,6 +17,8 @@ export default function ChartSongMap({ steps, editor, language, title, inline, f
   onInfo?: (element: HTMLElement) => void; infoAnchor?: string; visible?: boolean;
 }) {
   const [editing, setEditing] = useState(false);
+  const canEdit = Boolean(editor);
+  useEffect(() => { if (!canEdit) setEditing(false); }, [canEdit]);
   const [availableWidth, setAvailableWidth] = useState(650);
   const [labelWidths, setLabelWidths] = useState<number[]>([]);
   const stepsRef = useRef<HTMLDivElement>(null);

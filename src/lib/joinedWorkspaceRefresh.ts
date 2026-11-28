@@ -2,6 +2,22 @@ import type { Setlist, WorkspaceSnapshot } from '../types';
 
 export type JoinedWorkspace = Pick<WorkspaceSnapshot, 'joinedSetlists' | 'joinedProjects'>;
 
+export function getJoinedSetlistAccess(id: string, workspace: JoinedWorkspace) {
+  const direct = workspace.joinedSetlists.find(list => list.id === id);
+  const project = workspace.joinedProjects?.find(item => item.setlists.some(list => list.id === id));
+  const list = direct ?? project?.setlists.find(item => item.id === id);
+  return {
+    readable: Boolean(list),
+    editable: Boolean(list && !list.archived && (direct?.role === 'manager' || project?.role === 'manager'))
+  };
+}
+
+export function isSetlistWritePermissionError(error: unknown) {
+  return typeof error === 'object' && error !== null
+    && (('code' in error && error.code === '42501')
+      || ('message' in error && error.message === 'Access denied'));
+}
+
 const retainEqual = <T,>(current: T | undefined, next: T): T => (
   current && JSON.stringify(current) === JSON.stringify(next) ? current : next
 );
