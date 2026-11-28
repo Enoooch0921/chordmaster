@@ -1,12 +1,15 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import App from './App';
 import { ToastProvider } from './components/Toast';
 import { getNavigationStorageKey, loadNavigationLocation, saveNavigationLocation } from './lib/setlistNavigationMemory';
+import type { JoinedWorkspace } from './lib/joinedWorkspaceRefresh';
 import type { LibraryRole, WorkspaceSnapshot } from './types';
 
 const state = vi.hoisted(() => ({ kind: 'personal', role: 'owner' as LibraryRole,
+  leaveSetlist: vi.fn(), leaveProject: vi.fn(),
+  onSharedUpdate: null as ((workspace: JoinedWorkspace) => void) | null,
   reorder: vi.fn(), setRole: vi.fn(), setKey: vi.fn(), saveSettings: vi.fn(), create: vi.fn(), saveSong: vi.fn(), saveSetlist: vi.fn(), saveProject: vi.fn(), status: vi.fn() }));
 let fixture: WorkspaceSnapshot;
 vi.mock('./lib/auth', () => ({ useSupabaseAuth: () => ({ user: { id: 'user', email: 'test@example.invalid', name: 'Test' },
@@ -17,6 +20,7 @@ vi.mock('./lib/repository', () => ({ createCloudRepository: () => ({
   setActiveLibrary: vi.fn(), loadLibraryWorkspace: async () => fixture,
   createShareLink: state.create, saveSong: state.saveSong, saveSetlist: state.saveSetlist, saveProject: state.saveProject,
   loadJoinedWorkspace: async () => fixture, applyWorkspaceHistory: state.reorder,
+  leaveSharedSetlist: state.leaveSetlist, leaveSharedProject: state.leaveProject,
   setSetlistMemberRole: state.setRole, setProjectSetlistSongKey: state.setKey,
   saveSharedSetlistSongSettings: state.saveSettings,
   getSetlistShareStatus: state.status, getProjectShareStatus: async () => ({ activeToken: null, activeCreatedAt: null, participantCount: 0, participants: [] }),
@@ -24,7 +28,12 @@ vi.mock('./lib/repository', () => ({ createCloudRepository: () => ({
   getNotifications: async () => [], getShareContacts: async () => [], getPendingTeamInvites: async () => [], subscribeToLibraryChanges: () => () => {}
 }) }));
 vi.mock('./hooks/useLibraryWorkspaceRefresh', () => ({ useLibraryWorkspaceRefresh: () => false }));
-vi.mock('./hooks/useJoinedWorkspaceRefresh', () => ({ useJoinedWorkspaceRefresh: () => false }));
+vi.mock('./hooks/useJoinedWorkspaceRefresh', () => ({
+  useJoinedWorkspaceRefresh: ({ onUpdate }: { onUpdate: (workspace: JoinedWorkspace) => void }) => {
+    state.onSharedUpdate = onUpdate;
+    return false;
+  }
+}));
 vi.mock('./hooks/useSongEditingPresence', () => ({ useSongEditingPresence: () => ({ editors: [], failed: false }) }));
 vi.mock('./hooks/useTeamWorkspaceDraft', () => ({ useTeamWorkspaceDraft: () => ({ ready: true, pending: null, error: null, dismiss: vi.fn(), restored: vi.fn() }) }));
 vi.mock('./components/useAnchoredPortalPanel', () => ({ useAnchoredPortalPanel: () => ({
@@ -41,6 +50,7 @@ beforeAll(() => {
 });
 beforeEach(() => {
   localStorage.clear(); vi.clearAllMocks(); state.kind = 'personal'; state.role = 'owner';
+  state.leaveSetlist.mockResolvedValue(undefined); state.leaveProject.mockResolvedValue(undefined);
   state.create.mockResolvedValue('target-token'); state.saveSong.mockResolvedValue(undefined);
   state.saveSetlist.mockResolvedValue(undefined); state.saveProject.mockResolvedValue(undefined);
   state.status.mockImplementation(async (id: string) => ({ activeToken: id === 'first' ? 'first-token' : null,
@@ -174,7 +184,7 @@ it.each(['viewer', 'manager'] as const)('uses the direct %s role for the shared 
   } else expect(key).toBeDisabled();
   expect(Boolean(screen.queryByRole('combobox', { name: '歌曲設定' }))).toBe(role === 'manager');
   fireEvent.click(screen.getByRole('button', { name: '歌單操作' }));
-  await screen.findByRole('menuitem', { name: '退出' });
+  await screen.findByRole('menuitem', { name: '退出共享歌單' });
   expect(Boolean(screen.queryByRole('menuitem', { name: '調整歌曲順序' }))).toBe(role === 'manager');
   expect(screen.queryByRole('menuitem', { name: '刪除' })).toBeNull();
 });
@@ -322,4 +332,54 @@ it('opens a failed count and retries from the setlist member page', async () => 
   expect(within(detail).getByRole('alert')).toHaveTextContent('無法載入成員');
   fireEvent.click(screen.getByRole('button', { name: '重新整理成員' }));
   await screen.findByText(/尚無共享成員/);
+});
+
+const setUpOverlappingSharedGrants = () => {
+  const [list, otherList] = fixture.setlists;
+  const [project] = fixture.projects;
+  fixture = { ...fixture, setlists: [otherList], projects: [],
+    joinedSetlists: [{ ...list, isJoined: true, role: 'manager' }],
+    joinedProjects: [{ ...project, isJoined: true, role: 'viewer', setlists: [{ ...list, projectId: project.id }] }]
+  };
+  saveNavigationLocation(navigationKey(), { ...loadNavigationLocation(navigationKey())!, view: 'detail' });
+};
+
+it.each(['setlist', 'project'] as const)('leaves only the %s grant and stays on the same song with the remaining grant', async type => {
+  setUpOverlappingSharedGrants();
+  mount();
+  const actions = await screen.findByRole('button', { name: '歌單操作' });
+  fireEvent.click(actions);
+  const menu = await screen.findByRole('menu', { name: '歌單操作' });
+  const leaveLabel = type === 'setlist' ? '退出共享歌單' : '退出共享專案';
+  const remainingLabel = type === 'setlist' ? '退出共享專案' : '退出共享歌單';
+  await waitFor(() => expect(within(menu).getByRole('menuitem', { name: remainingLabel })).toBeVisible());
+  fireEvent.click(within(menu).getByRole('menuitem', { name: leaveLabel }));
+  const confirm = await screen.findByRole('alertdialog', { name: type === 'setlist' ? '要退出這個共享歌單嗎？' : '要退出這個共享專案嗎？' });
+  fireEvent.click(within(confirm).getByRole('button', { name: leaveLabel }));
+  await waitFor(() => expect(type === 'setlist' ? state.leaveSetlist : state.leaveProject)
+    .toHaveBeenCalledExactlyOnceWith(type === 'setlist' ? 'first' : 'project'));
+  expect(type === 'setlist' ? state.leaveProject : state.leaveSetlist).not.toHaveBeenCalled();
+  await waitFor(() => expect(loadNavigationLocation(navigationKey()))
+    .toMatchObject({ view: 'detail', setlistId: 'first', songId: 'first-entry',
+      filter: type === 'setlist' ? { kind: 'shared-project', projectId: 'project' } : { kind: 'all' } }));
+  await waitFor(() => expect(confirm).not.toBeInTheDocument());
+  fireEvent.click(await screen.findByRole('button', { name: '歌單操作', expanded: false }));
+  await waitFor(() => {
+    const updatedMenu = within(screen.getByRole('menu', { name: '歌單操作' }));
+    expect(updatedMenu.getByRole('menuitem', { name: remainingLabel })).toBeVisible();
+    expect(updatedMenu.queryByRole('menuitem', { name: leaveLabel })).toBeNull();
+    expect(Boolean(updatedMenu.queryByRole('menuitem', { name: '調整歌曲順序' }))).toBe(type === 'project');
+  });
+});
+
+it('returns to the list when a refresh removes all access to the currently open shared setlist', async () => {
+  setUpOverlappingSharedGrants();
+  mount();
+  await screen.findByRole('heading', { name: '歌單1' });
+  act(() => state.onSharedUpdate?.({ joinedSetlists: [], joinedProjects: [] }));
+  await waitFor(() => expect(loadNavigationLocation(navigationKey()))
+    .toMatchObject({ view: 'list', setlistId: null, songId: null, filter: { kind: 'all' } }));
+  expect(screen.queryByRole('button', { name: '歌單操作' })).toBeNull();
+  expect(screen.queryByRole('heading', { name: '歌單1' })).toBeNull();
+  await screen.findByRole('button', { name: '歌單2的歌單操作' });
 });

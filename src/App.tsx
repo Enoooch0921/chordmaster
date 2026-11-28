@@ -85,6 +85,7 @@ import { invitationTarget } from './lib/invitationJourney';
 import TeamDraftRecovery from './components/TeamDraftRecovery';
 import { useTeamWorkspaceDraft } from './hooks/useTeamWorkspaceDraft';
 import { useJoinedWorkspaceRefresh } from './hooks/useJoinedWorkspaceRefresh';
+import type { JoinedWorkspace } from './lib/joinedWorkspaceRefresh';
 import { useBackendConnection } from './hooks/useBackendConnection';
 import { useLibraryWorkspaceRefresh } from './hooks/useLibraryWorkspaceRefresh';
 import { useStableEvent } from './hooks/useStableEvent';
@@ -1764,9 +1765,8 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   const [isImportPromptOpen, setIsImportPromptOpen] = useState(false);
   const [isImportingLocalWorkspace, setIsImportingLocalWorkspace] = useState(false);
   const [leavingSharedSetlistId, setLeavingSharedSetlistId] = useState<string | null>(null);
-  const [pendingLeaveSharedSetlistId, setPendingLeaveSharedSetlistId] = useState<string | null>(null);
   const [leavingSharedProjectId, setLeavingSharedProjectId] = useState<string | null>(null);
-  const [pendingLeaveSharedProjectId, setPendingLeaveSharedProjectId] = useState<string | null>(null);
+  const leaveSharedRequest = useRef(false);
   const [removingMemberKey, setRemovingMemberKey] = useState<string | null>(null);
   const [selectedSetlistShareStatus, setSelectedSetlistShareStatus] = useState<ScopedSetlistShareStatus | null>(null);
   const [setlistShareStatusError, setSetlistShareStatusError] = useState(false);
@@ -2132,10 +2132,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       || Boolean(leavingSharedSetlistId) || Boolean(leavingSharedProjectId),
     joinedSetlists,
     joinedProjects,
-    onUpdate: (workspace) => {
-      setJoinedSetlists(workspace.joinedSetlists);
-      setJoinedProjects(workspace.joinedProjects ?? []);
-    }
+    onUpdate: (workspace) => applyJoinedWorkspace(workspace)
   });
   const teamLibraryReloadIsUnsafe = libraryIsDirty || isPreviewEditingActive;
   const teamLibraryReloadIsUnsafeRef = useRef(teamLibraryReloadIsUnsafe);
@@ -2344,8 +2341,10 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     && canManageTeamSetlistAssignments(selectedSetlist);
   const canCreateNewShareLink = !usingStartupCache && (!isTeamWorkspace || TEAM_EDIT_ROLES.has(activeLibraryRole));
   const canShareSelectedSetlist = canEditSelectedSetlist && canCreateNewShareLink;
-  const selectedSetlistJoinedProject = selectedSetlistId
-    ? joinedProjects.find((jp) => jp.setlists.some((sl) => sl.id === selectedSetlistId)) ?? null
+  const directlyJoinedSetlistIds = React.useMemo(() => new Set(joinedSetlists.map(item => item.id)), [joinedSetlists]);
+  const selectedSetlistIsDirectlyJoined = isJoinedSetlist && directlyJoinedSetlistIds.has(selectedSetlist.id);
+  const selectedSetlistJoinedProject = isJoinedSetlist
+    ? joinedProjects.find(project => project.setlists.some(setlist => setlist.id === selectedSetlist.id)) ?? null
     : null;
   const isArchivedJoinedSetlist = isJoinedSetlist && selectedSetlist.archived === true;
   const canArrangeJoinedSetlist = !usingStartupCache && isJoinedSetlist && !isArchivedJoinedSetlist && (
@@ -2410,14 +2409,6 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       }
     : null
   ), [selectedSetlist, personalSetlistDisplay.modes, personalSetlistRows.rowCounts]);
-  const pendingLeaveSharedSetlist = pendingLeaveSharedSetlistId
-    ? joinedSetlists.find((item) => item.id === pendingLeaveSharedSetlistId)
-      ?? allJoinedProjectSetlists.find((item) => item.id === pendingLeaveSharedSetlistId)
-      ?? null
-    : null;
-  const pendingLeaveSharedProject = pendingLeaveSharedProjectId
-    ? joinedProjects.find((jp) => jp.id === pendingLeaveSharedProjectId) ?? null
-    : null;
   const pendingRevokeShareSetlist = pendingRevokeShareSetlistId
     ? setlists.find((item) => item.id === pendingRevokeShareSetlistId) ?? null
     : null;
@@ -3170,6 +3161,26 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     setShowArchivedSetlists(false);
 
   };
+  const applyJoinedWorkspace = useStableEvent(({ joinedSetlists: nextSetlists, joinedProjects: nextProjects = [] }: JoinedWorkspace) => {
+    setJoinedSetlists(nextSetlists);
+    setJoinedProjects(nextProjects);
+    if (!navigationMemoryReady) return;
+
+    if (selectedJoinedProject && !nextProjects.some(project => project.id === selectedJoinedProject.id)) {
+      handleSetlistProjectFilterChange({ kind: 'all' });
+    }
+
+    // A direct grant and a project grant can be removed independently.
+    if (!isJoinedSetlist || selectedSetlist.id !== selectedSetlistId
+      || nextSetlists.some(setlist => setlist.id === selectedSetlistId)
+      || nextProjects.some(project => project.setlists.some(setlist => setlist.id === selectedSetlistId))) return;
+
+    setAllowDefaultSetlistSelection(false);
+    setSelectedSetlistId(null);
+    setSelectedSetlistSongId(null);
+    setSetlistSongSearchQuery('');
+    setSetlistPanelView(view => view === 'detail' || view === 'setlistMembers' ? 'list' : view);
+  });
   // Filter from the full library (not filteredSongs) so the song-library search
   // query never leaks into the setlist "add songs" list.
   const filteredSongsForSetlist = React.useMemo(() => searchItems<StoredSong>(
@@ -5340,75 +5351,50 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     }));
   };
 
-  const handleLeaveSharedSetlist = async (setlistId: string) => {
-    if (!cloudRepositoryRef.current || leavingSharedSetlistId) return;
+  const applySharedLeave = useStableEvent((type: 'setlist' | 'project', id: string) => {
+    applyJoinedWorkspace({
+      joinedSetlists: type === 'setlist' ? joinedSetlists.filter(setlist => setlist.id !== id) : joinedSetlists,
+      joinedProjects: type === 'project' ? joinedProjects.filter(project => project.id !== id) : joinedProjects
+    });
+  });
 
-    setLeavingSharedSetlistId(setlistId);
+  const leaveSharedResource = async (type: 'setlist' | 'project', id: string) => {
+    const repository = cloudRepositoryRef.current;
+    const scope = historyScope;
+    const isSetlist = type === 'setlist';
+    const resource = isSetlist ? joinedSetlists.find(setlist => setlist.id === id) : joinedProjects.find(project => project.id === id);
+    if (!resource || !repository || leaveSharedRequest.current) return;
+
+    leaveSharedRequest.current = true;
+    const setLeaving = isSetlist ? setLeavingSharedSetlistId : setLeavingSharedProjectId;
+    const ownsScope = () => cloudRepositoryRef.current === repository && historyLive.current.scope === scope;
     try {
-      await cloudRepositoryRef.current.leaveSharedSetlist(setlistId);
-      const nextJoinedSetlists = joinedSetlists.filter((sl) => sl.id !== setlistId);
-      setJoinedSetlists(nextJoinedSetlists);
-      if (selectedSetlistId === setlistId || selectedSetlist?.id === setlistId) {
-        const nextSetlist = setlists[0] ?? nextJoinedSetlists[0] ?? null;
-        setSelectedSetlistId(nextSetlist?.id ?? null);
-        setSelectedSetlistSongId(nextSetlist?.songs[0]?.id ?? null);
-        if (!nextSetlist) {
-          setWorkspaceMode('songs');
-        }
-      }
+      const confirmed = await appDialog.confirm({
+        title: isSetlist ? copy.leaveSetlistConfirm : copy.leaveProjectConfirm,
+        message: resource.name || (isSetlist ? copy.untitledSetlist : copy.untitledProject),
+        confirmLabel: isSetlist ? copy.leaveSetlist : copy.leaveProject,
+        cancelLabel: copy.cancel,
+        tone: 'danger'
+      });
+      if (!confirmed || !ownsScope()) return;
+
+      setLeaving(id);
+      if (isSetlist) await repository.leaveSharedSetlist(id);
+      else await repository.leaveSharedProject(id);
+      if (!ownsScope()) return;
+      applySharedLeave(type, id);
       setAuthUiError(null);
     } catch (error) {
+      if (!ownsScope()) return;
       const reason = error instanceof Error ? error.message.trim() : '';
-      const message = reason ? `${copy.leaveSetlistError}\n\n${reason}` : copy.leaveSetlistError;
+      const summary = isSetlist ? copy.leaveSetlistError : copy.leaveProjectError;
+      const message = reason ? `${summary}\n\n${reason}` : summary;
       setAuthUiError(message);
       toast.error(message);
     } finally {
-      setLeavingSharedSetlistId(null);
-      setPendingLeaveSharedSetlistId(null);
+      leaveSharedRequest.current = false;
+      setLeaving(null);
     }
-  };
-
-  const requestLeaveSharedSetlist = (setlistId: string) => {
-    if (leavingSharedSetlistId) return;
-    setPendingLeaveSharedSetlistId(setlistId);
-  };
-
-  const handleLeaveSharedProject = async (projectId: string) => {
-    if (!cloudRepositoryRef.current || leavingSharedProjectId) return;
-
-    setLeavingSharedProjectId(projectId);
-    try {
-      await cloudRepositoryRef.current.leaveSharedProject(projectId);
-      const leftProject = joinedProjects.find((jp) => jp.id === projectId) ?? null;
-      const nextJoinedProjects = joinedProjects.filter((jp) => jp.id !== projectId);
-      setJoinedProjects(nextJoinedProjects);
-      const selectedBelongsToLeft = Boolean(leftProject?.setlists.some((sl) => sl.id === selectedSetlistId));
-      if (setlistProjectFilter.kind === 'shared-project' && setlistProjectFilter.projectId === projectId) {
-        handleSetlistProjectFilterChange({ kind: 'all' });
-      }
-      if (selectedBelongsToLeft) {
-        const nextSetlist = setlists[0] ?? joinedSetlists[0] ?? null;
-        setSelectedSetlistId(nextSetlist?.id ?? null);
-        setSelectedSetlistSongId(nextSetlist?.songs[0]?.id ?? null);
-        if (!nextSetlist) {
-          setWorkspaceMode('songs');
-        }
-      }
-      setAuthUiError(null);
-    } catch (error) {
-      const reason = error instanceof Error ? error.message.trim() : '';
-      const message = reason ? `${copy.leaveProjectError}\n\n${reason}` : copy.leaveProjectError;
-      setAuthUiError(message);
-      toast.error(message);
-    } finally {
-      setLeavingSharedProjectId(null);
-      setPendingLeaveSharedProjectId(null);
-    }
-  };
-
-  const requestLeaveSharedProject = (projectId: string) => {
-    if (leavingSharedProjectId) return;
-    setPendingLeaveSharedProjectId(projectId);
   };
 
   // Owner-only: kick a specific participant from a shared setlist/project, then
@@ -12215,11 +12201,11 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                       </div>
                     ) : null}
                   </button>
-                  {!joinedProject && (
+                  {directlyJoinedSetlistIds.has(item.id) && (
                     <div className="setlist-card-actions mt-2 flex justify-end">
                     <button
                       type="button"
-                      onClick={() => requestLeaveSharedSetlist(item.id)}
+                      onClick={() => void leaveSharedResource('setlist', item.id)}
                       disabled={leavingSharedSetlistId === item.id}
                       className="rounded-lg px-2 py-1 text-xs font-semibold text-rose-600 transition-colors hover:bg-rose-50 disabled:cursor-wait disabled:opacity-60"
                     >
@@ -12260,7 +12246,16 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
               {label:selectedSetlist.archived?copy.unarchiveSetlist:copy.archiveSetlist,icon:<Archive size={16}/>,run:()=>handleSetSetlistArchived(selectedSetlist.id,!selectedSetlist.archived)},
               {label:copy.delete,icon:<Trash2 size={16}/>,run:()=>handleDeleteSetlist(selectedSetlist.id),danger:true}
             ] : []),
-            ...(isJoinedSetlist ? [{label:selectedSetlistJoinedProject?copy.leaveProject:copy.leaveSetlist,icon:<LogOut size={16}/>,run:()=>selectedSetlistJoinedProject?requestLeaveSharedProject(selectedSetlistJoinedProject.id):requestLeaveSharedSetlist(selectedSetlist.id),danger:true,disabled:selectedSetlistJoinedProject?leavingSharedProjectId===selectedSetlistJoinedProject.id:leavingSharedSetlistId===selectedSetlist.id}] : [])
+            ...(selectedSetlistIsDirectlyJoined ? [{
+              label: copy.leaveSetlist, icon: <LogOut size={16} aria-hidden="true" />,
+              run: () => void leaveSharedResource('setlist', selectedSetlist.id),
+              danger: true, disabled: leavingSharedSetlistId === selectedSetlist.id
+            }] : []),
+            ...(selectedSetlistJoinedProject ? [{
+              label: copy.leaveProject, icon: <LogOut size={16} aria-hidden="true" />,
+              run: () => void leaveSharedResource('project', selectedSetlistJoinedProject.id),
+              danger: true, disabled: leavingSharedProjectId === selectedSetlistJoinedProject.id
+            }] : [])
           ]}/>}
         </div>
         {isArchivedJoinedSetlist && <p className="text-xs font-medium text-gray-500">
@@ -15467,77 +15462,6 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                     {copy.exportingPdfCancelButton}
                   </button>
                 )}
-              </div>
-            </PresenceSurface>
-          </PresenceSurface>
-        )}
-      </AnimatePresence>
-
-      <AnimatePresence initial={false} custom={uiMotion}>
-        {pendingLeaveSharedSetlist && (
-          <PresenceSurface
-            key="leave-setlist-confirm"
-            {...backdropMotion}
-            className="absolute inset-0 z-[125] flex items-center justify-center bg-stone-950/38 px-4"
-          >
-            <PresenceSurface
-              {...modalMotion}
-              className="w-full max-w-md rounded-3xl border border-gray-200 bg-white px-6 py-6 shadow-[0_24px_60px_rgba(15,23,42,0.22)]"
-            >
-              <div className="text-xs font-semibold text-gray-500">{copy.sharedWithMe}</div>
-              <h2 className="mt-1.5 text-xl font-bold tracking-tight text-gray-900">{copy.leaveSetlistConfirm}</h2>
-              <p className="mt-3 text-sm font-semibold text-gray-600">{pendingLeaveSharedSetlist.name || copy.untitledSetlist}</p>
-              <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
-                <button
-                  type="button"
-                  onClick={() => setPendingLeaveSharedSetlistId(null)}
-                  disabled={Boolean(leavingSharedSetlistId)}
-                  className="ui-press inline-flex min-h-11 items-center justify-center rounded-xl border border-gray-200 px-4 py-2.5 text-sm font-semibold text-gray-700 transition-colors hover:bg-gray-50 disabled:cursor-wait disabled:opacity-60"
-                >
-                  {copy.cancel}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleLeaveSharedSetlist(pendingLeaveSharedSetlist.id)}
-                  disabled={leavingSharedSetlistId === pendingLeaveSharedSetlist.id}
-                  className="ui-press inline-flex min-h-11 items-center justify-center rounded-xl bg-rose-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-rose-700 disabled:cursor-wait disabled:opacity-60"
-                >
-                  {leavingSharedSetlistId === pendingLeaveSharedSetlist.id ? copy.leavingSetlist : copy.leaveSetlist}
-                </button>
-              </div>
-            </PresenceSurface>
-          </PresenceSurface>
-        )}
-        {pendingLeaveSharedProject && (
-          <PresenceSurface
-            key="leave-project-confirm"
-            {...backdropMotion}
-            className="absolute inset-0 z-[125] flex items-center justify-center bg-stone-950/38 px-4"
-          >
-            <PresenceSurface
-              {...modalMotion}
-              className="w-full max-w-md rounded-3xl border border-gray-200 bg-white px-6 py-6 shadow-[0_24px_60px_rgba(15,23,42,0.22)]"
-            >
-              <div className="text-xs font-semibold text-gray-500">{copy.sharedWithMe}</div>
-              <h2 className="mt-1.5 text-xl font-bold tracking-tight text-gray-900">{copy.leaveProjectConfirm}</h2>
-              <p className="mt-3 text-sm font-semibold text-gray-600">{pendingLeaveSharedProject.name || copy.untitledProject}</p>
-              <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
-                <button
-                  type="button"
-                  onClick={() => setPendingLeaveSharedProjectId(null)}
-                  disabled={Boolean(leavingSharedProjectId)}
-                  className="ui-press inline-flex min-h-11 items-center justify-center rounded-xl border border-gray-200 px-4 py-2.5 text-sm font-semibold text-gray-700 transition-colors hover:bg-gray-50 disabled:cursor-wait disabled:opacity-60"
-                >
-                  {copy.cancel}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleLeaveSharedProject(pendingLeaveSharedProject.id)}
-                  disabled={leavingSharedProjectId === pendingLeaveSharedProject.id}
-                  className="ui-press inline-flex min-h-11 items-center justify-center rounded-xl bg-rose-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-rose-700 disabled:cursor-wait disabled:opacity-60"
-                >
-                  {leavingSharedProjectId === pendingLeaveSharedProject.id ? copy.leavingProject : copy.leaveProject}
-                </button>
               </div>
             </PresenceSurface>
           </PresenceSurface>

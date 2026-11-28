@@ -94,6 +94,16 @@ const localizedMeta: Record<AppLanguage, {
     changelogEntries: [
       {
         version: APP_VERSION,
+        date: '2026-11-29',
+        title: 'Leaving shared setlists and projects',
+        bullets: [
+          'Leave a direct setlist grant or a project grant separately. Stay on the same song while another grant still allows access.',
+          'Return to the list when the open shared setlist is no longer accessible.',
+          'Stopping sharing revokes the corresponding invitations and memberships while keeping personal Capo preferences.'
+        ]
+      },
+      {
+        version: '0.12.75',
         date: '2026-11-28',
         title: 'Shared song order and personal preferences',
         bullets: [
@@ -1458,6 +1468,16 @@ const localizedMeta: Record<AppLanguage, {
     changelogEntries: [
       {
         version: APP_VERSION,
+        date: '2026-11-29',
+        title: '退出共享歌單與專案',
+        bullets: [
+          '同時有歌單和專案授權時，可分開退出。只要還有一種授權，就會留在同一首歌。',
+          '正在看的共享歌單失去所有授權時，回到歌單列表。',
+          '停止分享會撤回對應的邀請及成員授權。個人 Capo 設定會保留。'
+        ]
+      },
+      {
+        version: '0.12.75',
         date: '2026-11-28',
         title: '共享歌單排序與個人設定',
         bullets: [

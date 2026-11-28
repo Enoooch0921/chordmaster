@@ -98,6 +98,8 @@ select public.reorder_workspace_setlist('direct','["a","b"]','["b","a"]');
 select pg_temp.check_value(public.save_shared_setlist_song_settings('sibling','c','{"title":"Project arrangement"}') @> '{"title":"Project arrangement","sections":[]}', 'project manager can edit the service settings');
 select pg_temp.check_value(public.can_manage_share_resource('project','project'),'shared project manager can still share invitations');
 select pg_temp.check_denied($q$select public.get_project_share_status('project')$q$);
+select pg_temp.check_denied($q$select public.revoke_project_sharing('project')$q$);
+select pg_temp.check_denied($q$select public.revoke_setlist_sharing('direct')$q$);
 select pg_temp.check_denied($q$select public.set_project_member_role('project',auth.uid(),'viewer')$q$);
 select pg_temp.check_denied($q$select public.remove_shared_member('project','project',auth.uid())$q$);
 select set_config('request.jwt.claim.sub','11000000-0000-4000-8000-000000000001',true);
@@ -145,6 +147,8 @@ insert into public.libraries(id,name,kind,owner_user_id) values
  ('role-team','Team','team','11000000-0000-4000-8000-000000000001');
 insert into public.library_members(library_id,user_id,role) values
  ('role-team','11000000-0000-4000-8000-000000000002','setlist_manager');
+insert into public.projects(id,library_id,name,created_by,updated_by) values
+ ('team-project','role-team','Team project','11000000-0000-4000-8000-000000000002','11000000-0000-4000-8000-000000000002');
 insert into public.setlists(id,library_id,name,display_mode,created_by,updated_by) values
  ('team-list','role-team','Team list','chord-fixed-key','11000000-0000-4000-8000-000000000001','11000000-0000-4000-8000-000000000001');
 insert into public.songs(id,library_id,title,content_json,created_by,updated_by) values
@@ -155,6 +159,8 @@ insert into public.user_setlist_memberships(user_id,setlist_id,role) values
  ('11000000-0000-4000-8000-000000000002','team-list','manager');
 set local role authenticated;
 select set_config('request.jwt.claim.sub','11000000-0000-4000-8000-000000000002',true);
+select pg_temp.check_value(public.can_write_project('team-project'), 'the team setlist manager can edit their own project');
+select pg_temp.check_denied($q$select public.revoke_project_sharing('team-project')$q$);
 select pg_temp.check_value(public.save_shared_setlist_song_settings('team-list','team-entry','{"title":"Service copy"}') @> '{"title":"Service copy","sections":[]}', 'a team arranger with a separate shared grant can update service settings');
 reset role;
 select pg_temp.check_value((select override_json from public.setlist_songs where id='team-entry') = '{"overrideKey":"C","songData":{"title":"Service copy","sections":[]}}', 'the team trigger preserves the key and removes the patch assertion');
@@ -164,6 +170,8 @@ select pg_temp.check_value(bool_and(
 ), 'shared arrangement and participant RPCs require authentication')
 from unnest(array[
   'public.get_joined_setlists()',
+  'public.revoke_project_sharing(text)',
+  'public.revoke_setlist_sharing(text)',
   'public.set_project_setlist_song_key(text,text)',
   'public.reorder_workspace_setlist(text,jsonb,jsonb)',
   'public.reorder_project_setlist(text,jsonb)',
