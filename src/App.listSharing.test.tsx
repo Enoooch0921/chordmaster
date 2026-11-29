@@ -449,3 +449,44 @@ it('closes the song-map draft on downgrade and does not reopen it if access is r
   expect(screen.queryByRole('dialog', { name: '本場曲序' })).toBeNull();
   expect(state.saveSettings).not.toHaveBeenCalled();
 });
+
+it('does not transmit a queued shared BPM change after a disconnect and reconnect', async () => {
+  const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+  try {
+    setUpOverlappingSharedGrants();
+    let finishKey!: () => void;
+    state.setKey.mockImplementationOnce(() => new Promise<void>(resolve => { finishKey = resolve; }));
+    mount();
+    const row = await waitFor(() => {
+      const element = document.querySelector<HTMLElement>('[data-setlist-song-id="first-entry"]');
+      expect(element).toBeInTheDocument();
+      return element!;
+    });
+    fireEvent.click(within(row).getByRole('button', { name: 'Key C' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'D' }));
+    await waitFor(() => expect(state.setKey).toHaveBeenCalledTimes(1));
+    fireEvent.click(within(row).getByRole('button', { name: '速度 未設定 BPM' }));
+    const panel = await screen.findByRole('dialog', { name: '調整速度' });
+    const input = within(panel).getByRole('textbox', { name: '速度 BPM' });
+    fireEvent.change(input, { target: { value: '112' } });
+    fireEvent.click(within(panel).getByRole('button', { name: '套用' }));
+    expect(state.saveSettings).not.toHaveBeenCalled();
+
+    act(() => {
+      online.mockReturnValue(false);
+      window.dispatchEvent(new Event('offline'));
+    });
+    fixture = { ...fixture, joinedSetlists: fixture.joinedSetlists.map(list => ({ ...list, role: 'viewer' })) };
+    act(() => {
+      online.mockReturnValue(true);
+      window.dispatchEvent(new Event('online'));
+    });
+    await act(async () => finishKey());
+
+    expect(await within(panel).findByRole('alert')).toHaveTextContent('這次共享歌單修改未送出');
+    expect(input).toHaveValue('112');
+    expect(state.saveSettings).not.toHaveBeenCalled();
+  } finally {
+    online.mockRestore();
+  }
+});

@@ -1480,11 +1480,16 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     || (!rawAuthenticatedUser && (authStatus === 'loading' || authStatus === 'offline'))));
   const usingStartupCache = cacheIdentityEligible && !cacheValidated;
   const [networkOnline, setNetworkOnline] = useState(() => navigator.onLine !== false);
+  const connectionEpoch = useRef(0);
   useEffect(() => {
-    const update = () => setNetworkOnline(navigator.onLine !== false);
-    window.addEventListener('online', update);
-    window.addEventListener('offline', update);
-    return () => { window.removeEventListener('online', update); window.removeEventListener('offline', update); };
+    const online = () => setNetworkOnline(navigator.onLine !== false);
+    const offline = () => {
+      connectionEpoch.current += 1;
+      setNetworkOnline(false);
+    };
+    window.addEventListener('online', online);
+    window.addEventListener('offline', offline);
+    return () => { window.removeEventListener('online', online); window.removeEventListener('offline', offline); };
   }, []);
   const effectiveUser = rawAuthenticatedUser ?? (cacheIdentityEligible ? startupCache!.user : null);
   // Supabase fires onAuthStateChange (TOKEN_REFRESHED, focus-driven re-auth, the
@@ -2038,6 +2043,20 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   workspaceIsDirtyRef.current = workspaceIsDirty;
   const previewEditSessionRef = useRef(previewEditSession);
   previewEditSessionRef.current = previewEditSession;
+  const teamDraftsAwaitingReview = useRef(new Set<string>());
+  const teamSaveScope = isTeamWorkspace && authenticatedUser && activeLibraryId
+    ? JSON.stringify([authenticatedUser.id, activeLibraryId]) : null;
+  const rememberOfflineTeamDraft = useStableEvent(() => {
+    if (teamSaveScope && (workspaceIsDirtyRef.current || previewEditSessionRef.current?.dirty
+      || previewMetaEditTarget || workspacePersistenceInFlightRef.current)) {
+      teamDraftsAwaitingReview.current.add(teamSaveScope);
+    }
+  });
+  useLayoutEffect(() => {
+    if (!networkOnline) rememberOfflineTeamDraft();
+    window.addEventListener('offline', rememberOfflineTeamDraft);
+    return () => window.removeEventListener('offline', rememberOfflineTeamDraft);
+  }, [networkOnline, teamSaveScope, workspaceIsDirty, previewEditSession?.dirty, previewMetaEditTarget, rememberOfflineTeamDraft]);
   const songsRef = useRef(songs);
   songsRef.current = songs;
   const setlistsRef = useRef(setlists);
@@ -3418,9 +3437,24 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   const performWorkspacePersistence = async (
     nextSongs: StoredSong[],
     nextSetlists: Setlist[],
-    nextProjects: Project[] = projects,
-    leavingLibrary = false
+    nextProjects: Project[],
+    request: { manual: boolean; leavingLibrary: boolean; epoch: number; startedOnline: boolean; repository: ReturnType<typeof createCloudRepository> | null }
   ) => {
+    const { leavingLibrary, repository } = request;
+    if (cloudRepositoryRef.current !== repository || (isTeamWorkspace && activeLibraryIdRef.current !== activeLibraryId)) {
+      throw new Error(copy.authUnavailable);
+    }
+    const connectionUnchanged = () => request.startedOnline && navigator.onLine !== false
+      && connectionEpoch.current === request.epoch;
+    const reviewRequiredMessage = language === 'zh'
+      ? '團隊修改已保留在本機，請重新連線後按「儲存修改」確認上傳。'
+      : 'Team edits are kept locally. Reconnect and use Save Changes to upload them.';
+    const assertTeamSaveConnection = () => {
+      if (!connectionUnchanged() || cloudRepositoryRef.current !== repository || activeLibraryIdRef.current !== activeLibraryId) {
+        if (teamSaveScope) teamDraftsAwaitingReview.current.add(teamSaveScope);
+        throw new Error(reviewRequiredMessage);
+      }
+    };
     if (usingStartupCache) throw new Error(language === 'zh' ? '目前為離線模式，連線確認後才能儲存修改。' : 'Offline Mode. Reconnect before saving edits.');
     const input = { songs: nextSongs, setlists: nextSetlists };
     const stamped = stampChartEdits(input, { songs: savedSongs, setlists: savedSetlists }, Date.now());
@@ -3454,7 +3488,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     }
     const savedAt = localSavedAt ?? Date.now();
 
-    if (!authenticatedUser || !cloudRepositoryRef.current) {
+    if (!authenticatedUser || !repository) {
       if (localStorageError) {
         setSyncStatus('failed');
         const detail = localStorageError instanceof Error ? localStorageError.message : '';
@@ -3471,8 +3505,9 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       return;
     }
 
-    if (!navigator.onLine) {
-      if (isTeamWorkspace) {
+    if (!navigator.onLine || (teamSaveScope && !connectionUnchanged())) {
+      if (teamSaveScope) {
+        teamDraftsAwaitingReview.current.add(teamSaveScope);
         setSyncStatus(localStorageError ? 'failed' : 'offline');
         if (localStorageError) throw new Error(language === 'zh' ? '目前沒有連線，而且本機草稿寫入失敗。請保留頁面並下載目前修改。' : 'Offline and unable to save a local draft. Keep this page open and download your changes.');
         if (leavingLibrary) {
@@ -3503,15 +3538,35 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     }
 
     try {
+      const requiresReview = Boolean(teamSaveScope && teamDraftsAwaitingReview.current.has(teamSaveScope));
+      if (requiresReview && !request.manual) throw new Error(reviewRequiredMessage);
       setSyncStatus('syncing');
-      const teamRoleAtSave = isTeamWorkspace ? activeLibraryRoleRef.current : undefined;
+      let teamRoleAtSave = isTeamWorkspace ? activeLibraryRoleRef.current : undefined;
       if (isTeamWorkspace) {
         try {
+          let checkSetlistAccess = (items: Setlist[]) => items;
+          if (requiresReview) {
+            const libraries = await repository.listLibraries();
+            assertTeamSaveConnection();
+            const currentTeam = libraries.find(library => library.id === activeLibraryId && library.kind === 'team');
+            if (!currentTeam) throw new TeamWorkspacePermissionError('team-setlist-read-only', activeLibraryId!);
+            teamRoleAtSave = currentTeam.role;
+            if (teamRoleAtSave === 'editor' || teamRoleAtSave === 'setlist_manager') {
+              const latest = await repository.loadLibraryWorkspace(activeLibraryId!);
+              assertTeamSaveConnection();
+              const permissions = new Map(latest.setlists.map(setlist => [setlist.id, setlist]));
+              checkSetlistAccess = items => items.map(setlist => {
+                const access = permissions.get(setlist.id);
+                return { ...setlist, createdBy: access?.createdBy ?? setlist.createdBy,
+                  assignedToCurrentUser: access?.assignedToCurrentUser === true };
+              });
+            }
+          }
           assertTeamWorkspaceSaveAllowed(
             teamRoleAtSave!,
             authenticatedUser.id,
-            { songs: nextSongs, setlists: nextSetlists, projects: nextProjects },
-            { songs: savedSongs, setlists: savedSetlists, projects: savedProjects },
+            { songs: nextSongs, setlists: checkSetlistAccess(nextSetlists), projects: nextProjects },
+            { songs: savedSongs, setlists: checkSetlistAccess(savedSetlists), projects: savedProjects },
           );
         } catch (error) {
           if (!(error instanceof TeamWorkspacePermissionError)) throw error;
@@ -3528,7 +3583,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         }
       }
       await syncWorkspaceDiff({
-        repository: cloudRepositoryRef.current,
+        repository,
         songs: nextSongs,
         setlists: nextSetlists,
         projects: nextProjects,
@@ -3536,8 +3591,14 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         savedSetlists,
         savedProjects,
         teamRole: teamRoleAtSave,
+        beforeWrite: isTeamWorkspace ? assertTeamSaveConnection : undefined
       });
+      if (teamSaveScope) {
+        assertTeamSaveConnection();
+        teamDraftsAwaitingReview.current.delete(teamSaveScope);
+      }
     } catch (error) {
+      if (teamSaveScope && isTemporaryWorkspaceFailure(error)) teamDraftsAwaitingReview.current.add(teamSaveScope);
       let pendingSyncError: unknown = null;
       if (!isTeamWorkspace) {
         try {
@@ -3601,7 +3662,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     nextSongs: StoredSong[],
     nextSetlists: Setlist[],
     nextProjects: Project[] = projects,
-    options: { allowDuringLibraryTransition?: boolean } = {}
+    options: { allowDuringLibraryTransition?: boolean; manual?: boolean } = {}
   ): Promise<void> => {
     if (libraryTransitionOwnerRef.current && !options.allowDuringLibraryTransition) {
       return Promise.reject(new Error(language === 'zh'
@@ -3610,11 +3671,14 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     }
 
     const previousPersistence = workspacePersistenceInFlightRef.current;
+    const request = { epoch: connectionEpoch.current, startedOnline: navigator.onLine !== false,
+      repository: cloudRepositoryRef.current, manual: options.manual === true,
+      leavingLibrary: options.allowDuringLibraryTransition === true };
     const operation = (async () => {
       if (previousPersistence) {
         await previousPersistence.catch(() => undefined);
       }
-      await performWorkspacePersistence(nextSongs, nextSetlists, nextProjects, options.allowDuringLibraryTransition);
+      await performWorkspacePersistence(nextSongs, nextSetlists, nextProjects, request);
     })();
 
     workspacePersistenceInFlightRef.current = operation;
@@ -3680,6 +3744,13 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     joinedHistoryWork.current = { scope: historyScope, pending: 0, queue: Promise.resolve() };
     setHistoryForwardBusy(false);
   }, [historyScope]);
+  const sharedWriteInterruptedMessage = language === 'zh'
+    ? '連線中斷，這次共享歌單修改未送出。請重新連線後再操作。'
+    : 'The connection was interrupted. Reconnect before making this shared setlist change.';
+  const sharedWriteConnectionIsCurrent = (epoch: number) => navigator.onLine !== false && connectionEpoch.current === epoch;
+  const assertSharedWriteConnection = (epoch: number) => {
+    if (!sharedWriteConnectionIsCurrent(epoch)) throw new Error(sharedWriteInterruptedMessage);
+  };
   const joinedWriteDeniedMessage = language === 'zh'
     ? '共享歌單的編輯權限已變更，這次修改未儲存。' : 'Editing access changed. This edit was not saved.';
   const refreshJoinedAfterDeniedWrite = useStableEvent(async (
@@ -3710,6 +3781,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     apply: async (entry, direction) => {
       const repository = cloudRepositoryRef.current;
       const scope = historyScope;
+      const epoch = connectionEpoch.current;
       const release = beginCloudMutation();
       toast.loading(language === 'zh'
         ? `正在${direction === 'undo' ? '撤銷' : '重做'}${entry.label.zh}…`
@@ -3731,6 +3803,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
           if (!navigator.onLine) throw new Error(language === 'zh' ? '請連線後再撤銷雲端操作。' : 'Go online to undo a cloud action.');
           if (!joinedId) await persistHistoryBaseline.current(current.songs, current.setlists, current.projects);
           try {
+            if (joinedId) assertSharedWriteConnection(epoch);
             entry = await repository.applyWorkspaceHistory(entry, direction, activeLibraryId ?? undefined);
           } catch (error) {
             if (!joinedId || !isSetlistWritePermissionError(error)) throw error;
@@ -3998,13 +4071,13 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     await performSelectionChange();
   };
 
-  const handleSaveLibrary = async () => {
+  const handleSaveLibrary = useStableEvent(async () => {
     try {
-      await persistWorkspace(songs, setlists);
+      await persistWorkspace(songs, setlists, projects, { manual: true });
     } catch (error) {
       toast.error(error instanceof Error ? error.message : copy.cloudSyncFailed);
     }
-  };
+  });
 
   const handleAppViewChange = (nextView: AppView) => {
     if (previewEditSession?.dirty) {
@@ -4159,7 +4232,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
 
       if (workspaceIsDirty && !isLeavingRevokedLibrary && decision !== 'discard') {
         try {
-          await persistWorkspace(songs, setlists, projects, { allowDuringLibraryTransition: true });
+          await persistWorkspace(songs, setlists, projects, { allowDuringLibraryTransition: true, manual: decision === 'save' });
         } catch (error) {
           if (!decision && workspaceAccount.current === account.id) setPendingWorkspaceSwitch(libraryId);
           throw error;
@@ -4696,9 +4769,12 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   const handleJoinedSetlistKeyChange = (listId: string, entryId: string, key: Key, suggestedCapo?: number) => {
     const repository = cloudRepositoryRef.current;
     if (!repository) return;
+    if (navigator.onLine === false) { toast.info(sharedWriteInterruptedMessage); return; }
+    const epoch = connectionEpoch.current;
     const work = joinedHistoryWork.current;
     const release = beginCloudMutation();
     work.queue = work.queue.then(async () => {
+      assertSharedWriteConnection(epoch);
       await repository.setProjectSetlistSongKey(entryId, key);
       if (joinedHistoryWork.current === work && cloudRepositoryRef.current === repository) {
         updateJoinedSetlistSongs(listId, songs => songs.map(entry => entry.id === entryId
@@ -4717,9 +4793,12 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       throw new Error(language === 'zh' ? '目前無法編輯這份共享歌單。' : 'You cannot edit this shared setlist.');
     }
     if (!Object.keys(settings).length) return;
+    const epoch = connectionEpoch.current;
+    assertSharedWriteConnection(epoch);
     const work = joinedHistoryWork.current;
     const release = beginCloudMutation();
     const save = work.queue.then(async () => {
+      assertSharedWriteConnection(epoch);
       const songData = await repository.saveSharedSetlistSongSettings(listId, entryId, settings);
       if (joinedHistoryWork.current === work && cloudRepositoryRef.current === repository) {
         updateJoinedSetlistSongs(listId, songs => songs.map(entry => entry.id === entryId ? { ...entry, songData } : entry));
@@ -6297,6 +6376,8 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
 
   const moveJoinedSetlistSong = (sourceId: string, targetId: string) => {
     if (!selectedSetlist || !cloudRepositoryRef.current) return;
+    if (navigator.onLine === false) { toast.info(sharedWriteInterruptedMessage); return; }
+    const epoch = connectionEpoch.current;
     const nextSongs = reorderSetlistSongs(selectedSetlist.songs, sourceId, targetId);
     if (nextSongs === selectedSetlist.songs) return;
     const before = selectedSetlist;
@@ -6310,6 +6391,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     work.pending += 1;
     if (!historyDragGroup.current) setHistoryForwardBusy(true);
     work.queue = work.queue.catch(() => undefined).then(async () => {
+      assertSharedWriteConnection(epoch);
       await repository.applyWorkspaceHistory(entry,'redo',requestLibraryId ?? undefined);
       if (historyLive.current.scope === work.scope && cloudRepositoryRef.current === repository) globalHistory.record(entry);
     }).catch(async error => {
@@ -6319,6 +6401,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         return;
       }
       toast.error(error instanceof Error ? error.message : copy.cloudSyncFailed);
+      if (navigator.onLine === false) return;
       try {
         const fresh = await repository.loadJoinedWorkspace();
         if (historyLive.current.scope === work.scope && cloudRepositoryRef.current === repository) {
@@ -6567,6 +6650,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     setPreviewEditSession(null);
   }, [handleSetlistSongContentChange, handleSongChange, isSetlistMode, previewEditSession, selectedSetlistSong?.id, song?.id]);
 
+  const commitLivePreviewDraft = useStableEvent((draft: PreviewEditSession) => commitPreviewEditSession(draft));
   const waitForWorkspaceStateCommit = () => new Promise<void>((resolve) => {
     window.requestAnimationFrame(() => resolve());
   });
@@ -6850,40 +6934,27 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         const assignmentBySetlistId = new Map(
           workspace.setlists.map((item) => [item.id, item.assignedToCurrentUser === true] as const)
         );
-        const remoteSetlistById = new Map<string, Setlist>(workspace.setlists.map((item) => [item.id, item]));
-        const revokedSetlistIds = new Set<string>(
-          setlistsRef.current
-            .filter((item) => (
-              item.assignedToCurrentUser === true
-              && assignmentBySetlistId.get(item.id) !== true
-              && !isTeamAdministrator(activeLibraryRoleRef.current)
-              && item.createdBy !== authenticatedUser.id
-            ))
-            .map((item) => item.id)
-        );
-        const applyAssignmentFlags = (items: Setlist[]) => items.map((item) => {
-          const source: Setlist = revokedSetlistIds.has(item.id)
-            ? (remoteSetlistById.get(item.id) ?? item)
-            : item;
-          return {
-            ...source,
-            assignedToCurrentUser: assignmentBySetlistId.get(item.id) ?? false
-          };
+        const revokedSetlistIds = new Set(setlistsRef.current
+          .filter(item => item.assignedToCurrentUser === true && assignmentBySetlistId.get(item.id) !== true
+            && !isTeamAdministrator(activeLibraryRoleRef.current) && item.createdBy !== authenticatedUser.id)
+          .map(item => item.id));
+        const applyAssignmentFlags = (items: Setlist[]) => items.map(item => {
+          const assignedToCurrentUser = assignmentBySetlistId.get(item.id) ?? false;
+          return Boolean(item.assignedToCurrentUser) === assignedToCurrentUser
+            ? item : { ...item, assignedToCurrentUser };
         });
-        setSetlists(applyAssignmentFlags);
+
+        // Preserve the local edit and its saved baseline; refreshing access is
+        // not a save or a reason to overwrite a draft with cloud contents.
         if (revokedSetlistIds.size > 0) {
-          // Only revoked setlists are intentionally restored from the remote
-          // snapshot. Assignment updates elsewhere must not mark unrelated,
-          // still-debouncing local edits as saved.
-          setSavedSetlists((current) => current.map((item) => {
-            if (!revokedSetlistIds.has(item.id)) return item;
-            const remote = remoteSetlistById.get(item.id) ?? item;
-            return {
-              ...remote,
-              assignedToCurrentUser: assignmentBySetlistId.get(item.id) ?? false
-            };
-          }));
+          const draft = previewEditSessionRef.current;
+          if (draft && setlistsRef.current.some(list => revokedSetlistIds.has(list.id)
+            && list.songs.some(entry => entry.id === draft.previewIdentity))) {
+            commitLivePreviewDraft(draft);
+          }
         }
+        setSetlists(applyAssignmentFlags);
+        setSavedSetlists(applyAssignmentFlags);
         if (revokedSetlistIds.size > 0) {
           setMultiSelectedSetlistIds((current) => current.filter((id) => !revokedSetlistIds.has(id)));
           setProjectPicker((current) => current && current.setlistIds.some((id) => revokedSetlistIds.has(id)) ? null : current);
@@ -6892,16 +6963,9 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
             closeSetlistEditorAssignments();
           }
           setIsSetlistActionsMenuOpen(false);
-          const activeSession = previewEditSessionRef.current;
-          if (activeSession && workspace.setlists.some((item) => (
-            revokedSetlistIds.has(item.id)
-            && item.songs.some((setlistSong) => setlistSong.id === activeSession.previewIdentity)
-          ))) {
-            setPreviewEditSession(null);
-          }
           toast.info(language === 'zh'
-            ? '你的歌單編輯指派已被移除，該歌單已恢復為雲端版本並改為唯讀。'
-            : 'A setlist assignment was removed. That setlist was restored from the cloud and is now read-only.');
+            ? '你的歌單編輯指派已被移除。該歌單目前為唯讀，未儲存的修改會保留在本機。'
+            : 'This setlist assignment was removed. The setlist is read-only and unsaved edits stay on this device.');
         }
       } catch (error) {
         if (!cancelled
@@ -6950,7 +7014,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
             || Boolean(previewEditSessionRef.current?.dirty);
           const pendingPreviewSession = previewEditSessionRef.current;
           if (pendingPreviewSession?.dirty) {
-            commitPreviewEditSession(pendingPreviewSession);
+            commitLivePreviewDraft(pendingPreviewSession);
             await waitForWorkspaceStateCommit();
           }
           if (cancelled || libraryTransitionOwnerRef.current !== membershipTransitionOwner) return;
@@ -7003,7 +7067,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
           setIsSwitchingLibrary(true);
           const pendingPreviewSession = previewEditSessionRef.current;
           if (pendingPreviewSession?.dirty) {
-            commitPreviewEditSession(pendingPreviewSession);
+            commitLivePreviewDraft(pendingPreviewSession);
             await waitForWorkspaceStateCommit();
           }
           if (cancelled || libraryTransitionOwnerRef.current !== membershipTransitionOwner) return;
@@ -7146,11 +7210,22 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       void refreshAssignmentAccess();
       void reconcileActiveMembership();
     };
+    const handleReconnect = () => {
+      if (teamSaveScope && teamDraftsAwaitingReview.current.has(teamSaveScope)) {
+        toast.info(language === 'zh'
+          ? '離線修改已保留在本機。請確認權限後按「儲存修改」。'
+          : 'Offline edits remain on this device. Use Save Changes after verifying access.',
+        { id: 'team-offline-draft' });
+      }
+      handleWindowFocus();
+    };
     window.addEventListener('focus', handleWindowFocus);
+    window.addEventListener('online', handleReconnect);
 
     return () => {
       cancelled = true;
       window.removeEventListener('focus', handleWindowFocus);
+      window.removeEventListener('online', handleReconnect);
       unsubscribe();
     };
   // The subscription is intentionally recreated only when the active team changes.
@@ -8373,11 +8448,13 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       window.clearTimeout(autoSaveTimeoutRef.current);
     }
 
+    const epoch = connectionEpoch.current;
     autoSaveTimeoutRef.current = window.setTimeout(() => {
+      autoSaveTimeoutRef.current = null;
+      if (teamSaveScope && (teamDraftsAwaitingReview.current.has(teamSaveScope) || epoch !== connectionEpoch.current)) return;
       void persistWorkspace(songs, setlists, projects).catch(() => {
         setSyncStatus(navigator.onLine ? 'failed' : 'offline');
       });
-      autoSaveTimeoutRef.current = null;
     }, 1000);
 
     return () => {
@@ -8386,7 +8463,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         autoSaveTimeoutRef.current = null;
       }
     };
-  }, [isApplyingAppUpdate, usingStartupCache, historyForwardBusy, pendingWorkspaceSwitch, isAutoSaveEnabled, projects, setlists, songs, workspaceIsDirty, isTeamWorkspace, teamDraft.ready, teamDraft.pending]);
+  }, [isApplyingAppUpdate, usingStartupCache, historyForwardBusy, pendingWorkspaceSwitch, isAutoSaveEnabled, projects, setlists, songs, workspaceIsDirty, isTeamWorkspace, teamSaveScope, teamDraft.ready, teamDraft.pending]);
 
   // Latest-snapshot ref read by the exit flush below. Updated every render so
   // the (once-registered) listeners always see the current workspace.
@@ -8602,7 +8679,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
 
     window.addEventListener('keydown', handleSaveKeyDown);
     return () => window.removeEventListener('keydown', handleSaveKeyDown);
-  }, [songs, song, selectedSongId]);
+  }, [handleSaveLibrary]);
 
   useEffect(() => {
     const isTextEntryTarget = (target: EventTarget | null) => (
@@ -12815,8 +12892,12 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         const now = Date.now();
         const renew = <T extends { id: string; updatedAt: number }>(items: T[], saved: T[]) => items.map((item) =>
           saved.some((other) => other.id === item.id && JSON.stringify(other) === JSON.stringify(item)) ? item : { ...item, updatedAt: now });
+        if (teamSaveScope) teamDraftsAwaitingReview.current.add(teamSaveScope);
+        const liveAssignments = new Map(setlists.map(item => [item.id, item.assignedToCurrentUser]));
         setSongs(renew(restored.workspace.songs, savedSongs));
-        setSetlists(renew(restored.workspace.setlists, savedSetlists));
+        setSetlists(renew(restored.workspace.setlists.map(item => ({
+          ...item, assignedToCurrentUser: liveAssignments.get(item.id) === true
+        })), savedSetlists));
         setProjects(renew(restored.workspace.projects, savedProjects));
         teamDraft.restored();
       })()} />

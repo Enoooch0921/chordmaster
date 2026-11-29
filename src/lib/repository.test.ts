@@ -456,6 +456,27 @@ describe('cloud repository shared setlist updates', () => {
     expect(entries.delete).not.toHaveBeenCalled();
   });
 
+  it('stops a setlist save before its first write if the connection changes during the lookup', async () => {
+    let finishLookup!: (value: { data: null; error: null }) => void;
+    const setlist = makeBuilder({ maybeSingle: vi.fn().mockReturnValue(new Promise(resolve => { finishLookup = resolve; })) });
+    mocks.from.mockReturnValue(setlist);
+    const repository = createRepository();
+    repository.setActiveLibrary('team-1');
+    let connected = true;
+    const error = new Error('connection changed');
+    const save = repository.saveSetlist(makeSetlist(['kept']), undefined, { teamRole: 'admin', beforeWrite: () => {
+      if (!connected) throw error;
+    } });
+    const rejected = expect(save).rejects.toBe(error);
+    await vi.waitFor(() => expect(setlist.maybeSingle).toHaveBeenCalled());
+    connected = false;
+    finishLookup({ data: null, error: null });
+    await rejected;
+    expect(setlist.insert).not.toHaveBeenCalled();
+    expect(setlist.update).not.toHaveBeenCalled();
+    expect(setlist.upsert).not.toHaveBeenCalled();
+  });
+
   it('preserves the old-server role guard when checked deletion is not deployed yet', async () => {
     const entries = makeBuilder({ upsert: vi.fn().mockResolvedValue({ error: new Error('Role changed') }) });
     mocks.from.mockImplementation(table => table === 'setlist_songs' ? entries : makeBuilder());

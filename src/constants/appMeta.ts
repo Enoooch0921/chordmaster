@@ -95,6 +95,15 @@ const localizedMeta: Record<AppLanguage, {
       {
         version: APP_VERSION,
         date: '2026-11-29',
+        title: 'Offline drafts and reconnecting',
+        bullets: [
+          'Offline team edits stay in a local draft. After reconnecting, Save Changes checks the current team role and setlist assignments before uploading.',
+          'Shared setlist changes that had not been sent before disconnecting are never replayed on reconnect.'
+        ]
+      },
+      {
+        version: '0.12.77',
+        date: '2026-11-29',
         title: 'Shared setlist editing after access changes',
         bullets: [
           'An open shared song editor continues to check access. Viewers return to the chart and members who lose all access return to the list.',
@@ -1478,6 +1487,15 @@ const localizedMeta: Record<AppLanguage, {
     changelogEntries: [
       {
         version: APP_VERSION,
+        date: '2026-11-29',
+        title: '離線草稿與重連權限',
+        bullets: [
+          '離線時的團隊歌單與譜面修改保留在本機。重連後要按「儲存修改」，並通過最新的團隊角色和歌單指派檢查，才會上傳。',
+          '重連後不會補送斷線前尚未送出的共享歌單操作。'
+        ]
+      },
+      {
+        version: '0.12.77',
         date: '2026-11-29',
         title: '共享歌單編輯權限更新',
         bullets: [

@@ -95,7 +95,7 @@ it('saves the identified draft and its date before switching to personal', async
   await screen.findByRole('alertdialog', { name: '儲存後切換工作區？' });
   fireEvent.click(screen.getByRole('button', { name: '儲存並切換' }));
   await waitFor(() => expect(state.load).toHaveBeenCalledWith('personal'));
-  expect(state.saveSong).toHaveBeenCalledWith(expect.objectContaining({title:'點燃（官方版）',lastEditedAt:expect.any(Number),sections:expect.arrayContaining([expect.objectContaining({bars:expect.arrayContaining([expect.objectContaining({chords:expect.arrayContaining(['Dm'])})])})])}));
+  expect(state.saveSong).toHaveBeenCalledWith(expect.objectContaining({title:'點燃（官方版）',lastEditedAt:expect.any(Number),sections:expect.arrayContaining([expect.objectContaining({bars:expect.arrayContaining([expect.objectContaining({chords:expect.arrayContaining(['Dm'])})])})])}), expect.objectContaining({ beforeWrite: expect.any(Function) }));
 });
 it('discards the unfinished draft only when explicitly selected, then switches', async () => {
   render(view()); await editChord(); await choosePersonal();
@@ -144,4 +144,100 @@ it.each([true, false])('switches after NAS disk full only when the source draft 
       expect(await readTeamDraft('user', 'team')).toBeNull();
     }
   } finally { vi.stubGlobal('indexedDB', originalDatabase); }
+});
+
+it.each(['viewer', 'removed', 'admin'] as const)(
+  'holds offline team setlist changes on reconnect and checks fresh membership before explicit save (%s)',
+  async nextRole => {
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+    const originalDatabase = window.indexedDB;
+    vi.stubGlobal('indexedDB', new IDBFactory());
+    const firstRole = { ...team, role: 'admin' };
+    try {
+      const source = remoteWorkspace.songs[0];
+      remoteWorkspace.setlists = [{
+        id: 'meeting', name: '主日敬拜', displayMode: 'chord-movable-key', createdAt: 1, updatedAt: 1,
+        createdBy: 'owner', songs: [{ id: 'entry', setlistId: 'meeting', songId: source.id, songData: source, order: 0, sectionOrder: ['verse'] }]
+      }];
+      state.list.mockResolvedValue([personal, firstRole]);
+      saveNavigationLocation(getNavigationStorageKey('user', 'team'), {
+        version: 1, workspaceMode: 'setlists', filter: { kind: 'all' }, parentFilter: { kind: 'all' },
+        view: 'detail', setlistId: 'meeting', songId: 'entry'
+      });
+      render(view());
+      const name = await screen.findByRole('textbox', { name: '歌單名稱' });
+      act(() => {
+        online.mockReturnValue(false);
+        window.dispatchEvent(new Event('offline'));
+      });
+      fireEvent.change(name, { target: { value: '離線歌單草稿' } });
+
+      let finishMembership!: (value: unknown) => void;
+      state.list.mockImplementationOnce(() => new Promise(resolve => { finishMembership = resolve; }));
+      const next = nextRole === 'removed' ? [personal] : [personal, { ...team, role: nextRole }];
+      state.list.mockResolvedValue(next);
+      act(() => {
+        online.mockReturnValue(true);
+        window.dispatchEvent(new Event('online'));
+      });
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 1250)); });
+      expect(state.saveSetlist).not.toHaveBeenCalled();
+      expect(state.saveSong).not.toHaveBeenCalled();
+      await act(async () => finishMembership(next));
+      if (nextRole !== 'admin') await screen.findByRole('heading', { name: '離線歌單草稿' });
+      fireEvent.keyDown(window, { key: 's', ctrlKey: true });
+      if (nextRole === 'admin') {
+        await waitFor(() => expect(state.saveSetlist).toHaveBeenCalledWith(expect.objectContaining({ name: '離線歌單草稿' }),
+          expect.anything(), expect.objectContaining({ teamRole: 'admin' })));
+      } else {
+        await screen.findByText(/目前權限無法儲存這份歌單/);
+        expect(state.saveSetlist).not.toHaveBeenCalled();
+        expect((await readTeamDraft('user', 'team'))?.workspace.setlists[0].name).toBe('離線歌單草稿');
+      }
+    } finally {
+      online.mockRestore();
+      vi.stubGlobal('indexedDB', originalDatabase);
+    }
+  }
+);
+
+it('preserves a dirty assigned setlist when the assignment disappears on reconnect', async () => {
+  const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+  const originalDatabase = window.indexedDB;
+  vi.stubGlobal('indexedDB', new IDBFactory());
+  try {
+    const source = remoteWorkspace.songs[0];
+    remoteWorkspace.setlists = [{
+      id: 'meeting', name: '主日敬拜', displayMode: 'chord-movable-key', createdAt: 1, updatedAt: 1,
+      createdBy: 'another-member', assignedToCurrentUser: true,
+      songs: [{ id: 'entry', setlistId: 'meeting', songId: source.id, songData: source, order: 0, sectionOrder: ['verse'] }]
+    }];
+    state.list.mockResolvedValue([personal, { ...team, role: 'editor', ownerUserId: 'another-member' }]);
+    saveNavigationLocation(getNavigationStorageKey('user', 'team'), {
+      version: 1, workspaceMode: 'setlists', filter: { kind: 'all' }, parentFilter: { kind: 'all' },
+      view: 'detail', setlistId: 'meeting', songId: 'entry'
+    });
+    render(view());
+    const name = await screen.findByRole('textbox', { name: '歌單名稱' });
+    act(() => {
+      online.mockReturnValue(false);
+      window.dispatchEvent(new Event('offline'));
+    });
+    fireEvent.change(name, { target: { value: '仍在本機的草稿' } });
+    state.load.mockResolvedValue({
+      ...remoteWorkspace, setlists: remoteWorkspace.setlists.map(list => ({ ...list, assignedToCurrentUser: false }))
+    });
+    act(() => {
+      online.mockReturnValue(true);
+      window.dispatchEvent(new Event('online'));
+    });
+    await screen.findByRole('heading', { name: '仍在本機的草稿' });
+    fireEvent.keyDown(window, { key: 's', ctrlKey: true });
+    await screen.findByText(/目前權限無法儲存這份歌單/);
+    expect(state.saveSetlist).not.toHaveBeenCalled();
+    expect((await readTeamDraft('user', 'team'))?.workspace.setlists[0].name).toBe('仍在本機的草稿');
+  } finally {
+    online.mockRestore();
+    vi.stubGlobal('indexedDB', originalDatabase);
+  }
 });

@@ -277,6 +277,7 @@ const upsertProfile = async (userId: string, email: string, name: string, pictur
 };
 
 export interface SetlistSaveOptions {
+  beforeWrite?: () => void;
   // Captured at the caller's permission preflight, not re-read mid-save.
   teamRole?: LibraryRole;
   // Origin of a live reference's first private edit. The server validates it
@@ -322,13 +323,13 @@ export interface WorkspaceRepository {
   loadTeamSourceSong(song: StoredSong): Promise<StoredSong | null>;
   syncPersonalSongFromTeam(song: StoredSong): Promise<StoredSong>;
   savePersonalSong(song: StoredSong): Promise<void>;
-  saveSong(song: StoredSong, options?: { createOnly?: boolean }): Promise<void>;
+  saveSong(song: StoredSong, options?: { createOnly?: boolean; beforeWrite?: () => void }): Promise<void>;
   setOriginalTempoIfUnset(songId: string, tempo: number, libraryId: string): Promise<{ before: StoredSong; after: StoredSong }>;
   saveSetlist(setlist: Setlist, previousSetlist?: Setlist, options?: SetlistSaveOptions): Promise<void>;
-  saveProject(project: Project): Promise<void>;
-  deleteSong(id: string): Promise<void>;
-  deleteSetlist(id: string): Promise<void>;
-  deleteProject(id: string): Promise<void>;
+  saveProject(project: Project, beforeWrite?: () => void): Promise<void>;
+  deleteSong(id: string, beforeWrite?: () => void): Promise<void>;
+  deleteSetlist(id: string, beforeWrite?: () => void): Promise<void>;
+  deleteProject(id: string, beforeWrite?: () => void): Promise<void>;
   trashWorkspaceResource(type: 'project' | 'setlist' | 'entry', id: string, expected: Record<string, unknown>): Promise<string>;
   trashWorkspaceResources(resources: Array<{ type: HistoryTrashResource['type']; id: string; expected: Record<string, unknown> }>): Promise<HistoryTrashResource[]>;
   applyWorkspaceHistory(entry: WorkspaceHistoryEntry, direction: 'undo' | 'redo', libraryId?: string): Promise<WorkspaceHistoryEntry>;
@@ -1539,6 +1540,7 @@ const persistSetlistSongs = async (setlist: Setlist, previousSetlist?: Setlist, 
   const changedRows = rows.filter((row, index) => previousRows.get(row.id) !== comparable(normalized[index], index));
 
   if (changedRows.length > 0) {
+    options?.beforeWrite?.();
     const { error } = await supabase.from('setlist_songs').upsert(changedRows, { onConflict: 'id' });
     if (error) throw error;
   }
@@ -1547,6 +1549,7 @@ const persistSetlistSongs = async (setlist: Setlist, previousSetlist?: Setlist, 
   const removedIds = previousIds.filter((id) => !retainedIds.has(id));
   if (removedIds.length > 0) {
     if (options?.teamRole) {
+      options.beforeWrite?.();
       const { error } = await supabase.rpc('delete_setlist_entries_checked', {
         p_setlist_id: setlist.id, p_entry_ids: removedIds, p_expected_role: options.teamRole
       });
@@ -1555,10 +1558,12 @@ const persistSetlistSongs = async (setlist: Setlist, previousSetlist?: Setlist, 
       // An older NAS has only the original trigger preflight. Preserve that
       // behavior until its migration is deployed, including removal-only saves.
       if (rows.length) {
+        options.beforeWrite?.();
         const { error: guardError } = await supabase.from('setlist_songs').upsert(rows, { onConflict: 'id' });
         if (guardError) throw guardError;
       }
     }
+    options?.beforeWrite?.();
     const { error } = await supabase.from('setlist_songs')
       .delete().eq('setlist_id', setlist.id).in('id', removedIds);
     if (error) throw error;
@@ -1623,7 +1628,8 @@ export const createCloudRepository = (params: {
     song: StoredSong,
     libraryId: string,
     clientLegacyId?: string,
-    createOnly = false
+    createOnly = false,
+    beforeWrite?: () => void
   ) => {
     if (!supabase) {
       throw new Error('Supabase is not configured.');
@@ -1655,6 +1661,7 @@ export const createCloudRepository = (params: {
       updated_at: now
     };
 
+    beforeWrite?.();
     await persistLibraryRow('songs', payload, existingSong);
   };
 
@@ -1688,6 +1695,7 @@ export const createCloudRepository = (params: {
     const songsUnchanged = previousSetlist
       && setlistSongsSignature(setlist.songs) === setlistSongsSignature(previousSetlist.songs);
 
+    options?.beforeWrite?.();
     await persistLibraryRow('setlists', payload, existingSetlist);
 
     if (!songsUnchanged) {
@@ -1695,7 +1703,7 @@ export const createCloudRepository = (params: {
     }
   };
 
-  const saveProjectToLibrary = async (project: Project, libraryId: string) => {
+  const saveProjectToLibrary = async (project: Project, libraryId: string, beforeWrite?: () => void) => {
     if (!supabase) {
       throw new Error('Supabase is not configured.');
     }
@@ -1712,6 +1720,7 @@ export const createCloudRepository = (params: {
       updated_at: updatedAtIso
     };
 
+    beforeWrite?.();
     await persistLibraryRow('projects', payload, existingProject);
   };
 
@@ -2175,7 +2184,7 @@ export const createCloudRepository = (params: {
 
     async saveSong(song, options) {
       const libraryId = await ensureLibraryId();
-      await saveSongToLibrary(song, libraryId, undefined, options?.createOnly);
+      await saveSongToLibrary(song, libraryId, undefined, options?.createOnly, options?.beforeWrite);
     },
 
     async setOriginalTempoIfUnset(songId, tempo, libraryId) {
@@ -2206,9 +2215,9 @@ export const createCloudRepository = (params: {
       await saveSetlistToLibrary(setlist, libraryId, previousSetlist, options);
     },
 
-    async saveProject(project) {
+    async saveProject(project, beforeWrite) {
       const libraryId = await ensureLibraryId();
-      await saveProjectToLibrary(project, libraryId);
+      await saveProjectToLibrary(project, libraryId, beforeWrite);
     },
 
     async trashWorkspaceResource(type, id, expected) {
@@ -2309,12 +2318,13 @@ export const createCloudRepository = (params: {
       return data as HistoryTrashResource[];
     },
 
-    async deleteProject(id) {
+    async deleteProject(id, beforeWrite) {
       if (!supabase) {
         throw new Error('Supabase is not configured.');
       }
 
       const libraryId = await ensureLibraryId();
+      beforeWrite?.();
       const { data, error } = await supabase
         .from('projects')
         .delete()
@@ -2331,12 +2341,13 @@ export const createCloudRepository = (params: {
       }
     },
 
-    async deleteSong(id) {
+    async deleteSong(id, beforeWrite) {
       if (!supabase) {
         throw new Error('Supabase is not configured.');
       }
 
       const libraryId = await ensureLibraryId();
+      beforeWrite?.();
       const { error } = await supabase
         .from('songs')
         .delete()
@@ -2348,17 +2359,19 @@ export const createCloudRepository = (params: {
       }
     },
 
-    async deleteSetlist(id) {
+    async deleteSetlist(id, beforeWrite) {
       if (!supabase) {
         throw new Error('Supabase is not configured.');
       }
 
       const libraryId = await ensureLibraryId();
+      beforeWrite?.();
       await supabase
         .from('setlist_songs')
         .delete()
         .eq('setlist_id', id);
 
+      beforeWrite?.();
       const { error } = await supabase
         .from('setlists')
         .delete()

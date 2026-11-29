@@ -108,7 +108,13 @@ export const syncWorkspaceDiff = async (params: {
   savedSetlists: Setlist[];
   savedProjects: Project[];
   teamRole?: LibraryRole;
+  beforeWrite?: () => void;
 }) => {
+  const { beforeWrite, repository } = params;
+  const write = async <T,>(operation: () => Promise<T>) => {
+    beforeWrite?.();
+    return operation();
+  };
   const cloudSongs = params.songs.filter((song) => !isLocalOnlySymbolTestSong(song));
   const cloudSavedSongs = params.savedSongs.filter((song) => !isLocalOnlySymbolTestSong(song));
   const localOnlySongIds = new Set(
@@ -132,14 +138,14 @@ export const syncWorkspaceDiff = async (params: {
 
   // Phase 1: deletes (parallel; songs and setlists deletes are independent).
   await Promise.all([
-    ...songDiff.deleted.map((songId) => params.repository.deleteSong(songId)),
-    ...setlistDiff.deleted.map((setlistId) => params.repository.deleteSetlist(setlistId))
+    ...songDiff.deleted.map((songId) => write(() => beforeWrite ? repository.deleteSong(songId, beforeWrite) : repository.deleteSong(songId))),
+    ...setlistDiff.deleted.map((setlistId) => write(() => beforeWrite ? repository.deleteSetlist(setlistId, beforeWrite) : repository.deleteSetlist(setlistId)))
   ]);
 
   // Phase 2: project upserts must complete before setlist upserts so the
   // setlist.project_id FK target exists.
   if (projectDiff.changed.length > 0) {
-    await Promise.all(projectDiff.changed.map((project) => params.repository.saveProject(project)));
+    await Promise.all(projectDiff.changed.map((project) => write(() => beforeWrite ? repository.saveProject(project, beforeWrite) : repository.saveProject(project))));
   }
 
   // Phase 3: song upserts must complete before setlist upserts so each
@@ -147,8 +153,8 @@ export const syncWorkspaceDiff = async (params: {
   const embeddedSongs = collectEmbeddedSetlistSongs(cloudSetlists, cloudSongs)
     .filter((song) => !isLocalOnlySymbolTestSong(song));
   await Promise.all([
-    ...songDiff.changed.map((song) => params.repository.saveSong(song)),
-    ...embeddedSongs.map((song) => params.repository.saveSong(song))
+    ...[...songDiff.changed, ...embeddedSongs].map(song =>
+      write(() => beforeWrite ? repository.saveSong(song, { beforeWrite }) : repository.saveSong(song)))
   ]);
 
   // Phase 4: setlist upserts (parallel). Pass the saved previous setlist so
@@ -161,9 +167,10 @@ export const syncWorkspaceDiff = async (params: {
         const source = cloudSongs.find(song => song.id === entry.songId);
         return entry.songData && !before?.songData && !entry.copySourceId && source ? [[entry.id, source]] : [];
       }));
-      if (!params.teamRole && !Object.keys(sourceEditBases).length) return params.repository.saveSetlist(setlist, previous);
-      return params.repository.saveSetlist(setlist, previous, { ...(params.teamRole ? { teamRole: params.teamRole } : {}),
-        ...(Object.keys(sourceEditBases).length ? { sourceEditBases } : {}) });
+      if (!params.teamRole && !params.beforeWrite && !Object.keys(sourceEditBases).length) return write(() => params.repository.saveSetlist(setlist, previous));
+      return write(() => params.repository.saveSetlist(setlist, previous, { ...(params.teamRole ? { teamRole: params.teamRole } : {}),
+        ...(params.beforeWrite ? { beforeWrite: params.beforeWrite } : {}),
+        ...(Object.keys(sourceEditBases).length ? { sourceEditBases } : {}) }));
     }));
   }
 
@@ -171,7 +178,7 @@ export const syncWorkspaceDiff = async (params: {
   // have been saved with their new project_id, so the FK on-delete behavior
   // doesn't surprise us).
   if (projectDiff.deleted.length > 0) {
-    await Promise.all(projectDiff.deleted.map((projectId) => params.repository.deleteProject(projectId)));
+    await Promise.all(projectDiff.deleted.map((projectId) => write(() => beforeWrite ? repository.deleteProject(projectId, beforeWrite) : repository.deleteProject(projectId))));
   }
 
   return {
