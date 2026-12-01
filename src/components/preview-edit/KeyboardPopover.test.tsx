@@ -10,7 +10,7 @@ it('focuses the visible positioned panel, preserves an input focus on resize, an
     focus.call(this, options);
   });
   try {
-    render(<KeyboardPopover label="Settings"><input aria-label="Tempo" /></KeyboardPopover>);
+    render(<KeyboardPopover label="Settings" closeLabel="Close settings"><input aria-label="Tempo" /></KeyboardPopover>);
     const trigger = screen.getByRole('button', { name: 'Settings' });
     trigger.focus(); fireEvent.click(trigger);
     const panel = screen.getByRole('dialog', { name: 'Settings' });
@@ -20,7 +20,7 @@ it('focuses the visible positioned panel, preserves an input focus on resize, an
     vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue({ left: 300, right: 350, top: 400, bottom: 440, width: 50, height: 40, x: 300, y: 400, toJSON() {} });
     fireEvent(window, new Event('resize'));
     expect(input).toHaveFocus();
-    fireEvent.click(screen.getByRole('button', { name: '關閉Settings' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Close settings' }));
     expect(trigger).toHaveFocus();
     expect(panel).toHaveAttribute('inert');
     await waitFor(() => expect(panel).not.toBeInTheDocument());

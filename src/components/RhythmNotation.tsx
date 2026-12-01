@@ -1,5 +1,7 @@
 import NotationSelectionPointer from './NotationSelectionPointer';
 import React from 'react';
+import { useStableNotationEvent } from '../hooks/useStableEvent';
+import { isRhythmTieNote } from '../utils/rhythmUtils';
 import { getHeadCenterUnit, getRhythmEventGlyph, parseRhythmNotation, rationalizeRhythmDisplay, rhythmUnitsEqual } from '../utils/rhythmUtils';
 import { buildCompactRhythmGeometry, getCompactRhythmCenterUnit, getTaperedRhythmTiePath } from '../lib/rhythmGeometry';
 import CompactRhythmRenderer, { type CompactRhythmGlyphAnchor } from './CompactRhythmRenderer';
@@ -29,6 +31,8 @@ interface RhythmNotationProps {
   showInsertCursor?: boolean;
   tieFromPrevious?: boolean;
   nextNotationForCrossBar?: string;
+  continuesOnNextLine?: boolean;
+  nextVoiceId?: string;
   nextTimeSignatureForCrossBar?: string;
   color?: string;
   onEventSelect?: (eventIndex: number, event?: React.MouseEvent<HTMLElement>) => void;
@@ -59,6 +63,8 @@ const RhythmNotation: React.FC<RhythmNotationProps> = ({
   showInsertCursor = false,
   tieFromPrevious = false,
   nextNotationForCrossBar,
+  continuesOnNextLine = false,
+  nextVoiceId,
   nextTimeSignatureForCrossBar,
   color,
   onEventSelect,
@@ -304,20 +310,21 @@ const RhythmNotation: React.FC<RhythmNotationProps> = ({
     [visibleEvents]
   );
   const nextCrossBarPlayableHeadPercent = React.useMemo(() => {
-    if (!nextNotationForCrossBar?.trim()) {
+    const last = parsed.events.at(-1);
+    if (!last?.tieAfter || !rhythmUnitsEqual(last.endUnit, parsed.barUnits) || !nextNotationForCrossBar?.trim()) {
       return null;
     }
 
     const nextParsed = parseRhythmNotation(nextNotationForCrossBar, nextTimeSignatureForCrossBar || timeSignature);
-    const firstPlayableEvent = nextParsed.events.find((event) => !event.isRest && !event.isHidden && !event.isSlash);
-    if (!firstPlayableEvent) {
+    const firstPlayableEvent = nextParsed.events[0];
+    if (!isRhythmTieNote(firstPlayableEvent)) {
       return null;
     }
 
     return (getHeadCenterUnit(firstPlayableEvent) * 100) / Math.max(1, nextParsed.barUnits);
-  }, [nextNotationForCrossBar, nextTimeSignatureForCrossBar, timeSignature]);
+  }, [nextNotationForCrossBar, nextTimeSignatureForCrossBar, parsed, timeSignature]);
   React.useEffect(() => {
-    if (renderMode !== 'preview' || !nextNotationForCrossBar?.trim()) {
+    if (renderMode !== 'preview' || nextCrossBarPlayableHeadPercent === null || !parsed.events.at(-1)?.tieAfter) {
       setMeasuredNextCrossBarEndPercent(null);
       return;
     }
@@ -343,9 +350,11 @@ const RhythmNotation: React.FC<RhythmNotationProps> = ({
         ? Array.from(scope.querySelectorAll<HTMLElement>('[data-rhythm-notation]'))
         : Array.from(document.querySelectorAll<HTMLElement>('[data-rhythm-notation]'));
       const voiceId = sourceRoot.closest<HTMLElement>('[data-rhythm-voice]')?.dataset.rhythmVoice ?? 'primary';
-      const sameVoiceRoots = rhythmRoots.filter(root => (root.closest<HTMLElement>('[data-rhythm-voice]')?.dataset.rhythmVoice ?? 'primary') === voiceId);
-      const sourceIndex = sameVoiceRoots.indexOf(sourceRoot);
-      const nextRoot = sourceIndex >= 0 ? sameVoiceRoots[sourceIndex + 1] ?? null : null;
+      const sourceIndex = rhythmRoots.indexOf(sourceRoot);
+      const sourceBar = sourceRoot.closest('.sheet-bar');
+      const nextRoot = rhythmRoots.slice(sourceIndex + 1).find(root =>
+        (!sourceBar || root.closest('.sheet-bar') !== sourceBar)
+        && (root.closest<HTMLElement>('[data-rhythm-voice]')?.dataset.rhythmVoice ?? 'primary') === (nextVoiceId ?? voiceId));
       const firstNextGlyph = nextRoot?.querySelector<HTMLElement>('[data-rhythm-glyph]');
 
       if (!firstNextGlyph) {
@@ -375,10 +384,10 @@ const RhythmNotation: React.FC<RhythmNotationProps> = ({
       frameId = window.requestAnimationFrame(measure);
     };
 
-    const observer = new ResizeObserver(scheduleMeasure);
-    observer.observe(currentRoot);
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(scheduleMeasure);
+    observer?.observe(currentRoot);
     if (currentRoot.parentElement) {
-      observer.observe(currentRoot.parentElement);
+      observer?.observe(currentRoot.parentElement);
     }
     scheduleMeasure();
     const delayedMeasureId = window.setTimeout(scheduleMeasure, 120);
@@ -386,7 +395,7 @@ const RhythmNotation: React.FC<RhythmNotationProps> = ({
     window.addEventListener('resize', scheduleMeasure);
 
     return () => {
-      observer.disconnect();
+      observer?.disconnect();
       window.removeEventListener('resize', scheduleMeasure);
       window.clearTimeout(delayedMeasureId);
       window.clearTimeout(settledMeasureId);
@@ -394,7 +403,7 @@ const RhythmNotation: React.FC<RhythmNotationProps> = ({
         window.cancelAnimationFrame(frameId);
       }
     };
-  }, [crossBarMeasurementVersion, crossBarNoteheadOvershootPx, glyphs.length, nextNotationForCrossBar, nextTimeSignatureForCrossBar, notation, renderMode, timeSignature]);
+  }, [crossBarMeasurementVersion, crossBarNoteheadOvershootPx, glyphs.length, nextCrossBarPlayableHeadPercent, nextVoiceId, parsed.events, renderMode]);
   const editorBeamGroups = React.useMemo(() => {
     if (!useEditorStyleRenderer || !beamGroups) return [];
 
@@ -523,10 +532,10 @@ const RhythmNotation: React.FC<RhythmNotationProps> = ({
         endHeadUnit: endEvent ? getTieVisualHeadUnit(endEvent) : tie.endHeadUnit
       };
     });
-    const firstPlayableEvent = visibleEvents.find((event) => !event.isRest && !event.isSlash);
-    const lastPlayableEvent = [...visibleEvents].reverse().find((event) => !event.isRest && !event.isSlash);
+    const firstPlayableEvent = parsed.events[0];
+    const lastPlayableEvent = parsed.events.at(-1);
 
-    if (tieFromPrevious && firstPlayableEvent) {
+    if (tieFromPrevious && isRhythmTieNote(firstPlayableEvent)) {
       const endHeadUnit = getTieVisualHeadUnit(firstPlayableEvent);
       if (endHeadUnit > 0.12) {
         nextTies.unshift({
@@ -541,7 +550,8 @@ const RhythmNotation: React.FC<RhythmNotationProps> = ({
       }
     }
 
-    if (lastPlayableEvent?.tieAfter) {
+    if (lastPlayableEvent?.tieAfter && rhythmUnitsEqual(lastPlayableEvent.endUnit, barUnits)
+      && (nextCrossBarPlayableHeadPercent !== null || continuesOnNextLine)) {
       const startHeadUnit = getTieVisualHeadUnit(lastPlayableEvent);
       if (barUnits - startHeadUnit > 0.12) {
         nextTies.push({
@@ -557,7 +567,7 @@ const RhythmNotation: React.FC<RhythmNotationProps> = ({
     }
 
     return nextTies;
-  }, [barUnits, getTieVisualHeadUnit, tieFromPrevious, ties, visibleEvents]);
+  }, [barUnits, continuesOnNextLine, getTieVisualHeadUnit, nextCrossBarPlayableHeadPercent, parsed.events, tieFromPrevious, ties, visibleEvents]);
 
   const selectNearestInsertSlot = (clientX: number, event?: React.MouseEvent<HTMLElement>) => {
     if (!onInsertSelect || !rootRef.current) return;
@@ -1038,16 +1048,19 @@ const RhythmNotation: React.FC<RhythmNotationProps> = ({
           {cursorUnits.map((unit, insertIndex) => {
             const previousUnit = insertIndex === 0 ? 0 : cursorUnits[insertIndex - 1];
             const nextUnit = insertIndex === cursorUnits.length - 1 ? barUnits : cursorUnits[insertIndex + 1];
-            const regionStart = insertIndex === 0 ? 0 : (previousUnit + unit) / 2;
+            // Leave a touch target between the last notehead and the barline.
+            const atBarline = insertIndex > 0 && rhythmUnitsEqual(unit, barUnits);
+            const regionStart = atBarline ? unit - (unit - previousUnit) / 4 : (previousUnit + unit) / 2;
             const regionEnd = insertIndex === cursorUnits.length - 1 ? barUnits : (unit + nextUnit) / 2;
             return (
               <button
                 key={`insert-slot-${insertIndex}`}
                 data-preview-edit-ui
                 type="button"
-                className="group absolute top-0 bottom-0 z-[2]"
+                className="pointer-events-auto group absolute top-0 bottom-0 z-[2]"
                 style={{
                   left: unitToPercent(regionStart),
+                  zIndex: atBarline ? 4 : undefined,
                   width: unitToPercent(Math.max(0.001, regionEnd - regionStart))
                 }}
                 onMouseDown={(e) => e.preventDefault()}
@@ -1074,7 +1087,7 @@ const RhythmNotation: React.FC<RhythmNotationProps> = ({
             key={`event-hit-${event.index}`}
             data-preview-edit-ui
             type="button"
-            className="absolute top-0 bottom-0 z-[3] rounded-[6px] transition-colors"
+            className="pointer-events-auto absolute top-0 bottom-0 z-[3] rounded-[6px] transition-colors"
             style={{
               left: unitToPercent(event.startUnit),
               width: unitToPercent(event.durationUnits),
@@ -1257,4 +1270,10 @@ const RhythmNotation: React.FC<RhythmNotationProps> = ({
   );
 };
 
-export default RhythmNotation;
+const MemoizedRhythmNotation = React.memo(RhythmNotation);
+
+export default function RhythmMeasure({ onEventSelect, onInsertSelect, ...props }: RhythmNotationProps) {
+  const selectEvent = useStableNotationEvent(onEventSelect);
+  const selectPosition = useStableNotationEvent(onInsertSelect);
+  return <MemoizedRhythmNotation {...props} onEventSelect={selectEvent} onInsertSelect={selectPosition} />;
+}

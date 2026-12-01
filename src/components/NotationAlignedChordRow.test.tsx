@@ -1,9 +1,29 @@
 import React from 'react';
-import { cleanup, render } from '@testing-library/react';
+import { cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import NotationAlignedChordRow from './NotationAlignedChordRow';
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+it('only measures the edited row while non-edited chords use the latest click handler', () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(160);
+  const read = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect');
+  const first = vi.fn(), latest = vi.fn();
+  const rows = (chord: string, select: () => void) => <>{[chord, 'G'].map((label, i) =>
+    <NotationAlignedChordRow key={i} measurementKey={label} anchors={[.25]} spans={[1]} labels={['']}>
+      <button onClick={select}>{label}</button>
+    </NotationAlignedChordRow>)}</>;
+  const { container, getByText, rerender } = render(rows('C', first));
+  const unchanged = container.querySelectorAll('[data-notation-aligned-chords]')[1];
+  read.mockClear();
+  rerender(rows('Cm', latest));
+  expect(read.mock.contexts.length).toBeGreaterThan(0);
+  expect(read.mock.contexts.some(element => element instanceof Node && unchanged.contains(element))).toBe(false);
+  fireEvent.click(getByText('G'));
+  expect(latest).toHaveBeenCalledOnce();
+  expect(first).not.toHaveBeenCalled();
+});
 
 it('moves the subbeat label with its fitted chord center', () => {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });

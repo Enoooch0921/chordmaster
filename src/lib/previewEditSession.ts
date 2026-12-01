@@ -1,5 +1,5 @@
 import { PICKUP_EDITOR_SECTION_ID } from '../utils/pickupUtils';
-import { scoreSignature } from './chartRevision';
+import { sameScoreContent } from './chartRevision';
 import type { Song } from '../types';
 import { getDefaultJianpuCursor } from './jianpuEditing';
 import { getDefaultRhythmCursor } from './rhythmEditing';
@@ -101,6 +101,8 @@ export interface PreviewSectionEditTarget extends PreviewEditTargetBase {
 
 export type PreviewEditTarget = PreviewBarEditTarget | PreviewSectionEditTarget;
 
+type PreviewHistoryEntry = Pick<PreviewEditSession, 'draftSong' | 'target' | 'notationMode' | 'cursorByMode'>;
+
 export interface PreviewEditSession {
   previewIdentity: string;
   baseSong: Song;
@@ -111,8 +113,8 @@ export interface PreviewEditSession {
   chordInputMode: ChordInputMode;
   /** @deprecated Use `chordInputMode`. Kept in sync for staged migration. */
   inputMode: ChordInputMode;
-  past: Song[];
-  future: Song[];
+  past: PreviewHistoryEntry[];
+  future: PreviewHistoryEntry[];
   dirty: boolean;
   lastMergeKey: string | null;
   lastMutationAt: number;
@@ -316,8 +318,8 @@ export const setPreviewEditChordDisplayMode = (
     ...nextSession,
     baseSong: syncSongDisplayMode(nextSession.baseSong),
     draftSong: syncSongDisplayMode(nextSession.draftSong),
-    past: nextSession.past.map(syncSongDisplayMode),
-    future: nextSession.future.map(syncSongDisplayMode)
+    past: nextSession.past.map(entry => ({ ...entry, draftSong: syncSongDisplayMode(entry.draftSong) })),
+    future: nextSession.future.map(entry => ({ ...entry, draftSong: syncSongDisplayMode(entry.draftSong) }))
   };
 };
 
@@ -352,6 +354,10 @@ export const cyclePreviewNotationMode = (
   getNextPreviewNotationMode(session.notationMode)
 );
 
+const historyEntry = ({ draftSong, target, notationMode, cursorByMode }: PreviewEditSession): PreviewHistoryEntry => (
+  { draftSong, target, notationMode, cursorByMode }
+);
+
 export const applyPreviewDraft = (
   session: PreviewEditSession,
   draftSong: Song,
@@ -368,9 +374,9 @@ export const applyPreviewDraft = (
   return {
     ...session,
     draftSong,
-    past: canMerge ? session.past : [...session.past, session.draftSong],
+    past: canMerge ? session.past : [...session.past, historyEntry(session)],
     future: [],
-    dirty: scoreSignature(draftSong) !== scoreSignature(session.baseSong),
+    dirty: !sameScoreContent(draftSong, session.baseSong),
     lastMergeKey: mergeKey,
     lastMutationAt: now
   };
@@ -381,13 +387,13 @@ export const undoPreviewDraft = (session: PreviewEditSession): PreviewEditSessio
   if (!previous) return session;
   return {
     ...session,
-    draftSong: previous,
+    ...previous,
     past: session.past.slice(0, -1),
-    future: [session.draftSong, ...session.future],
-    dirty: scoreSignature(previous) !== scoreSignature(session.baseSong),
+    future: [historyEntry(session), ...session.future],
+    dirty: !sameScoreContent(previous.draftSong, session.baseSong),
     lastMergeKey: null,
     lastMutationAt: 0,
-    targetStatus: songHasTarget(previous, session.target) ? 'active' : 'deleted'
+    targetStatus: songHasTarget(previous.draftSong, previous.target) ? 'active' : 'deleted'
   };
 };
 
@@ -396,12 +402,12 @@ export const redoPreviewDraft = (session: PreviewEditSession): PreviewEditSessio
   if (!next) return session;
   return {
     ...session,
-    draftSong: next,
-    past: [...session.past, session.draftSong],
+    ...next,
+    past: [...session.past, historyEntry(session)],
     future: session.future.slice(1),
-    dirty: scoreSignature(next) !== scoreSignature(session.baseSong),
+    dirty: !sameScoreContent(next.draftSong, session.baseSong),
     lastMergeKey: null,
     lastMutationAt: 0,
-    targetStatus: songHasTarget(next, session.target) ? 'active' : 'deleted'
+    targetStatus: songHasTarget(next.draftSong, next.target) ? 'active' : 'deleted'
   };
 };

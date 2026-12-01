@@ -305,10 +305,13 @@ export function findJianpuPlaceholderRanges(value: string): JianpuPlaceholderRan
     .filter((placeholder): placeholder is JianpuPlaceholderRange => Boolean(placeholder));
 }
 
-export interface JianpuPhraseSegment<T> {
+interface JianpuTieSegment<T> {
   type: 'pair' | 'self' | 'incoming' | 'outgoing';
   start?: T;
   end?: T;
+}
+
+export interface JianpuPhraseSegment<T> extends JianpuTieSegment<T> {
   depth: number;
   /** Index of the phrase already open at this bar's left edge. */
   incomingIndex?: number;
@@ -340,8 +343,39 @@ export function getJianpuPhraseSegments<T extends Pick<JianpuNoteRange, 'phraseS
 }
 
 export const getJianpuOpenPhraseCount = (notation: string | undefined, incomingCount = 0): number =>
-  getJianpuPhraseSegments(findJianpuNoteRanges(notation ?? ''), incomingCount)
-    .filter(segment => segment.type === 'outgoing').length;
+  notation && (notation.includes('[') || notation.includes(']'))
+    ? getJianpuPhraseSegments(findJianpuNoteRanges(notation), incomingCount).filter(segment => segment.type === 'outgoing').length
+    : incomingCount;
+
+export function getJianpuTieSegments<T extends Pick<JianpuNoteRange, 'slurStart' | 'slurEnd'>>(
+  notes: T[], incoming = false
+): JianpuTieSegment<T>[] {
+  const segments: JianpuTieSegment<T>[] = [];
+  let open = incoming;
+  let start: T | undefined;
+  for (const note of notes) {
+    if (note.slurEnd) {
+      if (note.slurStart && !open) {
+        segments.push({ type: 'self', start: note, end: note });
+        continue;
+      }
+      segments.push({ type: start ? 'pair' : 'incoming', start, end: note });
+      open = false;
+      start = undefined;
+    }
+    if (note.slurStart) {
+      open = true;
+      start = note;
+    }
+  }
+  if (open) segments.push({ type: 'outgoing', start });
+  return segments;
+}
+
+export const hasOpenJianpuTie = (notation: string | undefined, incoming = false): boolean =>
+  notation && /[()]/.test(notation)
+    ? getJianpuTieSegments(findJianpuNoteRanges(notation), incoming).at(-1)?.type === 'outgoing'
+    : incoming;
 
 export function findNearestJianpuNoteRange(value: string, caret: number, preferPrevious = false): JianpuNoteRange | null {
   const notes = findJianpuNoteRanges(value);

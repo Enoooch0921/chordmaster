@@ -1,3 +1,4 @@
+import { projectJianpuVoiceRun } from './jianpuVoiceCommand';
 import { PICKUP_EDITOR_SECTION_ID } from '../utils/pickupUtils';
 /**
  * Pure immutable jianpu commands shared by editor surfaces.
@@ -40,12 +41,16 @@ import {
   transposeKeyWithPreference
 } from '../utils/musicUtils';
 import {
+  deleteBar,
   findSongBar,
   getEffectiveTimeSignatureForBar,
   getEffectiveTimeSignatureForTarget,
   getSongDisplayKeyStates,
+  getSongTimeSignatureStates,
   type SongBarIdentity
 } from './songEditing';
+
+export const JIANPU_BAR_FULL = '本小節已填滿。請按 Enter 或「下一音」前往下一小節，或點選音符修改。';
 
 export type JianpuPitch = '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7';
 
@@ -71,6 +76,7 @@ export type JianpuAction =
   | { type: 'toggle-dot' }
   | { type: 'toggle-triplet' }
   | { type: 'toggle-slur' }
+  | { type: 'toggle-phrase'; start: JianpuLinkAnchor }
   | { type: 'delete'; direction?: 'backward' | 'forward' }
   | { type: 'move'; direction: -1 | 1 }
   | { type: 'clear-formatting' };
@@ -400,11 +406,8 @@ const clampCursor = (context: JianpuBarContext, cursor: JianpuCursor): JianpuCur
       noteIndex: selectedNote.noteIndex
     };
   }
-	  return {
-	    beatIndex,
-	    unitIndex: Math.max(0, Math.min(context.isPickup && beatIndex === context.beats.length - 1 ? context.beatUnits : context.beatUnits - EPSILON, Number.isFinite(cursor.unitIndex) ? cursor.unitIndex : 0)),
-	    noteIndex: null
-	  };
+  const end = beatIndex === context.beats.length - 1 ? context.beatUnits : context.beatUnits - EPSILON;
+  return { beatIndex, unitIndex: Math.max(0, Math.min(end, Number.isFinite(cursor.unitIndex) ? cursor.unitIndex : 0)), noteIndex: null };
 };
 
 const cursorForNote = (item: InternalNoteItem): JianpuCursor => ({
@@ -415,7 +418,7 @@ const cursorForNote = (item: InternalNoteItem): JianpuCursor => ({
 
 const cursorForAbsoluteUnit = (context: JianpuBarContext, absoluteUnit: number): JianpuCursor => {
   const totalUnits = context.beats.length * context.beatUnits;
-  if (context.isPickup && absoluteUnit >= totalUnits - EPSILON) {
+  if (absoluteUnit >= totalUnits - EPSILON) {
     return { beatIndex: context.beats.length - 1, unitIndex: context.beatUnits, noteIndex: null };
   }
   const safeAbsoluteUnit = Math.max(0, Math.min(totalUnits - EPSILON, Number.isFinite(absoluteUnit) ? absoluteUnit : 0));
@@ -488,10 +491,7 @@ export const getDefaultJianpuCursor = (
     const insertion = firstInsertionCursorInBeat(beat);
     if (insertion) return insertion;
   }
-  const lastNote = context.beats
-    .flatMap((beat) => beat.items.filter((item): item is InternalNoteItem => item.kind === 'note'))
-    .at(-1);
-  return lastNote ? cursorForNote(lastNote) : { beatIndex: 0, unitIndex: 0, noteIndex: null };
+  return { beatIndex: context.beats.length - 1, unitIndex: context.beatUnits, noteIndex: null };
 };
 
 const getAvailableUnitsAtCursor = (context: JianpuBarContext, cursor: JianpuCursor): number => {
@@ -700,8 +700,11 @@ const applyStringUpdates = (tokens: string[], updates: StringUpdate[]): string[]
 const sanitizeSectionSlurs = (song: Song, sectionIndex: number): Song => {
   const section = song.sections[sectionIndex];
   if (!section) return song;
+  // Scores without a slur or phrase have no pairs to repair.
+  if (!section.bars.some(bar => /[()\[\]]/.test(bar.riff ?? ''))) return song;
+  const meters = getSongTimeSignatureStates(song).barActiveTimeSignatures[sectionIndex];
   const refs = section.bars.flatMap((bar, barIndex) => {
-    const timeSignature = getEffectiveTimeSignatureForBar(song, bar);
+    const timeSignature = meters[barIndex];
     const riff = getCanonicalJianpuNotation(bar.riff, timeSignature, true);
     return findJianpuNoteRanges(riff).map((note) => ({ barIndex, riff, note }));
   });
@@ -742,8 +745,7 @@ const sanitizeSectionSlurs = (song: Song, sectionIndex: number): Song => {
   const bars = [...section.bars];
   updates.forEach((barUpdates, barIndex) => {
     const bar = bars[barIndex];
-    const timeSignature = getEffectiveTimeSignatureForBar(song, bar);
-    let riff = getCanonicalJianpuNotation(bar.riff, timeSignature, true);
+    let riff = getCanonicalJianpuNotation(bar.riff, meters[barIndex], true);
     barUpdates
       .sort((left, right) => right.start - left.start || right.end - left.end)
       .forEach((update) => {
@@ -768,7 +770,15 @@ const applyTokens = (
   bars[context.barIndex] = { ...bars[context.barIndex], riff: riff || undefined };
   const sections = [...song.sections];
   sections[context.sectionIndex] = { ...section, bars };
-  return sanitizeSectionSlurs({ ...song, sections }, context.sectionIndex);
+  const next = { ...song, sections };
+  const originalRiff = section.bars[context.barIndex].riff ?? '';
+  // Changing pitch or spacing leaves every pair intact. Check the edited bar
+  // before walking a whole section containing imported phrases.
+  const endpointSignature = (value: string) => !/[()[\]]/.test(value) ? '' : findJianpuNoteRanges(value)
+    .filter(note => note.slurStart || note.slurEnd || note.phraseStartCount || note.phraseEndCount)
+    .map(note => [note.pitch === '-' || note.pitch === '0' ? note.pitch : 'n',
+      Number(note.slurStart), Number(note.slurEnd), note.phraseStartCount ?? 0, note.phraseEndCount ?? 0].join(':')).join('|');
+  return endpointSignature(originalRiff) === endpointSignature(riff) ? next : sanitizeSectionSlurs(next, context.sectionIndex);
 };
 
 const baseResult = (
@@ -1026,6 +1036,10 @@ const insertPitch = (
   const normalizedMode = normalizeInputMode(inputMode);
 
   if (selected) {
+    if (pitch === '0') {
+      const unlinked = unlinkNote(song, context, selected);
+      if (unlinked !== song) return insertPitch(unlinked, target, safeCursor, inputMode, pitch, pitchContext);
+    }
     const display = displayNoteForInputMode(song, target, selected.note, pitchContext);
     const selectedMode = cursorInputModeFromNote(song, target, selected.note, pitchContext);
     const resolved = resolveInputParts(
@@ -1050,10 +1064,9 @@ const insertPitch = (
 
   const availableUnits = getAvailableUnitsAtCursor(context, safeCursor);
   if (availableUnits < (normalizedMode.triplet ? 2 / 3 : 1) - EPSILON) {
-    return baseResult(song, target, safeCursor, normalizedMode, context.isPickup
-      && safeCursor.beatIndex === context.beats.length - 1 && safeCursor.unitIndex >= context.beatUnits - EPSILON
-      ? '弱起拍已填滿，請增加弱起長度，或選取音符後修改。'
-      : '這個位置沒有可用的簡譜空位。');
+    const atEnd = safeCursor.beatIndex === context.beats.length - 1 && safeCursor.unitIndex >= context.beatUnits - EPSILON;
+    const error = context.isPickup ? '弱起拍已填滿，請增加弱起長度，或選取音符後修改。' : JIANPU_BAR_FULL;
+    return baseResult(song, target, safeCursor, normalizedMode, atEnd ? error : '這個位置沒有可用的簡譜空位。');
   }
   const fittedMode = fitJianpuInputModeToUnits(normalizedMode, availableUnits);
   const resolved = resolveInputParts(song, target, pitch, fittedMode.accidental, fittedMode.octave, pitchContext);
@@ -1101,7 +1114,9 @@ const insertPitch = (
     item.kind === 'note' && Math.abs(item.unitStart - safeCursor.unitIndex) < EPSILON
   ));
   const insertedCursor = insertedNote ? cursorForNote(insertedNote) : safeCursor;
-  const advanced = moveCursor(nextSong, target, insertedCursor, 1, false);
+  const advanced = absoluteStart + requiredUnits >= context.beats.length * context.beatUnits - EPSILON
+    ? { target, cursor: cursorForAbsoluteUnit(context, absoluteStart + requiredUnits) }
+    : moveCursor(nextSong, target, insertedCursor, 1, false);
   return { ...baseResult(nextSong, advanced.target, advanced.cursor, fittedMode), enteredPitch: resolved };
 };
 
@@ -1257,94 +1272,167 @@ const insertHold = (
   tokens[safeCursor.beatIndex] = '-';
   const nextSong = applyTokens(song, target, context, tokens);
   const inserted = getJianpuCursorForNote(nextSong, target, safeCursor.beatIndex, 0) ?? safeCursor;
-  const advanced = moveCursor(nextSong, target, inserted, 1, false);
+  const advanced = safeCursor.beatIndex === context.beats.length - 1
+    ? { target, cursor: cursorForAbsoluteUnit(context, context.beats.length * context.beatUnits) }
+    : moveCursor(nextSong, target, inserted, 1, false);
   return baseResult(nextSong, advanced.target, advanced.cursor, inputMode);
 };
 
+interface LinkNote {
+  barIndex: number;
+  tokenIndex: number;
+  noteIndex: number;
+  note: JianpuNoteRange;
+}
+type LinkChange = Partial<Pick<JianpuNoteRange, 'slurStart' | 'slurEnd' | 'phraseStartCount' | 'phraseEndCount'>>;
+
+function indexSectionLinks(song: Song, context: JianpuBarContext) {
+  const section = song.sections[context.sectionIndex];
+  const meters = getSongTimeSignatureStates(song).barActiveTimeSignatures[context.sectionIndex];
+  const tokens = section.bars.map((bar, i) => getCanonicalJianpuBeatTokens(bar.riff, meters[i]));
+  const refs: LinkNote[] = tokens.flatMap((bar, barIndex) => bar.flatMap((token, tokenIndex) =>
+    findJianpuNoteRanges(token).map((note, noteIndex) => ({ barIndex, tokenIndex, noteIndex, note }))));
+  const find = (barIndex: number, item: InternalNoteItem) => refs.find(ref =>
+    ref.barIndex === barIndex && ref.tokenIndex === item.tokenIndex && ref.noteIndex === item.noteIndex);
+  const ties = getJianpuPhraseSegments(refs.map(ref => ({ ref,
+    phraseStartCount: Number(ref.note.slurStart), phraseEndCount: Number(ref.note.slurEnd)
+  }))).map(({ start, end }) => ({ start: start?.ref, end: end?.ref }));
+  const changes = new Map<LinkNote, LinkChange>();
+  const change = (ref: LinkNote, update: LinkChange) => changes.set(ref, { ...changes.get(ref), ...update });
+  const save = () => {
+    if (!changes.size) return song;
+    const updates = new Map<number, StringUpdate[]>();
+    for (const [ref, update] of changes) {
+      const list = updates.get(ref.barIndex) ?? [];
+      list.push({ tokenIndex: ref.tokenIndex, start: ref.note.start, end: ref.note.end, replacement: rebuildJianpuNote(ref.note, update) });
+      updates.set(ref.barIndex, list);
+    }
+    const bars = section.bars.map((bar, i) => {
+      const edits = updates.get(i);
+      return edits ? { ...bar, riff: serializeJianpuBeatTokens(applyStringUpdates(tokens[i], edits), true) } : bar;
+    });
+    const sections = [...song.sections];
+    sections[context.sectionIndex] = { ...section, bars };
+    return { ...song, sections };
+  };
+  return { refs, find, ties, changes, change, save };
+}
+
+/** Remove only the edges incident to the erased note, including their other endpoints. */
+function unlinkNote(song: Song, context: JianpuBarContext, item: InternalNoteItem, includePhrases = true): Song {
+  const n = item.note;
+  if (!n.slurStart && !n.slurEnd && !n.phraseStartCount && !n.phraseEndCount) return song;
+  const links = indexSectionLinks(song, context);
+  const current = links.find(context.barIndex, item);
+  if (!current) return song;
+  for (const {start, end} of links.ties) {
+    if (start !== current && end !== current) continue;
+    if (start) links.change(start, { slurStart: false });
+    if (end) links.change(end, { slurEnd: false });
+  }
+  if (!includePhrases) return links.save();
+  const phrases = getJianpuPhraseSegments(links.refs.map(ref => ({...ref.note, ref})));
+  for (const {start, end} of phrases) {
+    if (start?.ref !== current && end?.ref !== current) continue;
+    for (const [ref, field] of [[start?.ref, 'phraseStartCount'], [end?.ref, 'phraseEndCount']] as const) {
+      if (ref) links.change(ref, { [field]: (links.changes.get(ref)?.[field] ?? ref.note[field] ?? 1) - 1 });
+    }
+  }
+  return links.save();
+}
+
+/** Remove paired endpoints on surviving measures before a structural deletion. */
+export function deleteBarWithJianpuLinks(song: Song, target: SongBarIdentity): Song {
+  const located = findSongBar(song, target);
+  if (!located) return song;
+  if (located.section.bars.length === 1) return deleteBar(song, target);
+
+  const disconnect = (source: Song) => {
+    let next = source;
+    for (;;) {
+      const context = buildContext(next, target);
+      const item = context?.beats.flatMap(beat => beat.items).find((item): item is InternalNoteItem => item.kind === 'note'
+        && Boolean(item.note.slurStart || item.note.slurEnd || item.note.phraseStartCount || item.note.phraseEndCount));
+      if (!context || !item) return next;
+      const updated = unlinkNote(next, context, item);
+      if (updated === next) return next;
+      next = updated;
+    }
+  };
+  const hasLink = (riff?: string) => /[()[\]]/.test(riff ?? '');
+  let next = hasLink(located.bar.riff) ? disconnect(song) : song;
+  for (const voice of located.bar.riffVoices ?? []) {
+    if (!hasLink(voice.riff)) continue;
+    const run = projectJianpuVoiceRun(next, target, voice.id);
+    if (run) next = run.apply(disconnect(run.song));
+  }
+  return deleteBar(next, target);
+}
+
+export type JianpuLinkAnchor = SongBarIdentity & { cursor: JianpuCursor; pitchText: string };
+export function getJianpuLinkAnchor(song: Song, target: SongBarIdentity, cursor: JianpuCursor): (JianpuLinkAnchor & { hasSlur: boolean }) | null {
+  const context = buildContext(song, target);
+  if (!context) return null;
+  const selected = selectedNoteAtCursor(context, cursor) ?? noteEndingAtCursor(context, cursor);
+  if (!selected || !/^[1-7]$/.test(selected.note.pitch)) return null;
+  return { sectionId: target.sectionId, barId: target.barId, cursor: cursorForNote(selected),
+    hasSlur: Boolean(selected.note.slurStart || selected.note.slurEnd),
+    pitchText: selected.note.text.replace(/[()[\]]/g, '') };
+}
+
 const toggleSlur = (
-  song: Song,
-  target: SongBarIdentity,
-  cursor: JianpuCursor,
-  inputMode: JianpuInputMode
+  song: Song, target: SongBarIdentity, cursor: JianpuCursor, inputMode: JianpuInputMode,
+  phraseStart?: JianpuLinkAnchor
 ): JianpuCommandResult => {
   const context = buildContext(song, target);
-  if (!context) return baseResult(song, target, cursor, inputMode, '找不到要編輯的小節。');
-  const safeCursor = clampCursor(context, cursor);
-  const selected = selectedNoteAtCursor(context, safeCursor);
-  const targetNote = selected ?? noteEndingAtCursor(context, safeCursor);
-  if (!targetNote) return baseResult(song, target, safeCursor, inputMode, '請先選擇一個音符。');
-
-  const section = song.sections[context.sectionIndex];
-  const refs = section.bars.flatMap((bar, barIndex) => {
-    const tokens = getCanonicalJianpuBeatTokens(
-      bar.riff,
-      getEffectiveTimeSignatureForBar(song, bar)
-    );
-    return tokens.flatMap((token, tokenIndex) => (
-      findJianpuNoteRanges(token).map((note, noteIndex) => ({ barIndex, tokenIndex, noteIndex, note }))
-    ));
-  });
-  const selectedRefIndex = refs.findIndex((ref) => (
-    ref.barIndex === context.barIndex &&
-    ref.tokenIndex === targetNote.tokenIndex &&
-    ref.noteIndex === targetNote.noteIndex
-  ));
-  if (selectedRefIndex < 0) return baseResult(song, target, safeCursor, inputMode, '找不到選取的音符。');
-  const current = refs[selectedRefIndex];
-  const previous = refs[selectedRefIndex - 1] ?? null;
-  const next = refs[selectedRefIndex + 1] ?? null;
-  const isStart = Boolean(current.note.slurStart && next?.note.slurEnd);
-  const isEnd = Boolean(current.note.slurEnd && previous?.note.slurStart);
-  const updates: Array<{ ref: typeof current; replacement: string }> = [];
-  if (isStart && next) {
-    updates.push(
-      { ref: current, replacement: rebuildJianpuNote(current.note, { slurStart: false }) },
-      { ref: next, replacement: rebuildJianpuNote(next.note, { slurEnd: false }) }
-    );
-  } else if (isEnd && previous) {
-    updates.push(
-      { ref: previous, replacement: rebuildJianpuNote(previous.note, { slurStart: false }) },
-      { ref: current, replacement: rebuildJianpuNote(current.note, { slurEnd: false }) }
-    );
-  } else if (previous) {
-    updates.push(
-      { ref: previous, replacement: rebuildJianpuNote(previous.note, { slurStart: true }) },
-      { ref: current, replacement: rebuildJianpuNote(current.note, { slurEnd: true }) }
-    );
-  } else if (next) {
-    updates.push(
-      { ref: current, replacement: rebuildJianpuNote(current.note, { slurStart: true }) },
-      { ref: next, replacement: rebuildJianpuNote(next.note, { slurEnd: true }) }
-    );
+  const result = (error: string | null, edited = song) => baseResult(edited, target, cursor, inputMode, error);
+  if (!context) return result('找不到要編輯的小節。');
+  const item = selectedNoteAtCursor(context, cursor) ?? noteEndingAtCursor(context, cursor);
+  if (!item || !/^[1-7]$/.test(item.note.pitch)) return result('請選擇有音高的音符作為連接線端點。');
+  const links = indexSectionLinks(song, context);
+  const current = links.find(context.barIndex, item);
+  if (!current) return result('找不到選取的音符。');
+  const index = links.refs.indexOf(current);
+  if (phraseStart) {
+    const startContext = phraseStart.sectionId === target.sectionId ? buildContext(song, phraseStart) : null;
+    const startItem = startContext && selectedNoteAtCursor(startContext, phraseStart.cursor);
+    if (!startContext || !startItem || getJianpuLinkAnchor(song, phraseStart, phraseStart.cursor)?.pitchText !== phraseStart.pitchText)
+      return result('樂句線起音已變動，請重新選擇起音。');
+    const start = links.find(startContext.barIndex, startItem);
+    const from = start && links.refs.indexOf(start);
+    if (!start || from === undefined || from >= index) return result('請選擇起音後方的音符收線。');
+    const pairs = getJianpuPhraseSegments(links.refs.map(ref => ({...ref.note, ref})));
+    const exists = pairs.some(pair => pair.start?.ref === start && pair.end?.ref === current);
+    if (!exists && pairs.some(pair => {
+      if (!pair.start || !pair.end) return false;
+      const a = links.refs.indexOf(pair.start.ref), b = links.refs.indexOf(pair.end.ref);
+      return (a < from && from < b && b < index) || (from < a && a < index && index < b);
+    })) return result('這條線會與既有樂句線交叉，請調整端點。');
+    const delta = exists ? -1 : 1;
+    links.change(start, {phraseStartCount: (start.note.phraseStartCount ?? 0) + delta});
+    links.change(current, {phraseEndCount: (current.note.phraseEndCount ?? 0) + delta});
   } else {
-    return baseResult(song, target, safeCursor, inputMode, '沒有下一個音符可以連線。');
+    const edge = links.ties.find(tie => tie.start === current) ?? links.ties.find(tie => tie.end === current);
+    if (edge) {
+      if (edge.start) links.change(edge.start, {slurStart: false});
+      if (edge.end) links.change(edge.end, {slurEnd: false});
+    } else {
+      const adjacent = (direction: number) => {
+        let i = index + direction;
+        while (links.refs[i]?.note.pitch === '-') i += direction;
+        const ref = links.refs[i];
+        return ref && Math.abs(ref.barIndex - current.barIndex) <= 1 && /^[1-7]$/.test(ref.note.pitch) ? ref : null;
+      };
+      const previous = adjacent(-1);
+      const start = previous ?? current;
+      const end = previous ? current : adjacent(1);
+      if (!end) return result('沒有可相連的音符，請先輸入相鄰的兩個音。');
+      if (start.note.slurStart || end.note.slurEnd) return result('這個端點已有連接線。');
+      links.change(start, {slurStart: true});
+      links.change(end, {slurEnd: true});
+    }
   }
-
-  const updatesByBar = new Map<number, StringUpdate[]>();
-  updates.forEach((update) => {
-    const list = updatesByBar.get(update.ref.barIndex) ?? [];
-    list.push({
-      tokenIndex: update.ref.tokenIndex,
-      start: update.ref.note.start,
-      end: update.ref.note.end,
-      replacement: update.replacement
-    });
-    updatesByBar.set(update.ref.barIndex, list);
-  });
-  const bars = [...section.bars];
-  updatesByBar.forEach((barUpdates, barIndex) => {
-    const bar = bars[barIndex];
-    const tokens = getCanonicalJianpuBeatTokens(
-      bar.riff,
-      getEffectiveTimeSignatureForBar(song, bar)
-    );
-    const riff = serializeJianpuBeatTokens(applyStringUpdates(tokens, barUpdates), true);
-    bars[barIndex] = { ...bar, riff: riff || undefined };
-  });
-  const sections = [...song.sections];
-  sections[context.sectionIndex] = { ...section, bars };
-  const nextSong = sanitizeSectionSlurs({ ...song, sections }, context.sectionIndex);
-  return baseResult(nextSong, target, safeCursor, inputMode);
+  return result(null, links.save());
 };
 
 const deleteAtCursor = (
@@ -1360,14 +1448,16 @@ const deleteAtCursor = (
   const safeCursor = clampCursor(context, cursor);
   let selected = selectedNoteAtCursor(context, safeCursor);
   if (!selected) {
-    const notes = context.beats[safeCursor.beatIndex]?.items
-      .filter((item): item is InternalNoteItem => item.kind === 'note') ?? [];
+    const absoluteUnit = safeCursor.beatIndex * context.beatUnits + safeCursor.unitIndex;
+    const notes = context.beats.flatMap(beat => beat.items.filter((item): item is InternalNoteItem => item.kind === 'note'));
     selected = direction === 'backward'
-      ? [...notes].reverse().find((note) => note.unitEnd <= safeCursor.unitIndex + EPSILON || note.unitStart < safeCursor.unitIndex) ?? null
-      : notes.find((note) => note.unitStart >= safeCursor.unitIndex - EPSILON || note.unitEnd > safeCursor.unitIndex) ?? null;
+      ? [...notes].reverse().find(note => note.absoluteUnitStart < absoluteUnit - EPSILON) ?? null
+      : notes.find(note => note.absoluteUnitEnd > absoluteUnit + EPSILON) ?? null;
   }
   if (selected) {
-	    const placeholder = buildJianpuPlaceholder(selected.note.duration, selected.note.dotted, selected.note.triplet);
+    const unlinked = unlinkNote(song, context, selected);
+    if (unlinked !== song) return deleteAtCursor(unlinked, target, safeCursor, inputMode, direction, pitchContext);
+    const placeholder = buildJianpuPlaceholder(selected.note.duration, selected.note.dotted, selected.note.triplet);
     const tokens = [...context.tokens];
     const nextToken = replaceJianpuRange(
       tokens[selected.tokenIndex],
@@ -1375,7 +1465,12 @@ const deleteAtCursor = (
       selected.charEnd,
       placeholder
     );
-    tokens[selected.tokenIndex] = findJianpuNoteRanges(nextToken).length === 0 ? '' : nextToken;
+    // A dotted or syncopated note can carry into the next beat's token.
+    // Its silent duration still anchors following notes after deletion.
+    const carriesIntoFollowingMusic = context.beats[selected.tokenIndex].carryOutUnits > EPSILON
+      && context.beats.slice(selected.tokenIndex + 1).some(beat => beat.notes.length > 0);
+    tokens[selected.tokenIndex] = carriesIntoFollowingMusic || findJianpuNoteRanges(nextToken).length ? nextToken : '';
+    if (!tokens.some(token => findJianpuNoteRanges(token).length)) tokens.fill('');
     const nextSong = applyTokens(song, target, context, tokens);
     return baseResult(
       nextSong,
@@ -1385,28 +1480,7 @@ const deleteAtCursor = (
     );
   }
 
-  const findBeat = (): number => {
-    if (direction === 'backward') {
-      for (let index = safeCursor.beatIndex; index >= 0; index -= 1) {
-        if (context.tokens[index]?.trim()) return index;
-      }
-    } else {
-      for (let index = safeCursor.beatIndex; index < context.tokens.length; index += 1) {
-        if (context.tokens[index]?.trim()) return index;
-      }
-    }
-    return -1;
-  };
-  const beatIndex = findBeat();
-  if (beatIndex < 0) return baseResult(song, target, safeCursor, inputMode);
-  const tokens = [...context.tokens];
-  tokens[beatIndex] = '';
-  return baseResult(
-    applyTokens(song, target, context, tokens),
-    target,
-    { beatIndex, unitIndex: 0, noteIndex: null },
-    inputMode
-  );
+  return baseResult(song, target, safeCursor, inputMode);
 };
 
 const clearFormatting = (
@@ -1422,6 +1496,13 @@ const clearFormatting = (
   const selected = selectedNoteAtCursor(context, safeCursor);
   const clearedMode = { ...DEFAULT_JIANPU_INPUT_MODE };
   if (!selected) return baseResult(song, target, safeCursor, clearedMode);
+  if (selected.note.slurStart || selected.note.slurEnd) {
+    const unlinked = unlinkNote(song, context, selected, false);
+    if (unlinked !== song) {
+      const cleared = clearFormatting(unlinked, target, safeCursor, inputMode, pitchContext);
+      return cleared.error ? { ...cleared, song } : cleared;
+    }
+  }
   const display = displayNoteForInputMode(song, target, selected.note, pitchContext);
   const resolved = resolveInputParts(
     song,
@@ -1449,7 +1530,7 @@ const setGraces = (song: Song, target: SongBarIdentity, cursor: JianpuCursor, in
   const context = buildContext(song, target);
   if (!context) return baseResult(song, target, cursor, inputMode, '找不到要編輯的小節。');
   const safeCursor = clampCursor(context, cursor);
-  const selected = selectedNoteAtCursor(context, safeCursor);
+  const selected = selectedNoteAtCursor(context, safeCursor) ?? noteEndingAtCursor(context, safeCursor);
   if (!selected || !/^[1-7]$/.test(selected.note.pitch)) return baseResult(song, target, safeCursor, inputMode, '請先選取裝飾音要連接的主音。');
   if (graces.some((grace) => !/^[1-7]$/.test(grace.pitch) || !['', '#', 'b'].includes(grace.accidental) || !Number.isInteger(grace.octave) || Math.abs(grace.octave) > MAX_RELATIVE_OCTAVE_SHIFT)) return baseResult(song, target, safeCursor, inputMode, '裝飾音格式不正確。');
   const resolved = graces.map((grace) => resolveInputParts(song, target, grace.pitch, normalizeAccidental(grace.accidental), grace.octave, pitchContext));
@@ -1526,6 +1607,8 @@ export const applyJianpuCommand = (
 	      return toggleTriplet(song, target, safeCursor, safeInputMode);
 	    case 'toggle-slur':
 	      return toggleSlur(song, target, safeCursor, safeInputMode);
+    case 'toggle-phrase':
+      return toggleSlur(song, target, safeCursor, safeInputMode, action.start);
     case 'delete':
       return deleteAtCursor(song, target, safeCursor, safeInputMode, action.direction ?? 'backward', pitchContext);
     case 'move': {

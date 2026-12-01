@@ -117,7 +117,10 @@ function appendMelody(notes: AuditionNote[], riff: string, key: Key, meter: stri
       const previous = notes.at(-1);
       const adjacent = previous && Math.abs(previous.end - start) < 1e-7;
       if (note.pitch === '-') {
-        if (adjacent) previous.end = end;
+        if (!adjacent) { tied = false; continue; }
+        previous.end = end;
+        // Older scores can put either end of a tie on a sustain dash.
+        if (note.slurStart || note.slurEnd) tied = note.slurStart && (!note.slurEnd || tied);
         continue;
       }
       const midi = jianpuMidi(note.pitch, note.accidental, note.octave, key);
@@ -132,7 +135,8 @@ function appendMelody(notes: AuditionNote[], riff: string, key: Key, meter: stri
           notes: [pitch] }));
         notes.push({ voice: 'melody', start: start + grace.length * graceStep, end, notes: [midi] });
       }
-      tied = !note.slurEnd && (note.slurStart || Boolean(tied && adjacent && previous.notes[0] === midi));
+      tied = note.slurStart && (!note.slurEnd || Boolean(tied && adjacent))
+        || !note.slurEnd && Boolean(tied && adjacent && previous.notes[0] === midi);
     }
   }
   return tied;

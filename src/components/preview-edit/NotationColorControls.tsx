@@ -35,7 +35,8 @@ export default function NotationColorControls({ label, language, selected, disab
       const viewport = window.visualViewport;
       const width = Math.min(360, (viewport?.width ?? window.innerWidth) - 16);
       const leftEdge = (viewport?.offsetLeft ?? 0) + 8;
-      const topEdge = (viewport?.offsetTop ?? 0) + 8;
+      const dock = trigger.current.closest('[data-phone-note-dock]')?.getBoundingClientRect();
+      const topEdge = (dock?.top ?? viewport?.offsetTop ?? 0) + 8;
       const anchor = trigger.current.getBoundingClientRect();
       const height = popup.current.getBoundingClientRect().height;
       setPosition({ width, left: Math.max(leftEdge, Math.min(anchor.right - width, leftEdge + (viewport?.width ?? window.innerWidth) - width - 16)), top: Math.max(topEdge, anchor.top - height - 8) });

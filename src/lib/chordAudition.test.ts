@@ -96,6 +96,21 @@ it('plays ties, grace notes and triplets while preserving the timing of the main
   expect(lead[5].start).toBe(2.5);
   expect(lead[7].end).toBeCloseTo(3);
 });
+it('sustains all three linked notes, then reattacks the unlinked note of the same pitch', () => {
+  const song = score([{chords: ['C'], riff: '(1 | (1) | 1) | 1'}]);
+  const lead = buildChordAudition(song, target, 'song').sounds.filter(note => note.voice === 'melody');
+  expect(lead.map(note => [note.start, note.end])).toEqual([[0, 1.5], [1.5, 2]]);
+});
+it.each([
+  ['(1 | -) | 1 | 1', [[0, 1], [1, 1.5], [1.5, 2]]],
+  ['1 | (- | 1) | 1', [[0, 1.5], [1.5, 2]]],
+  ['(1 | (-) | 1) | 1', [[0, 1.5], [1.5, 2]]],
+  ['1 | 0 | (- | 1)', [[0, .5], [1.5, 2]]]
+] as const)('honours historical tie endpoints on sustain dashes in %s', (riff, expected) => {
+  const song = score([{ chords: ['C'], riff }]);
+  const lead = buildChordAudition(song, target, 'song').sounds.filter(note => note.voice === 'melody');
+  expect(lead.map(note => [note.start, note.end])).toEqual(expected);
+});
 it('keeps the click on the written beat through a partial start, rests, a pushed downbeat and a meter/tempo change', () => {
   const song = score([{ chords: ['C', 'N.C.', '/', '/'] }, { chords: ['G<'], timeSignature: '3/8', tempo: 80 }]);
   const plan = buildChordAudition(song, { ...target, slotIndex: 1, offset: .5 }, 'section');
@@ -116,7 +131,7 @@ it('counts through a multi-measure rest and stops at the first unresolved chord'
 });
 
 it('voices the actual concert harmony, with an independent spelled bass and every editor quality', () => {
-  const cases = { C: [0,4,7], Cm: [0,3,7], C7: [0,4,7,10], Cmaj7: [0,4,7,11], 'C(add9)': [0,4,7,14] };
+  const cases = { C: [0,4,7], Cm: [0,3,7], C7: [0,4,7,10], Cmaj7: [0,4,7,11], 'C(add9)': [0,4,7,14], Cmaj7add11: [0,4,7,11,17] };
   for (const [chord, intervals] of Object.entries(cases)) {
     expect(resolveAuditionChord(chord, 'C','C', false)).toEqual({notes: [48,...intervals.map(x=>60+x)]});
   }

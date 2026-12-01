@@ -1,8 +1,19 @@
-import { render } from '@testing-library/react';
+import { fireEvent, render } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import Jianpu from './Jianpu';
 
 describe('Jianpu', () => {
+  it('dispatches a click to the current bar callback even when its note display was reused', () => {
+    const first = vi.fn(), next = vi.fn();
+    const { container, rerender } = render(<Jianpu notation="1" onNoteClick={first} />);
+    const note = container.querySelector<HTMLButtonElement>('button[aria-label^="Select jianpu note"]')!;
+    rerender(<Jianpu notation="1" onNoteClick={next} />);
+    fireEvent.click(note);
+    expect(first).not.toHaveBeenCalled();
+    expect(next).toHaveBeenCalledWith(0, 0, expect.anything());
+    rerender(<Jianpu notation="1" />);
+    expect(container.querySelector('button[aria-label^="Select jianpu note"]')).toBeNull();
+  });
   it('keeps each dense sixteenth note independently clickable without overlapping its neighbor', () => {
     const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(160);
     try {
@@ -111,9 +122,44 @@ describe('Jianpu', () => {
     expect(container.querySelectorAll('[data-jianpu-slur="pair"]')).toHaveLength(1);
   });
 
+  it.each(['0', ''])('keeps a marked hold on its own beat after a rest or gap (%s)', gap => {
+    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(400);
+    try {
+      const { container } = render(<Jianpu notation={`5 | ${gap} | (- | 5)`} compact />);
+      const path = container.querySelector('[data-jianpu-slur="pair"]');
+      expect(path?.getAttribute('d')).toMatch(/^M 250 /);
+    } finally {
+      width.mockRestore();
+    }
+  });
+
   it('still draws an explicitly self-contained slur without an incoming cross-bar slur', () => {
     const { container } = render(<Jianpu notation="(1)" compact />);
 
     expect(container.querySelectorAll('[data-jianpu-slur="self"]')).toHaveLength(1);
+    expect(container.querySelector('[data-jianpu-slur="outgoing"]')).toBeNull();
+  });
+
+  it('draws both halves of a tie chain at a new line without inventing a self tie', () => {
+    const { container } = render(<Jianpu notation="(1) | 1)" incomingTie compact />);
+    expect(container.querySelector('[data-jianpu-slur="incoming"]')).toBeInTheDocument();
+    expect(container.querySelector('[data-jianpu-slur="pair"]')).toBeInTheDocument();
+    expect(container.querySelector('[data-jianpu-slur="self"]')).toBeNull();
+    expect(container.querySelector('[data-jianpu-slur="outgoing"]')).toBeNull();
+  });
+
+  it('projects a crossing arc onto the next note using the destination beat unit', () => {
+    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(240);
+    try {
+      const nextNotation = '4_) 1_ 2_ | 3_ 4_ 5_';
+      const destination = render(<Jianpu notation={nextNotation} timeSignature="6/8" compact />);
+      const destinationHead = destination.container.querySelector<HTMLElement>('[data-jianpu-onset="0"]')!;
+      const { container } = render(<Jianpu notation="1 | 2 | 3 | (4" timeSignature="4/4" compact
+        nextNotationForCrossBar={nextNotation} nextTimeSignatureForCrossBar="6/8" />);
+      const path = container.querySelector('[data-jianpu-slur="outgoing"]')!;
+      const coordinates = path.getAttribute('d')!.match(/-?\d+(?:\.\d+)?/g)!.map(Number);
+      // Match the projected endpoint to the actual note in the following measure.
+      expect(coordinates[6]).toBeCloseTo(240 + 18 + parseFloat(destinationHead.style.left));
+    } finally { width.mockRestore(); }
   });
 });

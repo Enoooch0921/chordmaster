@@ -4,17 +4,21 @@ import { fitAnchoredChords } from '../utils/chordBeatLayout';
 type Fit = { left: number; anchor: number; scale: number; labelCenter: number };
 
 /** Keep harmony on a stable beat grid, with room for labels and collision fitting. */
-export default function NotationAlignedChordRow({ anchors, spans, labels, continuations, balanceSpacing = false, children, className = '' }: {
+export default function NotationAlignedChordRow({ anchors, spans, labels, continuations, balanceSpacing = false, measurementKey, children, className = '' }: {
   anchors: number[];
   spans: number[];
   balanceSpacing?: boolean;
   continuations?: boolean[];
+  /** The visible glyphs and their typography. Interaction callbacks can update independently. */
+  measurementKey?: string;
   labels: string[];
   children: React.ReactNode;
   className?: string;
 }) {
   const rowRef = React.useRef<HTMLDivElement>(null);
   const [fits, setFits] = React.useState<Fit[]>([]);
+  const geometry = JSON.stringify([anchors, spans, continuations, balanceSpacing, className]);
+  const contentGeometry = measurementKey ?? children;
   React.useLayoutEffect(() => {
     const row = rowRef.current;
     if (!row) return;
@@ -70,7 +74,7 @@ export default function NotationAlignedChordRow({ anchors, spans, labels, contin
     if (document.fonts?.status === 'loading') void document.fonts.ready.then(measure);
     window.addEventListener('beforeprint', measure);
     return () => { cancelled = true; observer?.disconnect(); window.removeEventListener('beforeprint', measure); };
-  }, [anchors, spans, continuations, balanceSpacing, children]);
+  }, [geometry, contentGeometry]);
 
   return <div ref={rowRef} data-notation-aligned-chords="beats" data-chord-balanced-spacing={balanceSpacing || undefined} className={`relative h-[27px] w-full min-w-0 ${className}`}>
     {React.Children.map(children, (child, index) => {

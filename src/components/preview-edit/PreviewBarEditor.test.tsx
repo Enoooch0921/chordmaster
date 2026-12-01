@@ -4,7 +4,7 @@ import { useState } from 'react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Key, Song } from '../../types';
-import { applyPreviewDraft, createPreviewEditSession, setPreviewNotationCursor } from '../../lib/previewEditSession';
+import { applyPreviewDraft, createPreviewEditSession, redoPreviewDraft, setPreviewNotationCursor, undoPreviewDraft } from '../../lib/previewEditSession';
 import type { PreviewEditorDeviceLayout } from '../../lib/previewEditorLayout';
 import PreviewBarEditor from './PreviewBarEditor';
 import { PREVIEW_KEYBOARD_SCALE_KEY } from '../../hooks/usePreviewKeyboardScale';
@@ -79,6 +79,184 @@ const renderEditor = ({
     rerenderSession: (nextSession: typeof session) => result.rerender(renderWithSession(nextSession))
   };
 };
+
+describe('chord button backspace', () => {
+  const press = (name: string) => fireEvent.click(
+    screen.queryByLabelText(name, {selector: 'button'}) ?? screen.getByRole('button', {name})
+  );
+  const erase = () => press('刪除上一個和弦輸入');
+  const setup = (chords: string[], deviceLayout: PreviewEditorDeviceLayout = 'tablet', offbeat = false) => {
+    const bar = { id: 'bar-1', chords, chordMarks: { 0: { color: 'sky' as const } },
+      chordSubdivisions: offbeat ? [{ beat: 0, offset: .75 as const, chord: 'G' }] : undefined };
+    const songWithChords = { ...song, sections: [{ ...song.sections[0], bars: [bar] }] };
+    let session = createPreviewEditSession({song: songWithChords, target: {...target, slotIndex: 0}, inputMode: 'letters'});
+    const editor = renderEditor({session, deviceLayout, storedKey:'C', displayedKey:'D'});
+    const show = (next: typeof session) => { session = next; editor.rerenderSession(session); };
+    const commit = () => {
+      const [draft, options] = editor.onApplyDraft.mock.lastCall!;
+      show(applyPreviewDraft(session, draft, options));
+      return session.draftSong.sections[0].bars[0];
+    };
+    return { editor, show, commit, get session() { return session; } };
+  };
+
+  it('removes sus and subsequent digits one button at a time, preserving the other attacks and colour', () => {
+    const edit = setup(['C', '', '', 'Am'], 'tablet', true);
+    press('sus'); expect(edit.commit().chords[0]).toBe('Csus');
+    press('加入數字 4'); expect(edit.commit().chords[0]).toBe('Csus4');
+    fireEvent.keyDown(document.body, { key: 'Backspace' }); expect(edit.commit().chords[0]).toBe('Csus');
+    erase();
+    expect(edit.commit()).toMatchObject({ chords: ['C','','','Am'], chordMarks: {0:{color:'sky'}},
+      chordSubdivisions: [{beat:0, offset:.75, chord:'G'}] });
+  });
+
+  it('restores a replaced quality in one press without stripping the slash bass or articulation', () => {
+    const edit = setup(['Cm7/E^', '', '', 'G']);
+    press('加入大和弦符號'); expect(edit.commit().chords[0]).toBe('Cmaj7/E^');
+    press('加入半減和弦符號'); expect(edit.commit().chords[0]).toBe('Cm7b5/E^');
+    erase(); expect(edit.commit().chords[0]).toBe('Cmaj7/E^');
+    erase(); expect(edit.commit().chords[0]).toBe('Cm7/E^');
+  });
+
+  it.each(['phone', 'desktop'] as const)('removes a complete quality chosen from the %s keyboard in one press', layout => {
+    const edit = setup(['Cm7/E^','','','Am'], layout);
+    for (const quality of ['sus4', 'maj7', 'add9', '7sus4', 'm7b5']) {
+      press('更多和弦種類');
+      const picker = within(screen.getByRole('dialog', {name:'更多和弦種類'}));
+      fireEvent.click(picker.getByText(quality, {selector: 'button'}));
+      expect(edit.commit().chords[0]).toBe(`C${quality}/E^`);
+      erase(); expect(edit.commit().chords).toEqual(['Cm7/E^','','','Am']);
+    }
+    press('更多和弦種類'); fireEvent.keyDown(window, {key:'Escape'});
+    expect(screen.getByRole('button', {name:'更多和弦種類'})).toHaveFocus();
+    expect(edit.editor.onDone).not.toHaveBeenCalled();
+  });
+
+  it('removes a suggested chord and a slash-bass entry as single key actions', () => {
+    const edit = setup(['C', '', '', 'G']);
+    press('延長拍或 Slash Bass'); press('G'); expect(edit.commit().chords[0]).toBe('C/F');
+    press('升記號'); expect(edit.commit().chords[0]).toBe('C/F#');
+    erase(); expect(edit.commit().chords[0]).toBe('C/F');
+    erase(); expect(edit.commit().chords[0]).toBe('C');
+    expect(screen.getByRole('button', {name:'延長拍或 Slash Bass'})).toHaveAttribute('aria-pressed', 'false');
+    press('Asus4'); expect(edit.commit().chords[0]).toBe('Gsus4');
+    erase(); expect(edit.commit().chords[0]).toBe('C');
+    press('延長拍或 Slash Bass'); erase();
+    expect(edit.editor.onApplyDraft).toHaveBeenCalledTimes(6);
+  });
+
+  it('uses desktop capture Backspace for a button and native character deletion for typed text', async () => {
+    const edit = setup(['C', '', '', 'G'], 'desktop');
+    const input = screen.getByRole('textbox', {name: '和弦直接輸入'}) as HTMLInputElement;
+    press('sus'); edit.commit();
+    fireEvent.change(input, {target:{value:'Dsus4'}}); edit.commit();
+    input.focus(); input.setSelectionRange(5, 5);
+    await userEvent.setup().keyboard('{Backspace}'); expect(edit.commit().chords[0]).toBe('Csus');
+    await userEvent.setup().keyboard('{Backspace}'); expect(edit.commit().chords[0]).toBe('C');
+    for (const value of ['Ds','Dsu','Dsus']) { fireEvent.change(input, {target:{value}}); edit.commit(); }
+    await userEvent.setup().keyboard('{Backspace}'); expect(edit.commit().chords[0]).toBe('Csu');
+  });
+
+  it('erases a second root typed into the same beat before erasing the earlier sus button', () => {
+    const edit = setup(['C', '', '', 'Am'], 'desktop');
+    const input = screen.getByRole('textbox', {name: '和弦直接輸入'});
+    press('sus');
+    edit.commit();
+    fireEvent.change(input, {target: {value: 'DsusE'}});
+    expect(edit.commit().chordSubdivisions).toEqual([{beat: 0, offset: .5, chord: 'D'}]);
+    erase();
+    const afterTypedRoot = edit.commit();
+    expect(afterTypedRoot.chords[0]).toBe('Csus');
+    expect(afterTypedRoot.chordSubdivisions ?? []).toHaveLength(0);
+    erase();
+    expect(edit.commit().chords).toEqual(['C', '', '', 'Am']);
+  });
+
+  it('uses the correct beat and offbeat after switching selection or undoing and redoing the button', () => {
+    const edit = setup(['C','Gsus','','Am'], 'tablet', true);
+    edit.show({...edit.session, target: {...target, slotIndex:0, cursor:{kind:'chord',slotIndex:0,rawChordIndex:0,editOffset:.75}}});
+    press('alt'); expect(edit.commit().chordSubdivisions?.[0].chord).toBe('Galt');
+    edit.show(undoPreviewDraft(edit.session));
+    edit.show(redoPreviewDraft(edit.session));
+    const offbeat = edit.session;
+    edit.show({...offbeat, target:{...target, slotIndex:1}});
+    erase(); expect(edit.commit().chords[1]).toBe('Gsu');
+    edit.show({...edit.session, target:offbeat.target});
+    erase(); expect(edit.commit()).toMatchObject({chords:['C','Gsu','','Am'],
+      chordSubdivisions:[{beat:0,offset:.75,chord:'G'}],chordMarks:{0:{color:'sky'}}});
+  });
+
+  it('keeps newer chords when deleting a button which had replaced a whole-bar rest', () => {
+    const edit = setup(['0w']);
+    press('Asus4');
+    expect(edit.commit().chords[0]).toBe('Gsus4');
+    edit.show({...edit.session, target: {...target, slotIndex: 1}});
+    press('G');
+    expect(edit.commit().chords[1]).toBe('F');
+    edit.show({...edit.session, target: {...target, slotIndex: 0}});
+    erase();
+    const editedBar = edit.commit();
+    expect(editedBar.chords[0]).toBe('');
+    expect(editedBar.chords[1]).toBe('F');
+  });
+
+  it.each([['C', 'C'], ['0', '']])('preserves a newer offbeat when reversing a button on the primary %s', (original, restored) => {
+    const edit = setup([original, '', '', 'Am']);
+    press('Asus4');
+    expect(edit.commit().chords[0]).toBe('Gsus4');
+    const primary = {...target, slotIndex: 0};
+    edit.show({...edit.session, target: {...primary, cursor: {kind: 'chord', slotIndex: 0, rawChordIndex: 0, editOffset: .75}}});
+    press('G');
+    expect(edit.commit().chordSubdivisions).toEqual([{beat: 0, offset: .75, chord: 'F'}]);
+    edit.show({...edit.session, target: primary});
+    erase();
+    expect(edit.commit()).toMatchObject({
+      chords: [restored, '', '', 'Am'],
+      chordSubdivisions: [{beat: 0, offset: .75, chord: 'F'}]
+    });
+  });
+
+  it('keeps chord erasure and secondary voice erasure independent when switching editors', () => {
+    const baseBar = {...song.sections[0].bars[0], riff: '1', riffVoices: [{id: 'bass', label: 'Bass', riff: '5'}]};
+    const source = {...song, sections: [{...song.sections[0], bars: [baseBar]}]};
+    let session = createPreviewEditSession({song: source, target: {...target, slotIndex: 0}, inputMode: 'letters'});
+    const editor = renderEditor({session, deviceLayout: 'tablet'});
+    const commit = () => {
+      const [draft, options] = editor.onApplyDraft.mock.lastCall!;
+      session = applyPreviewDraft(session, draft, options);
+      return session.draftSong.sections[0].bars[0];
+    };
+    press('sus');
+    expect(commit().chords[0]).toBe('Csus');
+    session = setPreviewNotationCursor(session, {kind: 'jianpu', beatIndex: 0, unitIndex: 0, noteIndex: 0, voiceId: 'bass'});
+    editor.rerenderSession(session);
+    press('刪除簡譜音符');
+    const changedVoice = commit();
+    expect(changedVoice.chords[0]).toBe('Csus');
+    expect(changedVoice.riff).toBe('1');
+    expect(changedVoice.riffVoices?.[0].riff).not.toBe('5');
+    session = setPreviewNotationCursor(session, {kind: 'chord', slotIndex: 0, rawChordIndex: 0});
+    editor.rerenderSession(session);
+    erase();
+    expect(commit()).toMatchObject({chords: ['C', '', '', ''], riff: '1', riffVoices: changedVoice.riffVoices});
+  });
+});
+
+it('places a phrase by picking two endpoints and lets Escape cancel a pending start', () => {
+  const source = { ...song, sections: [{ ...song.sections[0], bars: [{id: 'bar-1', chords: [], riff: '1 | (2 | 2) | 3'}] }] };
+  const session = createPreviewEditSession({song: source, target: { ...target, field: 'jianpu' }, notationMode: 'jianpu', inputMode: 'letters'});
+  const at = (beatIndex: number) => setPreviewNotationCursor(session, {kind: 'jianpu', beatIndex, unitIndex: 0, noteIndex: 0});
+  const editor = renderEditor({session: at(0), deviceLayout: 'phone'});
+  fireEvent.click(screen.getByRole('button', {name: '樂句線'}));
+  expect(document.querySelector('[data-keyboard-content]')).toContainElement(document.querySelector('[data-phrase-pending]'));
+  expect(editor.onApplyDraft).not.toHaveBeenCalled();
+  fireEvent.keyDown(window, {key: 'Escape'});
+  expect(editor.onDone).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', {name: '樂句線'}));
+  editor.rerenderSession(at(3));
+  fireEvent.click(screen.getByRole('button', {name: '收線'}));
+  expect(editor.onApplyDraft.mock.calls.at(-1)?.[0].sections[0].bars[0].riff).toBe('[1 | (2 | 2) | 3]');
+});
 
 it('writes a directly selected offbeat without replacing the beat or its other subdivisions', () => {
   const seed = { ...song, sections: [{ ...song.sections[0], bars: [{id: 'bar-1', chords: ['C', 'Am7', '', ''],
@@ -332,6 +510,48 @@ describe('PreviewBarEditor', () => {
     expect((onApplyDraft.mock.calls.at(-1)![0] as Song).sections[0].bars[0]).toMatchObject({ singleBar: undefined, doubleBar: true });
   });
 
+  it.each(['phone', 'tablet', 'desktop'] as const)('returns from split-beat editing to its keyboard trigger on %s', deviceLayout => {
+    const { onDone, onApplyDraft, onNavigate } = renderEditor({ deviceLayout });
+    const trigger = () => screen.getByRole('button', { name: '拍內和弦與休止' });
+    expect(trigger()).toHaveTextContent('拍內和弦');
+    fireEvent.click(trigger());
+    const back = deviceLayout === 'phone' ? screen.getByRole('button', { name: '返回和弦鍵盤' }) : trigger();
+    expect(back).toHaveFocus();
+    fireEvent.click(back);
+    expect(trigger()).toHaveFocus();
+
+    fireEvent.click(trigger());
+    const positionToggle = screen.getByRole('button', { name: '選擇其他拍位' });
+    fireEvent.click(positionToggle);
+    fireEvent.keyDown(positionToggle, {key: 'Escape', isComposing: true});
+    expect(positionToggle).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.keyDown(positionToggle, {key: 'Escape'});
+    expect(positionToggle).toHaveAttribute('aria-expanded', 'false');
+    expect(positionToggle).toHaveFocus();
+    fireEvent.keyDown(positionToggle, {key: 'Escape', keyCode: 229});
+    expect(positionToggle).toBeInTheDocument();
+    fireEvent.keyDown(positionToggle, {key: 'Tab'});
+    expect(onNavigate).not.toHaveBeenCalled();
+    fireEvent.keyDown(positionToggle, {key: 'Escape'});
+    expect(trigger()).toHaveFocus();
+    expect(screen.queryByRole('button', { name: '選擇其他拍位' })).not.toBeInTheDocument();
+    expect(onDone).not.toHaveBeenCalled();
+    expect(onApplyDraft).not.toHaveBeenCalled();
+  });
+
+  it('leaves the split-beat panel when returning to the chord tab or switching notation from the score', () => {
+    const session = createPreviewEditSession({song, target, inputMode: 'letters'});
+    const { rerenderSession } = renderEditor({session, deviceLayout: 'phone'});
+    const open = () => fireEvent.click(screen.getByRole('button', {name: '拍內和弦與休止'}));
+    open();
+    fireEvent.click(screen.getByRole('button', {name: '目前和弦'}));
+    expect(screen.queryByRole('button', {name: '返回和弦鍵盤'})).not.toBeInTheDocument();
+    open();
+    rerenderSession({...session, notationMode: 'rhythm'});
+    rerenderSession(session);
+    expect(screen.getByRole('button', {name: '拍內和弦與休止'})).toHaveAttribute('aria-pressed', 'false');
+  });
+
   it.each(['desktop', 'phone'] as const)('adds an offbeat on %s while preserving legacy numbered passes', deviceLayout => {
     const source: Song = {...song, sections:[{...song.sections[0], bars:[{...song.sections[0].bars[0], chords:['C','','C/E',''], chordPassVariants:[{pass:2,chords:['C/E','','C7','']}]}]}]};
     const session=createPreviewEditSession({song:source,target:{...target,slotIndex:0,rawChordIndex:0},inputMode:'letters'});
@@ -406,6 +626,44 @@ describe('PreviewBarEditor', () => {
     fireEvent.click(screen.getByRole('button',{name:'選擇演奏記號'}));
     fireEvent.change(screen.getByRole('combobox',{name:'和弦拍內位置'}),{target:{value:'0.25'}});
     const changed=onApplyDraft.mock.calls.at(-1)?.[0];expect(changed.sections[0].bars[0].chordMarks).toEqual({1:{color:'rose',beatOffset:.25}});expect(changed.sections[0].bars[0].chords).toEqual(['C','G','','']);
+  });
+
+  it('shows the adjacent slur state at either endpoint and at the trailing input space', () => {
+    const source = { ...song, sections: [{ ...song.sections[0], bars: [{id: 'bar-1', chords: [], riff: '1 | 2'}] }] };
+    const session = createPreviewEditSession({song: source, target: { ...target, field: 'jianpu' }, notationMode: 'jianpu', inputMode: 'letters'});
+    const at = (beatIndex: number, noteIndex: number | null) => setPreviewNotationCursor(session, {kind: 'jianpu', beatIndex, unitIndex: 0, noteIndex});
+    const editor = renderEditor({session: at(2, null), deviceLayout: 'phone'});
+    const arc = screen.getByRole('button', {name: '切換簡譜圓滑線'});
+    expect(arc).toHaveTextContent('圓滑線');
+    expect(arc).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(arc);
+    const linked = editor.onApplyDraft.mock.lastCall?.[0];
+    expect(linked.sections[0].bars[0].riff).toContain('2)');
+    for (const [beat, note] of [[0, 0], [1, 0], [2, null]] as const) {
+      editor.rerenderSession({...at(beat, note), draftSong: linked});
+      expect(arc).toHaveAttribute('aria-pressed', 'true');
+    }
+    fireEvent.click(arc);
+    expect(editor.onApplyDraft.mock.lastCall?.[0].sections[0].bars[0].riff).not.toMatch(/[()]/);
+  });
+
+  it('edits a grace on the last-entered note and returns focus without disturbing the cursor', () => {
+    const source = { ...song, sections: [{ ...song.sections[0], bars: [{id: 'bar-1', chords: [], riff: '3'}] }] };
+    const session = createPreviewEditSession({song: source, target: { ...target, field: 'jianpu' }, notationMode: 'jianpu', inputMode: 'letters'});
+    const cursor = { kind: 'jianpu' as const, beatIndex: 1, unitIndex: 0, noteIndex: null };
+    const editor = renderEditor({session: setPreviewNotationCursor(session, cursor), deviceLayout: 'phone'});
+    const open = () => fireEvent.click(screen.getByRole('button', {name: '編輯簡譜裝飾音'}));
+    open();
+    expect(screen.getByRole('group', {name: '簡譜裝飾音'})).toHaveFocus();
+    fireEvent.keyDown(document.activeElement!, {key: 'Escape'});
+    expect(screen.getByRole('button', {name: '編輯簡譜裝飾音'})).toHaveFocus();
+    expect(editor.onApplyDraft).not.toHaveBeenCalled();
+    expect(editor.onDone).not.toHaveBeenCalled();
+    open();
+    fireEvent.click(screen.getByRole('button', {name: '套用裝飾音'}));
+    expect(editor.onApplyDraft.mock.lastCall?.[0].sections[0].bars[0].riff).toContain('{2}3');
+    expect(editor.onNotationCursorChange.mock.lastCall?.[0]).toMatchObject(cursor);
+    expect(screen.getByRole('button', {name: '編輯簡譜裝飾音'})).toHaveFocus();
   });
 
   it('adds an unmetered grace note from the phone editor without changing the principal pitch', () => {
@@ -607,7 +865,7 @@ describe('PreviewBarEditor', () => {
   it('shows a bar key-change button on the chord keyboard', () => {
     renderEditor();
 
-    expect(screen.getByRole('button', { name: 'Key' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '轉調' })).toBeInTheDocument();
   });
 
   it('keeps touch input unfocused and writes a visual chord into the selected beat', async () => {
@@ -618,8 +876,8 @@ describe('PreviewBarEditor', () => {
     await user.click(screen.getByRole('button', { name: /^G$/ }));
     const nextSong = onApplyDraft.mock.calls[0][0] as Song;
     expect(nextSong.sections[0].bars[0].chords).toEqual(['C', 'G', '', '']);
-    expect(screen.getByRole('button', { name: 'Previous beat' })).toHaveTextContent('上一拍');
-    expect(screen.getByRole('button', { name: 'Next beat' })).toHaveTextContent('下一拍');
+    expect(screen.getByRole('button', { name: '上一拍' })).toHaveTextContent('上一拍');
+    expect(screen.getByRole('button', { name: '下一拍' })).toHaveTextContent('下一拍');
   });
 
   it('shows all notation modes in the header and switches directly without mutating the draft', async () => {
@@ -785,6 +1043,42 @@ describe('PreviewBarEditor', () => {
     });
   });
 
+  it('holds the selected secondary rhythm voice at the end of the bar on touch', () => {
+    const source = { ...song, sections: [{ ...song.sections[0], bars: [
+      { id: 'bar-1', chords: ['C'], rhythm: 'q', rhythmVoices: [{ id: 'kick', label: 'Kick', rhythm: '' }] },
+      { id: 'bar-2', chords: ['G'], rhythm: 'h' }
+    ] }] };
+    const cursor = { kind: 'rhythm' as const, cursorUnit: 0, voiceId: 'kick' };
+    const session = createPreviewEditSession({ song: source, target: { ...target, field: 'rhythm', cursor } });
+    const { onApplyDraft, onNavigate, onNotationCursorChange } = renderEditor({ session, deviceLayout: 'phone' });
+    fireEvent.click(screen.getByRole('button', { name: '全音符' }));
+    const draft: Song = onApplyDraft.mock.lastCall![0];
+    expect(draft.sections[0].bars[0]).toMatchObject({ rhythm: 'q', rhythmVoices: [{ id: 'kick', rhythm: 'w' }] });
+    expect(draft.sections[0].bars[1].rhythm).toBe('h');
+    expect(onNotationCursorChange).toHaveBeenLastCalledWith({ kind: 'rhythm', cursorUnit: 16, voiceId: 'kick' });
+    expect(onNavigate).not.toHaveBeenCalled();
+  });
+
+  it.each([{ tempo: 80 }, { keyChangeTo: 'D' as const }, { resetTempo: true }])('protects a musical change in an otherwise empty measure from Backspace', (change) => {
+    const source = { ...song, sections: [{ ...song.sections[0], bars: [{ id: 'bar-1', chords: [], ...change }] }] };
+    const session = createPreviewEditSession({ song: source, target: { ...target, field: 'rhythm', cursor: { kind: 'rhythm', cursorUnit: 0 } } });
+    const { onStructure, onApplyDraft } = renderEditor({ session });
+    fireEvent.keyDown(document.body, { key: 'Backspace' });
+    expect(onStructure).not.toHaveBeenCalled();
+    expect(onApplyDraft).not.toHaveBeenCalled();
+  });
+
+  it('moves hardware focus off the mode button so Enter advances the score after entering a note', () => {
+    const field = { ...target, field: 'jianpu' as const, cursor: { kind: 'jianpu' as const, beatIndex: 0, unitIndex: 0, noteIndex: null } };
+    const { onNavigate } = renderEditor({ session: createPreviewEditSession({ song, target: field }), deviceLayout: 'tablet' });
+    const button = screen.getByRole('button', { name: '目前簡譜' });
+    button.focus();
+    fireEvent.keyDown(button, { key: '2' });
+    expect(document.activeElement).toBe(screen.getByRole('dialog', { name: '預覽快捷編輯' }));
+    fireEvent.keyDown(document.activeElement!, { key: 'Enter' });
+    expect(onNavigate).toHaveBeenCalledWith('next', undefined, { bar: true });
+  });
+
   it('offers rhythm copy and paste from the rhythm keyboard', async () => {
     const user = userEvent.setup();
     const rhythmTarget = {
@@ -914,8 +1208,12 @@ describe('PreviewBarEditor', () => {
     expect(screen.getByRole('button', { name: '切換簡譜升記號' })).toHaveClass('!bg-indigo-700');
     expect(screen.getByRole('button', { name: '切換高八度簡譜' })).toHaveClass('!bg-indigo-700');
     expect(screen.getByRole('button', { name: '切換簡譜附點' })).toHaveClass('!bg-indigo-700');
+    expect(pitchGlyph).toHaveAttribute('data-jianpu-accidental', '#');
+    expect(pitchGlyph).toHaveAttribute('data-jianpu-octave', '1');
+    expect(pitchGlyph).toHaveAttribute('data-jianpu-dotted', 'true');
+    expect(screen.getByRole('button', {name: '切換高八度簡譜'})).toHaveAttribute('aria-pressed', 'true');
     expect(pitchKey).toHaveTextContent('1');
-    expect(document.querySelectorAll('[data-jianpu-input-glyph]')).toHaveLength(11);
+    expect(document.querySelectorAll('[data-jianpu-key-row="pitches"] [data-jianpu-input-glyph]')).toHaveLength(7);
   });
 
   it('marks the selected chord beat color from the preview keyboard', async () => {
@@ -1080,7 +1378,9 @@ describe('PreviewBarEditor', () => {
       deviceLayout: 'tablet'
     });
 
-    await user.click(screen.getByRole('button', { name: '切換為固定調簡譜輸入' }));
+    const fixed = screen.getByRole('button', { name: '切換為固定調簡譜輸入' });
+    expect(fixed).toHaveTextContent('固定調');
+    await user.click(fixed);
     expect(onJianpuInputAbsoluteChange).toHaveBeenCalledWith(true);
     expect(onApplyDraft).not.toHaveBeenCalled();
   });
@@ -1154,7 +1454,7 @@ describe('PreviewBarEditor', () => {
       deviceLayout: 'phone'
     });
 
-    await user.click(screen.getByRole('button', { name: 'Next beat' }));
+    await user.click(screen.getByRole('button', { name: '下一音' }));
     expect(onNavigate).toHaveBeenCalledWith('next', {
       kind: 'jianpu',
       inputUnits: 4,
@@ -1209,7 +1509,7 @@ describe('PreviewBarEditor', () => {
       deviceLayout: 'phone'
     });
 
-    await user.click(screen.getByRole('button', { name: 'Next beat' }));
+    await user.click(screen.getByRole('button', { name: '下一音' }));
     expect(onNotationCursorChange).toHaveBeenLastCalledWith({
       kind: 'jianpu',
       inputUnits: 2,
@@ -1225,7 +1525,7 @@ describe('PreviewBarEditor', () => {
     };
     rerenderSession(createPreviewEditSession({ song: partialBeatSong, target: insertTarget, inputMode: 'letters' }));
 
-    await user.click(screen.getByRole('button', { name: 'Previous beat' }));
+    await user.click(screen.getByRole('button', { name: '上一音' }));
     expect(onNotationCursorChange).toHaveBeenLastCalledWith({
       kind: 'jianpu',
       beatIndex: 0,
@@ -1242,19 +1542,21 @@ describe('PreviewBarEditor', () => {
     expect(screen.queryByRole('textbox', { name: '和弦直接輸入' })).not.toBeInTheDocument();
   });
 
-  it('keeps phone key rows visible without an internal scroll surface', () => {
+  it('keeps all chord keys visible without showing beat numbers on the phone', () => {
     renderEditor({ deviceLayout: 'phone' });
     const dialog = screen.getByRole('dialog', { name: '預覽快捷編輯' });
     expect(dialog).toHaveAttribute('data-fixed-keyboard-height', 'adaptive');
     expect(dialog.querySelector('[data-keyboard-mode="common"]')).toHaveAttribute('data-keyboard-surface', 'system');
     expect(dialog.querySelector('[data-keyboard-mode="common"]')).toHaveClass('overflow-y-hidden');
-    expect(dialog.querySelector('[data-keyboard-view="main"]')).toHaveClass('min-h-[192px]');
+    expect(dialog.style.maxHeight).toContain('--phone-score-half-viewport');
+    expect(within(dialog).queryByRole('group', { name: '和弦拍位' })).not.toBeInTheDocument();
+    expect(dialog.querySelector('[data-keyboard-beat-position]')).toHaveClass('sr-only');
     expect(dialog.querySelector('[data-keyboard-view="main"]')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /切換鍵盤模式/ })).not.toBeInTheDocument();
     const roots = dialog.querySelector('[data-chord-key-row="roots"]');
-    const modifiers = dialog.querySelector('[data-chord-key-row="modifiers"]');
     expect(roots).toHaveAttribute('data-key-surface', 'character');
-    expect(modifiers).toHaveAttribute('data-key-surface', 'utility');
+    expect(screen.getByRole('button', {name: 'sus'})).toBeEnabled();
+    expect(screen.getByRole('button', {name: 'add'})).toBeEnabled();
     expect(roots?.querySelectorAll('button')).toHaveLength(10);
     expect(roots?.querySelector('button')).toHaveClass('rounded-[12px]');
     expect(roots).toHaveTextContent('CDEFGAB♭♯m');
@@ -1263,6 +1565,9 @@ describe('PreviewBarEditor', () => {
     expect(screen.getByRole('button', { name: '加入數字 8' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'maj7' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'm7' })).not.toBeInTheDocument();
+    expect(dialog.querySelector('[data-chord-key-row="modifiers"]')).toHaveAttribute('data-key-surface', 'utility');
+    expect(screen.getByRole('button', { name: '上一拍' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: '下一拍' })).toBeEnabled();
   });
 
   it('composes minor, extended and altered qualities one fragment at a time', async () => {
@@ -1397,27 +1702,30 @@ describe('PreviewBarEditor', () => {
     expect(flatSharpFive.sections[0].bars[0].chords[2]).toBe('Eb#5');
   });
 
-  it('opens compact anchored popovers for time signatures and endings', async () => {
+  it('opens scrollable phone pickers inside the dock and returns to the tool key on close', async () => {
     const user = userEvent.setup();
     renderEditor({ deviceLayout: 'phone' });
 
     await user.click(screen.getByRole('button', { name: '選擇小節拍號' }));
     const timePicker = document.querySelector('[data-keyboard-picker="time"]');
-    expect(timePicker).toHaveAttribute('data-picker-placement', 'anchored');
+    expect(timePicker).toHaveAttribute('data-picker-placement', 'dock');
     expect(timePicker?.querySelector('[data-picker-layout="time-grid"]')).toBeInTheDocument();
-    expect(timePicker?.querySelector('[data-picker-arrow]')).toBeInTheDocument();
+    expect(timePicker?.closest('[data-phone-note-dock]')).toBeInTheDocument();
+    expect(within(timePicker as HTMLElement).getByRole('button', { name: '關閉工具' })).toBeVisible();
     expect(timePicker?.querySelectorAll('[data-time-signature-glyph]')).toHaveLength(14);
     expect(screen.getByRole('button', { name: '9/8' })).toBeInTheDocument();
     expect(document.querySelector('[data-keyboard-view="main"]')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: '選擇小節拍號' }));
+    await user.click(within(timePicker as HTMLElement).getByRole('button', { name: '關閉工具' }));
     await user.click(screen.getByRole('button', { name: '選擇房子記號' }));
     const endingPicker = document.querySelector('[data-keyboard-picker="ending"]');
-    expect(endingPicker).toHaveAttribute('data-picker-placement', 'anchored');
+    expect(endingPicker).toHaveAttribute('data-picker-placement', 'dock');
     expect(endingPicker?.querySelector('[data-picker-layout="ending-list"]')).toBeInTheDocument();
-    expect(endingPicker?.querySelector('[data-picker-arrow]')).toBeInTheDocument();
+    expect(endingPicker?.querySelector('[data-picker-arrow]')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Ending 1' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '清除房子記號' })).toBeInTheDocument();
+    await user.click(within(endingPicker as HTMLElement).getByRole('button', { name: '關閉工具' }));
+    expect(screen.getByRole('button', { name: '選擇房子記號' })).toHaveFocus();
   });
 
   it('keeps articulation in its own picker between rests and endings', async () => {
@@ -1449,7 +1757,7 @@ describe('PreviewBarEditor', () => {
     };
     const chordSession = createPreviewEditSession({ song: chordSong, target, inputMode: 'letters' });
     const { onApplyDraft } = renderEditor({ session: chordSession, deviceLayout: 'phone' });
-    await user.click(screen.getByRole('button', { name: '刪除最後一個字元' }));
+    await user.click(screen.getByRole('button', { name: '刪除上一個和弦輸入' }));
     expect((onApplyDraft.mock.calls.at(-1)?.[0] as Song).sections[0].bars[0].chords[1]).toBe('C1');
   });
 
@@ -1628,7 +1936,7 @@ describe('PreviewBarEditor', () => {
     expect(nextSong.sections[0].bars[0].chords[1]).toBe('Bb/Db');
   });
 
-  it.each(['cadd9', 'cdim', 'gmaj7', 'csus4', 'g/B'])('keeps the quality and slash intact while typing %s one character at a time', input => {
+  it.each(['cadd9', 'cdim', 'gmaj7', 'csus4', 'g/B', 'c7alt'])('keeps the quality and slash intact while typing %s one character at a time', input => {
     let session = createPreviewEditSession({ song, target, inputMode: 'letters' });
     const { onApplyDraft, rerenderSession } = renderEditor({ session });
     const capture = screen.getByRole('textbox', { name: '和弦直接輸入' }) as HTMLInputElement;
@@ -1659,6 +1967,91 @@ describe('PreviewBarEditor', () => {
     expect(screen.getByRole('button', { name: '拍內和弦與休止' })).toHaveAttribute('aria-pressed', 'false');
     fireEvent.change(capture, { target: { value: 'G' } });
     expect(onApplyDraft.mock.calls.at(-1)![0].sections[0].bars[0].chordSubdivisions).toEqual([]);
+  });
+
+  it('keeps explicit beats, colour and unchanged mixed-format chords when applying whole-bar text in another key', () => {
+    const source: Song = { ...song, currentKey: 'D', sections: [{ ...song.sections[0], bars: [{
+      id: 'bar-1', chords: ['1', '', '', 'G'], chordMarks: { 3: { color: 'sky' } },
+      chordSubdivisions: [{ beat: 3, offset: .75, chord: 'Bm7' }]
+    }] }] };
+    const session = createPreviewEditSession({ song: source, target, inputMode: 'letters' });
+    const editor = renderEditor({ session, deviceLayout: 'tablet', storedKey: 'C', displayedKey: 'D' });
+    const open = () => fireEvent.click(screen.getByRole('button', { name: '整小節輸入' }));
+    const field = () => screen.getByRole('textbox', { name: '整小節和弦' });
+    const apply = () => fireEvent.click(screen.getByRole('button', { name: '套用整小節' }));
+    open();
+    expect(field()).toHaveValue('D · · A');
+    apply();
+    expect(editor.onApplyDraft).not.toHaveBeenCalled();
+    open();
+    fireEvent.change(field(), { target: { value: 'D · · A7' } });
+    fireEvent.keyDown(field(), { key: 'Enter', isComposing: true });
+    expect(editor.onApplyDraft).not.toHaveBeenCalled();
+    apply();
+    expect(editor.onApplyDraft.mock.lastCall![0].sections[0].bars[0]).toEqual({
+      ...source.sections[0].bars[0], chords: ['1', '', '', 'G7']
+    });
+  });
+
+  it('leaves custom attack timing in place when backspacing a chord quality', async () => {
+    const source: Song = { ...song, sections: [{ ...song.sections[0], bars: [{
+      id: 'bar-1', chords: ['C', '', '', ''], chordSubdivisions: [{ beat: 0, offset: .75, chord: 'G7' }]
+    }] }] };
+    const session = createPreviewEditSession({ song: source, target: { ...target, slotIndex: 0 }, inputMode: 'letters' });
+    const editor = renderEditor({ session });
+    await userEvent.setup().keyboard('{Backspace}');
+    expect(editor.onApplyDraft.mock.lastCall![0].sections[0].bars[0].chordSubdivisions).toEqual([{ beat: 0, offset: .75, chord: 'G' }]);
+  });
+
+  it('types a slash bass on an existing late attack without moving it through the partial slash', () => {
+    const source: Song = { ...song, sections: [{ ...song.sections[0], bars: [{
+      id: 'bar-1', chords: ['C', '', '', ''], chordSubdivisions: [{ beat: 0, offset: .75, chord: 'G' }]
+    }] }] };
+    let session = createPreviewEditSession({ song: source, target: { ...target, slotIndex: 0 }, inputMode: 'letters' });
+    const editor = renderEditor({ session });
+    for (const value of ['CG/', 'CG/B']) {
+      fireEvent.change(screen.getByRole('textbox', { name: '和弦直接輸入' }), { target: { value } });
+      session = applyPreviewDraft(session, editor.onApplyDraft.mock.lastCall![0]);
+      expect(session.draftSong.sections[0].bars[0].chordSubdivisions).toEqual([{ beat: 0, offset: .75, chord: value.slice(1) }]);
+      editor.rerenderSession(session);
+    }
+  });
+
+  it('adds a downbeat alongside an existing isolated offbeat', () => {
+    const source: Song = { ...song, sections: [{ ...song.sections[0], bars: [{
+      id: 'bar-1', chords: [], chordSubdivisions: [{ beat: 0, offset: .5, chord: 'G' }]
+    }] }] };
+    const session = createPreviewEditSession({ song: source, target: { ...target, slotIndex: 0 }, inputMode: 'letters' });
+    const editor = renderEditor({ session });
+    const capture = screen.getByRole('textbox', { name: '和弦直接輸入' });
+    expect(capture).toHaveValue('');
+    fireEvent.change(capture, { target: { value: 'Dm' } });
+    expect(editor.onApplyDraft.mock.lastCall![0].sections[0].bars[0]).toMatchObject({
+      chords: ['Dm', '', '', ''], chordSubdivisions: [{ beat: 0, offset: .5, chord: 'G' }]
+    });
+  });
+
+  it('blocks inserting a beat when the final harmony would be lost', () => {
+    const source: Song = { ...song, sections: [{ ...song.sections[0], bars: [{
+      id: 'bar-1', chords: ['C', 'Dm', 'G', 'Am']
+    }] }] };
+    const session = createPreviewEditSession({ song: source, target, inputMode: 'letters' });
+    const editor = renderEditor({ session });
+    fireEvent.keyDown(screen.getByRole('textbox', { name: '和弦直接輸入' }), { key: ' ', shiftKey: true });
+    expect(editor.onApplyDraft).not.toHaveBeenCalled();
+    expect(screen.getByText(/最後一拍已有內容/)).toBeInTheDocument();
+  });
+
+  it('keeps IME preedit out of chord history and commits the final value once', () => {
+    const editor = renderEditor();
+    const input = screen.getByRole('textbox', { name: '和弦直接輸入' });
+    fireEvent.compositionStart(input);
+    fireEvent.change(input, { target: { value: 'ㄉ' } });
+    expect(editor.onApplyDraft).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: 'Dm' } });
+    fireEvent.compositionEnd(input, { data: 'Dm' });
+    expect(editor.onApplyDraft).toHaveBeenCalledTimes(1);
+    expect(editor.onApplyDraft.mock.lastCall![0].sections[0].bars[0].chords[1]).toBe('Dm');
   });
 
   it('moves between beats with plain arrows while the desktop chord capture owns focus', () => {
@@ -1888,20 +2281,21 @@ describe('PreviewBarEditor', () => {
     await waitFor(() => expect(document.querySelector('[data-desktop-color-toolbar]')).toBeVisible());
   });
 
-  it('shows capacity feedback outside the key grid', () => {
+  it.each(['phone', 'tablet'] as const)('shows capacity feedback outside the key grid on %s', deviceLayout => {
     const source = { ...song, sections: [{ ...song.sections[0], bars: [{ id: 'bar-1', chords: [], rhythm: 'q q q' }] }] };
     const session = createPreviewEditSession({ song: source, target: { ...target, field: 'rhythm' }, inputMode: 'letters' });
-    renderEditor({ session, deviceLayout: 'tablet' });
+    renderEditor({ session, deviceLayout });
     fireEvent.click(screen.getByRole('button', { name: '二分音符' }));
     const feedback = document.querySelector('[data-keyboard-feedback]');
     expect(feedback).toHaveTextContent('這個位置沒有足夠的節拍空間。');
     expect(document.querySelector('[data-keyboard-view="rhythm"]')).not.toContainElement(feedback as HTMLElement);
+    expect(Boolean(feedback?.closest('[data-phone-note-dock]'))).toBe(deviceLayout === 'phone');
   });
 
   it('emphasizes delete keys consistently across all notation keyboards', () => {
     const base = createPreviewEditSession({ song, target, inputMode: 'letters' });
     const { rerenderSession } = renderEditor({ session: base, deviceLayout: 'phone' });
-    expect(screen.getByRole('button', { name: '刪除最後一個字元' })).toHaveAttribute('data-key-emphasis', 'delete');
+    expect(screen.getByRole('button', { name: '刪除上一個和弦輸入' })).toHaveAttribute('data-key-emphasis', 'delete');
 
     rerenderSession(createPreviewEditSession({
       song,
@@ -1951,13 +2345,13 @@ describe('PreviewBarEditor', () => {
     const base = createPreviewEditSession({ song, target, inputMode: 'letters' });
     const missingDraft = { ...song, sections: [{ ...song.sections[0], bars: [] }] };
     const { rerenderSession } = renderEditor({
-      session: { ...base, draftSong: missingDraft, past: [song], dirty: true },
+      session: { ...base, draftSong: missingDraft, past: [base], dirty: true },
       deviceLayout
     });
     expect(screen.queryByText('小節已刪除，可復原或完成這次編輯')).not.toBeInTheDocument();
     expect(screen.getByText('正在恢復選取位置，請重新點選小節')).toBeInTheDocument();
 
-    rerenderSession({ ...base, draftSong: missingDraft, past: [song], dirty: true, targetStatus: 'deleted' });
+    rerenderSession({ ...base, draftSong: missingDraft, past: [base], dirty: true, targetStatus: 'deleted' });
     expect(screen.getByText('小節已刪除，可復原或完成這次編輯')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Undo' })).toBeEnabled();
     rerenderSession(base);
@@ -2015,7 +2409,7 @@ describe('preview pickup keyboard', () => {
     fireEvent.click(screen.getByRole('button', { name: '輸入簡譜 7' }));
     expect(latest.draftSong.pickup?.riff).toBe('5_6_');
     await waitFor(() => expect(screen.getByRole('status')).toBeVisible());
-    fireEvent.click(screen.getByRole('button', { name: 'Previous beat' }));
+    fireEvent.click(screen.getByRole('button', { name: '上一音' }));
     fireEvent.click(screen.getByRole('button', { name: '輸入簡譜 2' }));
     expect(latest.draftSong.pickup?.riff).toBe('5_2_');
     fireEvent.click(screen.getByRole('button', { name: '刪除簡譜音符' }));
@@ -2115,7 +2509,7 @@ it.each(['phone', 'tablet', 'desktop'] as const)('moves to the previous beat whe
   const { onNavigate, onStructure, onApplyDraft } = renderEditor({
     session: createPreviewEditSession({ song: source, target, inputMode: 'letters' }), deviceLayout
   });
-  const remove = screen.getByRole('button', { name: '刪除最後一個字元' });
+  const remove = screen.getByRole('button', { name: '刪除上一個和弦輸入' });
   expect(remove).toBeEnabled();
   await userEvent.click(remove);
   expect(onNavigate).toHaveBeenCalledExactlyOnceWith('previous');
@@ -2131,10 +2525,18 @@ it.each(['phone','tablet','desktop'] as const)('keeps one shared copy/paste/dele
   for(const mode of ['chords','rhythm','jianpu'] as const){
     rerenderSession(makeSession(mode));
     expect(screen.getByRole('group',{name:'編輯操作'})).toBe(row);
-    expect(row.previousElementSibling?.tagName).toBe('HEADER');
-    expect([...row.querySelectorAll('button')].map(button=>button.dataset.keyboardEditAction)).toEqual(['copy','paste','delete']);
-    expect([...row.querySelectorAll('button')].map(button=>button.textContent)).toEqual(['複製','貼上','刪除']);
-    expect(row.querySelectorAll('button svg')).toHaveLength(3);
+    const actions = [...row.querySelectorAll<HTMLElement>('[data-keyboard-edit-action]')];
+    expect(actions.map(button => button.dataset.keyboardEditAction)).toEqual(['copy', 'paste', 'delete']);
+    expect(actions.map(button => button.textContent)).toEqual(['複製', '貼上', '刪除']);
+    if (deviceLayout === 'phone') {
+      expect(row.closest('footer')).toHaveAttribute('data-phone-key-row');
+      expect(row.children[0]).toBe(actions[0]);
+      expect(row.children[1]).toBe(actions[1]);
+      expect(row.lastElementChild).toBe(actions[2]);
+      expect(within(row).getByRole('button', {name: mode === 'chords' ? '下一拍' : '下一音'})).toBeEnabled();
+    } else {
+      expect(row.previousElementSibling?.tagName).toBe('HEADER');
+    }
     expect(row.querySelector('[data-keyboard-edit-action="paste"]')).toBeDisabled();
     expect(document.querySelectorAll('[data-keyboard-edit-action="delete"]')).toHaveLength(1);
   }
@@ -2306,7 +2708,7 @@ describe('input fluency upgrades across rhythm, chords, jianpu, and text', () =>
     expect(onNotationModeChange).toHaveBeenCalledWith('jianpu');
   });
 
-  it('auditions successful jianpu entries only when enabled and stays on the last beat until navigation', () => {
+  it('auditions successful jianpu entries only when enabled and stops at the bar end until navigation', () => {
     const play = vi.spyOn(AuditionPiano.prototype, 'play').mockResolvedValue({ metronomeUnavailable: false });
     const draft: Song = { ...song, currentKey: 'D', sections: [{ id: 'section-1', title: 'Verse', bars: [
       { id: 'bar-1', chords: [], riff: '1 | 2 | 3' }, { id: 'bar-2', chords: [] }
@@ -2327,7 +2729,7 @@ describe('input fluency upgrades across rhythm, chords, jianpu, and text', () =>
       fireEvent.keyDown(document.body, { key: '5' });
       expect(play.mock.lastCall?.[0].sounds[0].notes).toEqual([69]);
       expect(onNavigate).not.toHaveBeenCalled();
-      expect(onNotationCursorChange.mock.lastCall?.[0]).toMatchObject({ kind: 'jianpu', beatIndex: 3, noteIndex: 0 });
+      expect(onNotationCursorChange.mock.lastCall?.[0]).toMatchObject({ kind: 'jianpu', beatIndex: 3, unitIndex: 4, noteIndex: null });
       fireEvent.keyDown(document.body, { key: 'Enter' });
       expect(onNavigate).toHaveBeenCalledWith('next', undefined, { bar: true });
       fireEvent.click(toggle);

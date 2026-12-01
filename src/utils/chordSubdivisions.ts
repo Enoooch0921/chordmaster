@@ -80,7 +80,7 @@ export function splitDirectChordRun(value: string, includeSingle = false): strin
     let quality = '';
     while (rest) {
       // Partial words support live typing of add/dim/maj without corrupting roots.
-      const word = rest.match(/^(maj|min|dim|aug|add|sus|ma$|mi$|di$|au$|ad$|su$)/i);
+      const word = rest.match(/^(maj|min|dim|aug|add|alt|sus|ma$|mi$|di$|au$|ad$|al$|su$)/i);
       const token = word ?? rest.match(/^(?:m|M|[0-9]+|[#b][0-9]+|[()+°øΔ△^~><‹-])/);
       if (!token) break;
       quality += word ? token[0].toLowerCase() : token[0];
@@ -98,7 +98,7 @@ export function splitDirectChordRun(value: string, includeSingle = false): strin
       if (bass) chord += '/' + bass + readQuality();
       else {
         const extension = rest.match(/^\d+/);
-        if (!extension) return null;
+        if (!extension) return includeSingle && !rest ? [...chords, chord + '/'] : null;
         chord += '/' + extension[0];
         rest = rest.slice(extension[0].length);
       }

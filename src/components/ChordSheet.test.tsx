@@ -364,6 +364,23 @@ describe('ChordSheet preview input caret', () => {
     }));
   });
 
+  it.each([
+    { layout: 'normal chords', chords: ['C', 'Dm', 'G', 'F'] },
+    { layout: 'chords with a rest', chords: ['C', 'Dm', '0', 'F'] }
+  ])('puts the caret on the selected attack when both halves of beat 2 have chords ($layout)', ({ chords }) => {
+    const source: Song = { ...song, sections: [{ ...song.sections[0], bars: [{ id: 'bar-1', chords,
+      chordSubdivisions: [{ beat: 1, offset: 0.5, chord: 'Am' }] }] }] };
+    const view = (offset: 0 | 0.5) => <ChordSheet song={source} language="zh" currentKey="C"
+      activePreviewNotationTarget={{ sectionId: 'section-1', barId: 'bar-1', notationMode: 'chords',
+        cursor: { kind: 'chord', slotIndex: 1, rawChordIndex: 1, editOffset: offset } }} />;
+    const { container, rerender } = render(view(0.5));
+    const caret = () => Array.from(container.querySelectorAll('[data-preview-input-caret]'),
+      node => node.closest('[data-chord-event-position]')?.getAttribute('data-chord-event-position'));
+    expect(caret()).toEqual(['2&']);
+    rerender(view(0));
+    expect(caret()).toEqual(['2']);
+  });
+
   it('shows one caret at either an occupied or empty selected beat', () => {
     const { container, rerender } = render(
       <ChordSheet

@@ -1,3 +1,5 @@
+import { projectJianpuVoiceRun } from './jianpuVoiceCommand';
+import { applyJianpuCommand, getJianpuCursorForNote } from './jianpuEditing';
 import { describe, expect, it } from 'vitest';
 import type { Song } from '../types';
 import { applyNotationVoiceDraft, isolateNotationVoiceCommand, projectNotationVoice } from './notationVoiceEditing';
@@ -22,6 +24,19 @@ describe('notation voice editing', () => {
     expect(result).toEqual(expected);
     expect(applyNotationVoiceDraft(song, projected, target, voice)).toBe(song);
     expect(applyNotationVoiceDraft(song, edited, target, { ...voice, id: 'missing' })).toBe(song);
+  });
+  it('writes both endpoints across matching voice lanes and stops at a missing lane', () => {
+    const source = structuredClone(song);
+    source.sections[0].bars[0].riffVoices = [{ id: 'old', label: 'Bass', riff: '2 | 2 | 5' }];
+    const run = projectJianpuVoiceRun(source, target, 'bass')!;
+    expect(run.voiceIdAt('next')).toBeUndefined();
+    const command = applyJianpuCommand(run.song, target, getJianpuCursorForNote(run.song, target, 0, 0)!, { type: 'toggle-slur' });
+    expect(command.error).toBeNull();
+    const saved = run.apply(command.song);
+    expect(saved.sections[0].bars.map(bar => bar.riff)).toEqual(source.sections[0].bars.map(bar => bar.riff));
+    expect(saved.sections[0].bars[0].riffVoices![0].riff).toBe('2 | 2 | (5');
+    expect(saved.sections[0].bars[1].riffVoices![0].riff).toBe('5)');
+    expect(saved.sections[0].bars[1].riffVoices![1]).toBe(source.sections[0].bars[1].riffVoices![1]);
   });
   it('isolates commands to the current bar while retaining inherited meter', () => {
     const isolated = isolateNotationVoiceCommand(song, target);

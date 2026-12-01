@@ -51,6 +51,41 @@ describe('phrase arcs independent of ties',()=>{
  it('copies both phrase and tie endpoints without adding measured events',()=>{
   const s=makeSong(),t={sectionId:'s',barId:'a'};s.sections[0].bars.push({id:'dest',chords:[]});const clip=copyPreviewContent(s,[t],'jianpu')!;expect(previewClipboardText(clip)).toBe(first);const pasted=pastePreviewContent(s,[{sectionId:'s',barId:'dest'}],clip);expect(pasted.error).toBeUndefined();expect(pasted.song.sections[0].bars[2].riff).toBe(first);
  });
+ it('connects the same voice across a line break when its local ID changes', () => {
+   const riffs = ['1', '1', '1', '1 | 2 | 3 | (4', '(4) | 4) | 1 | 2'];
+   const song: Song = { ...makeSong(), sections: [{ id: 'verse', title: 'Verse', bars: riffs.map((riff, i) => ({
+     id: `test-${i}`, chords: ['F'], riff, riffVoices: [{ id: `v-${i}`, label: 'Piano', riff }]
+   })) }] };
+   const { container } = render(<ChordSheet song={song} language="zh" currentKey="F" />);
+   const last = container.querySelector('[data-preview-edit-anchor$="|test-4|jianpu|all"]')!;
+   const lanes = last.querySelectorAll('[data-jianpu-voice]');
+   expect(lanes).toHaveLength(2);
+   for (const lane of lanes) {
+     expect(lane.querySelectorAll('[data-jianpu-slur="incoming"]')).toHaveLength(1);
+     expect(lane.querySelectorAll('[data-jianpu-slur="pair"]')).toHaveLength(1);
+     expect(lane.querySelector('[data-jianpu-slur="self"]')).toBeNull();
+   }
+ });
+
+ it.each(['pickup', 'section'])('renders an explicitly connected chain at an existing %s boundary', boundary => {
+   const lead = { id: 'intro', chords: ['F'], riff: '(4', riffVoices: [{ id: 'lead', label: 'Piano', riff: '(4' }] };
+   const arrival = { id: 'arrival', chords: ['F'], timeSignature: '4/4', riff: '(4) | 4) | 2 | 1',
+     riffVoices: [{ id: 'next', label: 'Piano', riff: '(4) | 4) | 2 | 1' }] };
+   const song = makeSong();
+   song.sections = [{ id: 'verse', title: 'Verse', bars: [arrival] }];
+   if (boundary === 'pickup') song.pickup = { ...lead, timeSignature: '1/4' };
+   else song.sections.unshift({ id: 'intro', title: 'Intro', bars: [{ ...lead, timeSignature: '1/4' }] });
+   const { container } = render(<ChordSheet song={song} language="zh" currentKey="F" />);
+   const bar = container.querySelector('[data-preview-edit-anchor$="|arrival|jianpu|all"]')!;
+   const lanes = bar.querySelectorAll('[data-jianpu-voice]');
+   expect(lanes).toHaveLength(2);
+   for (const lane of lanes) {
+     expect(lane.querySelector('[data-jianpu-slur="incoming"]')).not.toBeNull();
+     expect(lane.querySelector('[data-jianpu-slur="pair"]')).not.toBeNull();
+     expect(lane.querySelector('[data-jianpu-slur="self"]')).toBeNull();
+   }
+ });
+
  it.each([1,2,3] as const)('carries primary and independent voice phrases across five bars and line breaks (%s rows)',barRowCount=>{
   const s:Song={...makeSong(),barRowCount,sections:[{id:'s',title:'Intro',bars:['[1 | 2 | 3 | 4','1 | 2 | 3 | 4','1 | 2 | 3 | 4','1 | 2 | 3 | 4','1 | 2 | 3 | 4]'].map((riff,i)=>({id:'long'+i,chords:['F'],riff,riffVoices:[{id:'piano',label:i===0?'Pno':'',riff}]}))}]};const {container}=render(<ChordSheet song={s} language='zh' currentKey='F'/>);const last=container.querySelector('[data-preview-edit-anchor$="|long4|jianpu|all"]')!;expect(last).not.toBeNull();const lanes=last.querySelectorAll('[data-jianpu-voice]');expect(lanes).toHaveLength(2);for(const lane of lanes){expect(lane.querySelectorAll('[data-jianpu-phrase=incoming]')).toHaveLength(1)}
  });

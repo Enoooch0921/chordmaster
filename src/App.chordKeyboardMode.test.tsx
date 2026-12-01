@@ -121,8 +121,11 @@ it.each(['songs', 'setlists'])('remembers an explicit letter keyboard across clo
   let app = mount();
   const before = JSON.stringify(fixture);
   expect(await openKeyboard()).toHaveValue('1');
-  fireEvent.click(screen.getByRole('button', { name: '切換為字母和弦' }));
+  const letters = screen.getByRole('button', { name: '切換為字母和弦' });
+  expect(letters).toHaveTextContent('字母和弦');
+  fireEvent.click(letters);
   expect(screen.getByRole('textbox', { name: '和弦直接輸入' })).toHaveValue('C');
+  expect(screen.getByRole('button', { name: '切換為數字和弦' })).toHaveTextContent('數字和弦');
   fireEvent.click(screen.getByRole('button', { name: '完成' }));
   expect(await openKeyboard()).toHaveValue('C');
   fireEvent.click(screen.getByRole('button', { name: '完成' }));

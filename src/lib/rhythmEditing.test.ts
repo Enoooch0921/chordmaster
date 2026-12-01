@@ -1,3 +1,4 @@
+import { applyRhythmVoiceCommand } from './rhythmVoiceCommand';
 import { describe, expect, it } from 'vitest';
 import type { Bar, Song } from '../types';
 import { parseRhythmNotation } from '../utils/rhythmUtils';
@@ -177,7 +178,18 @@ describe('rhythm gaps, deletion, and cursor movement', () => {
 
     expect(rhythmOf(result.song)).toBe('q qx q q');
     expect(parsed.events.filter((event) => !event.isHidden).map((event) => event.startUnit)).toEqual([0, 8, 12]);
-    expect(result.cursor).toEqual({ cursorUnit: 0 });
+    expect(result.cursor).toEqual({ cursorUnit: 4 });
+    const corrected = applyRhythmEdit(result.song, target, result.cursor, { type: 'insert', token: 'e' });
+    expect(rhythmOf(corrected.song)).toBe('q e ex q q');
+  });
+
+  it('forward-deletes the next note from a gap and never backspaces at the end with Delete', () => {
+    const song = makeSong({ rhythm: 'q qx q' });
+    const forward = edit(song, 4, { type: 'delete', mode: 'delete' });
+    expect(rhythmOf(forward.song)).toBe('q');
+    expect(edit(song, 12, { type: 'delete', mode: 'delete' }).song).toBe(song);
+    const replacement = applyRhythmEdit(forward.song, target, forward.cursor, { type: 'insert', token: 'e' });
+    expect(rhythmOf(replacement.song)).toBe('q qx e');
   });
 
   it('can fill a hidden gap without shifting existing events', () => {
@@ -197,7 +209,7 @@ describe('rhythm gaps, deletion, and cursor movement', () => {
     const song = makeSong({ rhythm: 'hx q' });
     const result = edit(song, 8, { type: 'delete', mode: 'backspace' });
     expect(rhythmOf(result.song)).toBeUndefined();
-    expect(result.cursor).toEqual({ cursorUnit: 0 });
+    expect(result.cursor).toEqual({ cursorUnit: 8 });
   });
 
   it('exposes and moves through renderer-compatible semantic cursor units', () => {
@@ -213,11 +225,11 @@ describe('rhythm gaps, deletion, and cursor movement', () => {
 
 describe('cross-bar ties and stable targets', () => {
   it('toggles a tie on the final playable event and exposes it to the next bar', () => {
-    const song = makeSong({ rhythm: 'q q' });
+    const song = makeSong({ rhythm: 'h h' });
     song.sections[0].bars.push({ id: 'bar-2', chords: [], rhythm: 'e e' });
     const tied = edit(song, 8, { type: 'toggle-tie' });
 
-    expect(rhythmOf(tied.song)).toBe('q q~');
+    expect(rhythmOf(tied.song)).toBe('h h~');
     expect(getRhythmTieContext(tied.song, target)).toMatchObject({
       tieFromPrevious: false,
       tieToNext: true,
@@ -227,7 +239,7 @@ describe('cross-bar ties and stable targets', () => {
   });
 
   it('finds adjacent bars across section boundaries', () => {
-    const song = makeSong({ rhythm: 'q~' });
+    const song = makeSong({ rhythm: 'w~' });
     song.sections.push({
       id: 'section-2',
       title: 'Chorus',
@@ -236,6 +248,54 @@ describe('cross-bar ties and stable targets', () => {
     const context = getRhythmTieContext(song, target);
     expect(context.nextNotation).toBe('q');
     expect(getRhythmTieContext(song, { sectionId: 'section-2', barId: 'bar-2' }).tieFromPrevious).toBe(true);
+  });
+
+  it('never ties across written rests, slash marks, hidden gaps or missing beats', () => {
+    for (const barrier of ['qr', '/', 'qx']) {
+      const song = makeSong({ rhythm: `q ${barrier} h` });
+      expect(edit(song, 0, { type: 'toggle-tie' }).error).toContain('休止');
+      song.sections[0].bars[0].rhythm = `q~ ${barrier} h`;
+      song.sections[0].bars.push({ id: 'next', chords: [], rhythm: 'q' });
+      expect(getRhythmTieContext(song, target).tieToNext).toBe(false);
+    }
+    const partial = makeSong({ rhythm: 'q~' });
+    partial.sections[0].bars.push({ id: 'next', chords: [], rhythm: 'q' });
+    expect(getRhythmTieContext(partial, target).tieToNext).toBe(false);
+  });
+
+  it('lets a band member enter the tie immediately after automatic navigation and then type the next attack', () => {
+    const song = makeSong({ rhythm: 'w' });
+    song.sections[0].bars.push({ id: 'next', chords: [] });
+    const next = { ...target, barId: 'next' };
+    const linked = applyRhythmEdit(song, next, { cursorUnit: 0 }, { type: 'toggle-tie' });
+    expect(linked.song.sections[0].bars[0].rhythm).toBe('w~');
+    expect(linked.cursor).toEqual({ cursorUnit: 0 });
+    const continued = applyRhythmEdit(linked.song, next, linked.cursor, { type: 'insert', token: 'q' });
+    expect(getRhythmTieContext(continued.song, next).tieFromPrevious).toBe(true);
+  });
+
+  it('clears only the incoming link when its endpoint is deleted or becomes a rest', () => {
+    const original = makeSong({ rhythm: 'q~ q~ q q' });
+    const corrected = edit(original, 4, { type: 'delete' });
+    expect(rhythmOf(corrected.song)).toBe('q qx q q');
+    expect(rhythmOf(edit(original, 4, { type: 'insert', token: 'qr' }).song)).toBe('q qr q q');
+    expect(rhythmOf(original)).toBe('q~ q~ q q');
+    const cross = makeSong({ rhythm: 'w~' });
+    cross.sections[0].bars.push({ id: 'next', chords: [], rhythm: 'q q' });
+    const removed = applyRhythmEdit(cross, { ...target, barId: 'next' }, { cursorUnit: 0 }, { type: 'delete' });
+    expect(removed.song.sections[0].bars.map(bar => bar.rhythm)).toEqual(['w', 'qx q']);
+    expect(cross.sections[0].bars.map(bar => bar.rhythm)).toEqual(['w~', 'q q']);
+  });
+
+  it('repairs the matching secondary voice across a section change without touching primary notes', () => {
+    const original = makeSong({ rhythm: 'w~', rhythmVoices: [{ id: 'kick-1', label: 'Kick', rhythm: 'w~' }] });
+    original.sections.push({ id: 'next-section', title: 'Chorus', bars: [{ id: 'next', chords: [], rhythm: 'q',
+      rhythmVoices: [{ id: 'kick-2', label: 'Kick', rhythm: 'q' }] }] });
+    const removed = applyRhythmVoiceCommand(original, { sectionId: 'next-section', barId: 'next' },
+      'kick-2', { cursorUnit: 0 }, { type: 'delete' });
+    expect(removed.song.sections.map(section => section.bars[0].rhythm)).toEqual(['w~', 'q']);
+    expect(removed.song.sections.map(section => section.bars[0].rhythmVoices![0].rhythm)).toEqual(['w', '']);
+    expect(original.sections[0].bars[0].rhythmVoices![0].rhythm).toBe('w~');
   });
 
   it('returns the original song when stable ids no longer resolve', () => {

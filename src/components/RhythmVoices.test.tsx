@@ -34,6 +34,19 @@ describe('independent rhythm voices', () => {
   expect(Number(container.querySelector('[data-preview-layout-weight]')?.getAttribute('data-preview-layout-weight'))).toBeGreaterThan(1);
   cleanup();
  });
+ it('continues a same-name lane with per-bar IDs across a row break and keeps other lanes silent', () => {
+  const makeBar = (id:string, label:string, rhythm:string) => ({ id, chords: ['C'], rhythmVoices: [{ id: id + '-lane', label, rhythm }] });
+  const bars = [makeBar('a','Kick','q'),makeBar('b','Kick','q'),makeBar('c','Kick','q'),
+    makeBar('d','Kick','w~'),makeBar('e','Kick','q')];
+  const chart = (lastLabel:string) => ({ ...song, barRowCount: 2 as const,
+    sections: [{ id:'s',title:'Verse', bars: [...bars.slice(0,4), makeBar('e',lastLabel,'q')] }] });
+  const { container, rerender } = render(<ChordSheet song={chart('Kick')} language="zh" currentKey="C" />);
+  expect(container.querySelector('[data-rhythm-voice="d-lane"] [data-rhythm-tie]')).not.toBeNull();
+  expect(container.querySelector('[data-rhythm-voice="e-lane"] [data-rhythm-tie]')).not.toBeNull();
+  rerender(<ChordSheet song={chart('Snare')} language="zh" currentKey="C" />);
+  expect(container.querySelector('[data-rhythm-tie]')).toBeNull();
+ });
+
  it('renders an additional voice even when primary rhythm and chords are empty', () => {
   const { container } = render(<ChordSheet song={{ ...song, sections: [{ ...song.sections[0], bars: [{ chords: [], rhythmVoices: voices }] }] }} language="zh" currentKey="C" />);
   expect(container.querySelectorAll('[data-rhythm-voice="kick"]')).toHaveLength(1);

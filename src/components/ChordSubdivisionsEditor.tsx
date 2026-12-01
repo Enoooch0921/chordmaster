@@ -33,6 +33,7 @@ export default function ChordSubdivisionsEditor({bar, beats, language, onChange,
  const primary=getChordEvents({...bar,chordSubdivisions:undefined},beats);
  return <div ref={panel} className="space-y-2 rounded-lg border border-slate-200 bg-white p-2 text-xs" data-chord-subdivisions-editor
    onKeyDown={event => {
+     if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
      if (showPositions && event.key === 'Escape') {
        event.preventDefault();
        event.stopPropagation();

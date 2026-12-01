@@ -192,6 +192,7 @@ export default function ChordAuditionControl({ language, song, target, identity,
           void play();
         }}>
         {playing ? <Square aria-hidden size={13} fill="currentColor"/> : <Play aria-hidden size={13} fill="currentColor"/>}
+        {prominent && <span className="chord-audition-short" aria-hidden="true">{playing ? (zh ? '停止' : 'Stop') : (zh ? '試聽' : 'Play')}</span>}
         <span className="chord-audition-labels" aria-hidden="true">
           <span className="chord-audition-label" style={{ visibility: playing ? 'hidden' : undefined }} translate={scope === 'chord' ? 'no' : undefined}>{label}</span>
           <span className="chord-audition-label" style={{ visibility: playing ? undefined : 'hidden' }}>{stopLabel}</span>

@@ -296,10 +296,29 @@ export function parseRhythmNotation(notation: string, timeSignature: string): Pa
   };
 }
 
+export const isRhythmTieNote = (event?: Pick<RhythmEvent, 'isRest' | 'isHidden' | 'isSlash'>): boolean =>
+  Boolean(event && !event.isRest && !event.isHidden && !event.isSlash);
+
+export function rhythmStartsWithTieTarget(notation: string | undefined, timeSignature: string): boolean {
+  return isRhythmTieNote(parseRhythmNotation(notation || '', timeSignature).events[0]);
+}
+
+function outgoingRhythmTieIndex(notation: string | undefined, timeSignature: string): number {
+  if (!notation?.includes('~')) return -1;
+  const parsed = parseRhythmNotation(notation, timeSignature);
+  const last = parsed.events.at(-1);
+  return last?.tieAfter && isRhythmTieNote(last) && rhythmUnitsEqual(last.endUnit, parsed.barUnits) ? last.index : -1;
+}
+
 export function rhythmEndsWithTieToNext(notation: string | undefined, timeSignature: string): boolean {
-  const parsed = parseRhythmNotation(notation || '', timeSignature);
-  const lastPlayableEvent = [...parsed.events].reverse().find((event) => !event.isRest && !event.isHidden && !event.isSlash);
-  return Boolean(lastPlayableEvent?.tieAfter);
+  return outgoingRhythmTieIndex(notation, timeSignature) >= 0;
+}
+
+export function removeOutgoingRhythmTie(notation: string, timeSignature: string): string {
+  const end = outgoingRhythmTieIndex(notation, timeSignature);
+  if (end < 0) return notation;
+  let index = 0;
+  return notation.replace(/\S+/g, token => index++ === end ? token.replace(/~/g, '') : token);
 }
 
 function B(code: number): string {

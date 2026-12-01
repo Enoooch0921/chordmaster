@@ -4,13 +4,17 @@
  * use musical time units instead of token or string offsets.
  */
 import type { Bar, Song } from '../types';
+import { matchingNotationVoice } from '../utils/matchingNotationVoice';
 import {
   getEffectiveTimeSignature,
   normalizeRhythmInput,
   normalizeRhythmToken,
   parseRhythmNotation,
   parseTimeSignature,
+  removeOutgoingRhythmTie,
   rhythmEndsWithTieToNext,
+  rhythmStartsWithTieTarget,
+  isRhythmTieNote,
   rhythmUnitsEqual,
   rhythmUnitsGreater,
   type RhythmBase
@@ -18,6 +22,7 @@ import {
 import {
   getEffectiveTimeSignatureForBar,
   getEffectiveTimeSignatureForTarget,
+  adjacentSongBar,
   findSongBar,
   updateBarById,
   type LocatedSongBar,
@@ -335,13 +340,34 @@ const serializeEvents = (
     : { notation: '', error: null };
 };
 
-const writeNotation = (song: Song, target: SongBarIdentity, notation: string): Song => (
-  updateBarById(song, target, (bar) => {
-    const currentNotation = bar.rhythm?.trim() ?? '';
-    if (currentNotation === notation) return bar;
-    return { ...bar, rhythm: notation || undefined };
-  })
-);
+const writeNotation = (song: Song, target: SongBarIdentity, notation: string): Song => {
+  const located = findSongBar(song, target);
+  if (!located || (located.bar.rhythm?.trim() ?? '') === notation) return song;
+  const meter = getBarTimeSignature(song, located.bar);
+  const before = parseRhythmNotation(located.bar.rhythm ?? '', meter).events;
+  const after = parseRhythmNotation(notation, meter).events;
+  if (before.some(event => event.tieAfter)) {
+    const tokens = normalizeRhythmInput(notation).split(/\s+/);
+    before.forEach((event, index) => {
+      if (!event.tieAfter || !isRhythmTieNote(before[index + 1])) return;
+      const newIndex = after.findIndex(item => rhythmUnitsEqual(item.startUnit, event.startUnit));
+      const source = after[newIndex];
+      if (source?.tieAfter && !isRhythmTieNote(after[newIndex + 1])) tokens[source.index] = tokens[source.index].replace('~', '');
+    });
+    notation = tokens.join(' ');
+  }
+  let result = updateBarById(song, target, bar => ({ ...bar, rhythm: notation || undefined }));
+  if (isRhythmTieNote(before[0]) && !isRhythmTieNote(after[0])) {
+    const previous = adjacentSongBar(song, located, -1);
+    if (previous?.section.id && previous.bar.id && previous.bar.rhythm) {
+      const rhythm = removeOutgoingRhythmTie(previous.bar.rhythm, getBarTimeSignature(song, previous.bar));
+      if (rhythm !== previous.bar.rhythm) {
+        result = updateBarById(result, { sectionId: previous.section.id, barId: previous.bar.id }, bar => ({ ...bar, rhythm }));
+      }
+    }
+  }
+  return result;
+};
 
 const result = (
   song: Song,
@@ -380,24 +406,21 @@ export const getRhythmEventAtCursor = (
   return eventIndex >= 0 ? context.events[eventIndex] : null;
 };
 
-const getAdjacentBar = (
-  song: Song,
-  located: LocatedSongBar,
-  direction: -1 | 1
-): Bar | undefined => {
-  let sectionIndex = located.sectionIndex;
-  let barIndex = located.barIndex + direction;
-  while (sectionIndex >= 0 && sectionIndex < song.sections.length) {
-    const bars = song.sections[sectionIndex].bars;
-    if (barIndex >= 0 && barIndex < bars.length) return bars[barIndex];
-    sectionIndex += direction;
-    if (sectionIndex < 0 || sectionIndex >= song.sections.length) break;
-    barIndex = direction < 0 ? song.sections[sectionIndex].bars.length - 1 : 0;
-  }
-  return undefined;
-};
+/** The attack that can sustain across the barline into an empty lane. */
+export function previousRhythmTieSource(song: Song, target: SongBarIdentity, voiceId?: string) {
+  const current = findSongBar(song, target);
+  if (!current) return null;
+  const previous = adjacentSongBar(song, current, -1);
+  if (!previous?.section.id || !previous.bar.id) return null;
+  const voices = current.bar.rhythmVoices ?? [];
+  const source = voiceId ? voices.find(voice => voice.id === voiceId) : undefined;
+  const notation = voiceId ? source && matchingNotationVoice(previous.bar.rhythmVoices, source, voices)?.rhythm : previous.bar.rhythm;
+  const parsed = parseRhythmNotation(notation || '', getBarTimeSignature(song, previous.bar));
+  const event = parsed.events.at(-1);
+  return event && isRhythmTieNote(event) && rhythmUnitsEqual(event.endUnit, parsed.barUnits)
+    ? { target: { sectionId: previous.section.id, barId: previous.bar.id }, event } : null;
+}
 
-/** Rendering context for ties that cross a bar or section boundary. */
 export const getRhythmTieContext = (song: Song, target: SongBarIdentity): RhythmTieContext => {
   const context = getRhythmBarContext(song, target);
   if (!context) {
@@ -409,12 +432,14 @@ export const getRhythmTieContext = (song: Song, target: SongBarIdentity): Rhythm
     };
   }
 
-  const previousBar = getAdjacentBar(song, context.located, -1);
-  const nextBar = getAdjacentBar(song, context.located, 1);
+  const previousBar = adjacentSongBar(song, context.located, -1)?.bar;
+  const nextBar = adjacentSongBar(song, context.located, 1)?.bar;
   return {
     tieFromPrevious: Boolean(previousBar?.rhythm)
-      && rhythmEndsWithTieToNext(previousBar?.rhythm, getBarTimeSignature(song, previousBar!)),
-    tieToNext: rhythmEndsWithTieToNext(context.located.bar.rhythm, context.timeSignature),
+      && rhythmEndsWithTieToNext(previousBar?.rhythm, getBarTimeSignature(song, previousBar!))
+      && rhythmStartsWithTieTarget(context.located.bar.rhythm, context.timeSignature),
+    tieToNext: Boolean(nextBar && rhythmEndsWithTieToNext(context.located.bar.rhythm, context.timeSignature)
+      && rhythmStartsWithTieTarget(nextBar.rhythm, getBarTimeSignature(song, nextBar))),
     nextNotation: nextBar?.rhythm,
     nextTimeSignature: nextBar ? getBarTimeSignature(song, nextBar) : getEffectiveTimeSignature(song.timeSignature)
   };
@@ -435,10 +460,15 @@ export const applyRhythmEdit = (
 
   const currentNotation = context.located.bar.rhythm ?? '';
   const currentCursorUnits = getCursorUnitsForNotation(currentNotation, context.timeSignature);
-  // An empty lane can be opened at the selected chord beat before its first note exists.
-  if (!currentNotation.trim() && cursor.cursorUnit > 0 && cursor.cursorUnit < context.barUnits) {
-    const { beatValue } = parseTimeSignature(context.timeSignature);
-    if (Number.isInteger(cursor.cursorUnit / (16 / beatValue))) currentCursorUnits.push(cursor.cursorUnit);
+  // Deleting a final note removes its serialized leading gap too. Keep its
+  // musical position editable, including dotted and triplet subdivisions.
+  const requested = cursor.cursorUnit;
+  if (requested > 0 && requested <= context.barUnits
+    && rhythmUnitsEqual(requested * 6, Math.round(requested * 6))
+    && !currentCursorUnits.some(unit => rhythmUnitsEqual(unit, requested))
+    && !context.events.some(event => requested > event.startUnit && requested < event.endUnit)) {
+    currentCursorUnits.push(requested);
+    currentCursorUnits.sort((a, b) => a - b);
   }
   const safeCursor = sanitizeCursor(cursor, currentCursorUnits);
 
@@ -451,7 +481,7 @@ export const applyRhythmEdit = (
   }
 
   if (action.type === 'copy-previous') {
-    const previousBar = getAdjacentBar(song, context.located, -1);
+    const previousBar = adjacentSongBar(song, context.located, -1)?.bar;
     const previousNotation = previousBar?.rhythm?.trim();
     if (!previousNotation) return result(song, safeCursor, '前一小節沒有節奏可沿用。');
     const parsedPrev = parseRhythmNotation(previousNotation, context.timeSignature);
@@ -533,10 +563,15 @@ export const applyRhythmEdit = (
   }
 
   const targetIndex = findEditableEventIndex(context.events, safeCursor.cursorUnit);
+  if (action.type === 'toggle-tie' && targetIndex === -1 && safeCursor.cursorUnit === 0 && !currentNotation.trim()) {
+    const previous = previousRhythmTieSource(song, target);
+    if (!previous) return result(song, safeCursor, '請先選擇要連結的節奏音符。');
+    const edited = applyRhythmEdit(song, previous.target, { cursorUnit: previous.event.startUnit }, action);
+    return { ...edited, cursor: safeCursor };
+  }
   if (action.type === 'delete') {
     let deleteIndex = findEventIndexAtCursor(context.events, safeCursor.cursorUnit);
-    const backspaceFromGap = deleteIndex === -1 && action.mode === 'backspace';
-    if (deleteIndex === -1) {
+    if (deleteIndex === -1 && action.mode === 'backspace') {
       deleteIndex = [...context.events.keys()]
         .reverse()
         .find((index) => context.events[index].startUnit < safeCursor.cursorUnit - RHYTHM_EPSILON) ?? -1;
@@ -550,15 +585,8 @@ export const applyRhythmEdit = (
     const nextEvents = context.events.filter((_, index) => index !== deleteIndex);
     const serialized = serializeEvents(nextEvents, context.timeSignature);
     if (serialized.error) return result(song, safeCursor, serialized.error);
-    const previousEvent = nextEvents
-      .filter((event) => event.startUnit < deletedEvent.startUnit - RHYTHM_EPSILON)
-      .at(-1);
     const nextSong = writeNotation(song, target, serialized.notation);
-    const nextCursor = sanitizeCursor(
-      { cursorUnit: backspaceFromGap ? deletedEvent.startUnit : previousEvent?.startUnit ?? 0 },
-      getCursorUnitsForNotation(serialized.notation, context.timeSignature)
-    );
-    return result(nextSong, nextCursor, null, song);
+    return result(nextSong, { cursorUnit: deletedEvent.startUnit }, null, song);
   }
 
   if (action.type === 'toggle-rest' || action.type === 'toggle-triplet' || action.type === 'step-duration') {
@@ -644,6 +672,15 @@ export const applyRhythmEdit = (
     return result(song, safeCursor, action.type === 'toggle-accent'
       ? `${event.isSlash ? '/' : '休止符'}不能加上重音。`
       : `${event.isSlash ? '/' : '休止符'}不能加上連結。`);
+  }
+
+  if (action.type === 'toggle-tie' && !event.tieAfter) {
+    const notation = parseRhythmNotation(currentNotation, context.timeSignature);
+    const index = notation.events.findIndex(item => rhythmUnitsEqual(item.startUnit, event.startUnit));
+    const nextBar = rhythmUnitsEqual(event.endUnit, context.barUnits) ? adjacentSongBar(song, context.located, 1)?.bar : undefined;
+    const next = notation.events[index + 1] ?? (nextBar?.rhythm
+      ? parseRhythmNotation(nextBar.rhythm, getBarTimeSignature(song, nextBar)).events[0] : undefined);
+    if (next && !isRhythmTieNote(next)) return result(song, safeCursor, '連結線只能接到緊鄰的音符，不能跨越休止或空拍。');
   }
 
   const nextEvents = [...context.events];

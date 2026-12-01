@@ -1,6 +1,6 @@
 import { act, fireEvent, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { getKeyboardRestingRect, usePreviewKeyboardVisibility } from './usePreviewKeyboardVisibility';
+import { getKeyboardRestingRect, usePhoneScoreViewport, usePreviewKeyboardVisibility } from './usePreviewKeyboardVisibility';
 import { PREVIEW_KEYBOARD_LAYOUT_EVENT } from './usePreviewKeyboardPosition';
 
 const state = vi.hoisted(() => ({ preference: { instant: false, reduced: false }, runs: [] as { from: number; to: number; options: { onUpdate: (v: number) => void; onComplete: () => void }; stop: ReturnType<typeof vi.fn> }[] }));
@@ -15,6 +15,29 @@ beforeEach(() => {
   vi.stubGlobal('cancelAnimationFrame', (id: number) => window.clearTimeout(id));
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); document.body.replaceChildren(); });
+it('reserves half the visible phone screen across viewport changes and releases it on dismissal', () => {
+  const viewport = Object.assign(new EventTarget(), { height: 667, offsetTop: 0 });
+  vi.stubGlobal('visualViewport', viewport);
+  const chart = document.createElement('div');
+  chart.getBoundingClientRect = () => rect(62, 605);
+  const previewRef = { current: chart };
+  const style = document.documentElement.style;
+  const hook = renderHook(({ active }) => usePhoneScoreViewport(active, previewRef), { initialProps: { active: true } });
+
+  expect(style.getPropertyValue('--phone-score-half-viewport')).toBe('333px');
+  expect(style.getPropertyValue('--phone-score-top')).toBe('62px');
+  act(() => {
+    viewport.height = 390;
+    viewport.offsetTop = 20;
+    viewport.dispatchEvent(new Event('resize'));
+  });
+  expect(style.getPropertyValue('--phone-score-half-viewport')).toBe('195px');
+  expect(style.getPropertyValue('--phone-score-top')).toBe('42px');
+  hook.rerender({ active: false });
+  expect(style.getPropertyValue('--phone-score-half-viewport')).toBe('');
+  expect(style.getPropertyValue('--phone-score-top')).toBe('');
+});
+
 function setup(atBottom = false, baseTop = atBottom ? 1130 : 520) {
   const preview = document.createElement('div'), canvas = document.createElement('div'), sheet = document.createElement('div'), bar = document.createElement('div'), panel = document.createElement('div');
   bar.className = 'sheet-bar'; bar.dataset.previewEditAnchor = 'bar'; panel.dataset.keyboardPositionShell = ''; panel.dataset.keyboardDocked = '';

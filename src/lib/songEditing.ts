@@ -27,7 +27,7 @@ import {
   transposeKeyPreservingSpelling,
   transposeKeyWithPreference
 } from '../utils/musicUtils';
-import { getEffectiveTimeSignature } from '../utils/rhythmUtils';
+import { getEffectiveTimeSignature, removeOutgoingRhythmTie } from '../utils/rhythmUtils';
 
 export type ChordInputMode = 'letters' | 'nashville';
 
@@ -166,6 +166,9 @@ export const isBarCompletelyEmpty = (bar?: Bar | null) => {
     && !bar.annotation?.trim()
     && !bar.leftText?.trim()
     && !bar.rightText?.trim()
+    && bar.tempo == null
+    && !bar.resetTempo
+    && !bar.keyChangeTo
     && !bar.timeSignature?.trim()
     && !bar.leftMarker
     && !bar.rightMarker
@@ -256,69 +259,76 @@ export const repairSongStructure = <T extends Song>(song: T): T => {
   return unchanged ? song : { ...identifiedSong, sections } as T;
 };
 
-export const getSongTimeSignatureStates = (song: Song): SongTimeSignatureStates => {
+type MeterBar = Pick<Bar, 'id' | 'timeSignature'>;
+type MeterLocation = { sectionIndex: number; barIndex: number };
+const collectSongMeters = (song: Song, positions?: Map<MeterBar | string, MeterLocation>): SongTimeSignatureStates => {
   const sectionBaseTimeSignatures: string[] = [];
   const sectionActiveTimeSignatures: string[] = [];
   const barBaseTimeSignatures: string[][] = [];
   const barActiveTimeSignatures: string[][] = [];
   let activeTimeSignature = getEffectiveTimeSignature(song.timeSignature);
 
-  song.sections.forEach((section) => {
+  song.sections.forEach((section, sectionIndex) => {
     sectionBaseTimeSignatures.push(activeTimeSignature);
     sectionActiveTimeSignatures.push(activeTimeSignature);
 
     const baseTimeSignatures: string[] = [];
     const activeTimeSignatures: string[] = [];
-    section.bars.forEach((bar) => {
-      baseTimeSignatures.push(activeTimeSignature);
-      if (bar.timeSignature?.trim()) {
-        const barTimeSignature = getEffectiveTimeSignature(bar.timeSignature, activeTimeSignature);
-        if (!bar.partialMeasure) activeTimeSignature = barTimeSignature;
-        activeTimeSignatures.push(barTimeSignature);
-      } else {
-        activeTimeSignatures.push(activeTimeSignature);
+    section.bars.forEach((bar, barIndex) => {
+      if (positions) {
+        const key = bar.id || bar;
+        if (!positions.has(key)) positions.set(key, { sectionIndex, barIndex });
       }
+      baseTimeSignatures.push(activeTimeSignature);
+      const effective = getEffectiveTimeSignature(bar.timeSignature, activeTimeSignature);
+      activeTimeSignatures.push(effective);
+      if (!bar.partialMeasure) activeTimeSignature = effective;
     });
     barBaseTimeSignatures.push(baseTimeSignatures);
     barActiveTimeSignatures.push(activeTimeSignatures);
   });
 
-  return {
-    sectionBaseTimeSignatures,
-    sectionActiveTimeSignatures,
-    barBaseTimeSignatures,
-    barActiveTimeSignatures
+  return { sectionBaseTimeSignatures, sectionActiveTimeSignatures, barBaseTimeSignatures, barActiveTimeSignatures };
+};
+
+export const getSongTimeSignatureStates = (song: Song): SongTimeSignatureStates => collectSongMeters(song);
+
+// Keep the index with the render or operation that owns this exact chart revision.
+export function createSongMeterIndex(song: Song) {
+  const positions = new Map<MeterBar | string, MeterLocation>();
+  const states = collectSongMeters(song, positions);
+  const defaultMeter = getEffectiveTimeSignature(song.timeSignature);
+  const effective = (bar: MeterBar) => {
+    const position = positions.get(bar.id || bar);
+    return position ? states.barActiveTimeSignatures[position.sectionIndex][position.barIndex]
+      : getEffectiveTimeSignature(bar.timeSignature, defaultMeter);
   };
-};
+  const structural = (bar: MeterBar & Pick<Bar, 'partialMeasure'>) => {
+    const position = positions.get(bar.id || bar);
+    if (!position) return defaultMeter;
+    const signatures = bar.partialMeasure ? states.barBaseTimeSignatures : states.barActiveTimeSignatures;
+    return signatures[position.sectionIndex][position.barIndex];
+  };
+  return { states, effective, structural };
+}
 
-export const getEffectiveTimeSignatureForBar = (song: Song, targetBar: Pick<Bar, 'id' | 'timeSignature'>): string => {
-  const states = getSongTimeSignatureStates(song);
-  for (let sectionIndex = 0; sectionIndex < song.sections.length; sectionIndex += 1) {
-    const barIndex = song.sections[sectionIndex].bars.findIndex((bar) => (
-      bar === targetBar || (Boolean(targetBar.id) && bar.id === targetBar.id)
-    ));
-    if (barIndex >= 0) {
-      return states.barActiveTimeSignatures[sectionIndex]?.[barIndex]
-        ?? getEffectiveTimeSignature(targetBar.timeSignature, song.timeSignature);
+// A single edit needs only the prefix ending at its target. Read live bars so
+// import and review callers may edit their model in place between commands.
+function readBarMeter(song: Song, target: MeterBar & Pick<Bar, 'partialMeasure'>, structural: boolean): string {
+  let inherited = getEffectiveTimeSignature(song.timeSignature);
+  for (const section of song.sections) {
+    for (const bar of section.bars) {
+      const effective = getEffectiveTimeSignature(bar.timeSignature, inherited);
+      if (bar === target || (target.id && target.id === bar.id)) return structural && target.partialMeasure ? inherited : effective;
+      if (!bar.partialMeasure) inherited = effective;
     }
   }
-  return getEffectiveTimeSignature(targetBar.timeSignature, song.timeSignature);
-};
+  return structural ? getEffectiveTimeSignature(song.timeSignature) : getEffectiveTimeSignature(target.timeSignature, song.timeSignature);
+}
 
-export const getStructuralTimeSignatureForBar = (song: Song, targetBar: Pick<Bar, 'id' | 'timeSignature' | 'partialMeasure'>): string => {
-  const states = getSongTimeSignatureStates(song);
-  for (let sectionIndex = 0; sectionIndex < song.sections.length; sectionIndex += 1) {
-    const barIndex = song.sections[sectionIndex].bars.findIndex((bar) => (
-      bar === targetBar || (Boolean(targetBar.id) && bar.id === targetBar.id)
-    ));
-    if (barIndex >= 0) {
-      return targetBar.partialMeasure
-        ? states.barBaseTimeSignatures[sectionIndex]?.[barIndex] ?? getEffectiveTimeSignature(song.timeSignature)
-        : states.barActiveTimeSignatures[sectionIndex]?.[barIndex] ?? getEffectiveTimeSignature(targetBar.timeSignature, song.timeSignature);
-    }
-  }
-  return getEffectiveTimeSignature(song.timeSignature);
-};
+export const getEffectiveTimeSignatureForBar = (song: Song, target: MeterBar): string => readBarMeter(song, target, false);
+
+export const getStructuralTimeSignatureForBar = (song: Song, target: MeterBar & Pick<Bar, 'partialMeasure'>): string => readBarMeter(song, target, true);
 
 export const getBeatCount = (song: Song, bar: Bar) => {
   const numerator = Number.parseInt(getEffectiveTimeSignatureForBar(song, bar).split('/')[0], 10);
@@ -334,11 +344,27 @@ export const findSongBar = (song: Song, target: SongBarIdentity): LocatedSongBar
   return { sectionIndex, barIndex, section, bar: section.bars[barIndex] };
 };
 
+export const adjacentSongBar = (
+  song: Song,
+  located: LocatedSongBar,
+  direction: -1 | 1
+): LocatedSongBar | undefined => {
+  let sectionIndex = located.sectionIndex;
+  let barIndex = located.barIndex + direction;
+  while (sectionIndex >= 0 && sectionIndex < song.sections.length) {
+    const bars = song.sections[sectionIndex].bars;
+    if (barIndex >= 0 && barIndex < bars.length) return { sectionIndex, barIndex, section: song.sections[sectionIndex], bar: bars[barIndex] };
+    sectionIndex += direction;
+    if (sectionIndex < 0 || sectionIndex >= song.sections.length) break;
+    barIndex = direction < 0 ? song.sections[sectionIndex].bars.length - 1 : 0;
+  }
+  return undefined;
+};
+
 export const getEffectiveTimeSignatureForTarget = (song: Song, target: SongBarIdentity): string => {
   const located = findSongBar(song, target);
   if (!located) return getEffectiveTimeSignature(song.timeSignature);
-  return getSongTimeSignatureStates(song).barActiveTimeSignatures[located.sectionIndex]?.[located.barIndex]
-    ?? getEffectiveTimeSignature(located.bar.timeSignature, song.timeSignature);
+  return getSongTimeSignatureStates(song).barActiveTimeSignatures[located.sectionIndex][located.barIndex];
 };
 
 export const findSongSection = (song: Song, sectionId: string) => {
@@ -474,12 +500,22 @@ export const setChordRunAtBeatSlot = (song: Song, target: SongChordTarget, chord
   if (!located || !chords.length || chords.length > 4 || located.bar.chordTimingUnspecified || hasUnmeteredChords(located.bar)) return song;
   const beats = getBeatCount(song, located.bar);
   if (target.slotIndex < 0 || target.slotIndex >= beats) return song;
+  const previous = (located.bar.chordSubdivisions ?? [])
+    .filter(entry => entry.beat === target.slotIndex)
+    .sort((a, b) => a.offset - b.offset);
+  // Editing or backspacing an existing run keeps its written attack times.
+  // Expanding a run deliberately partitions the beat for the new chords.
+  const keepPositions = chords.length <= previous.length + 1;
   let next = setChordAtBeatSlot(song, target, chords[0]);
-  next = setChordBeatOffset(next, target, 0);
+  if (!keepPositions) next = setChordBeatOffset(next, target, 0);
   return updateBarById(next, target, bar => ({ ...bar,
     chordSubdivisions: [
       ...(bar.chordSubdivisions ?? []).filter(entry => entry.beat !== target.slotIndex),
-      ...chords.slice(1).map((chord, index) => ({ beat: target.slotIndex, offset: ((index + 1) / (chords.length === 2 ? 2 : 4)) as .25 | .5 | .75, chord }))
+      ...chords.slice(1).map((chord, index) => ({
+        beat: target.slotIndex,
+        offset: keepPositions ? previous[index].offset : ((index + 1) / (chords.length === 2 ? 2 : 4)) as .25 | .5 | .75,
+        chord
+      }))
     ].sort((a, b) => a.beat + a.offset - b.beat - b.offset)
   }));
 };
@@ -533,6 +569,7 @@ export const getChordPlacementError = (
   target: SongChordTarget,
   chord: string
 ): string | null => {
+  if (MULTI_MEASURE_REST_TOKEN.test(chord.trim())) return getMultiMeasureRestPlacementError(song, target);
   if (!/^0h$/i.test(chord.trim())) return null;
   const located = findSongBar(song, target);
   if (!located) return '找不到要編輯的小節。';
@@ -548,6 +585,11 @@ export const insertChordBeatBeforeSlot = (song: Song, target: SongChordTarget): 
     if (bar.chordTimingUnspecified || hasUnmeteredChords(bar)) return bar;
     const beatCount = getBeatCount(song, bar);
     const slotIndex = Math.max(0, Math.min(beatCount - 1, target.slotIndex));
+    const wouldOverflow = (part: Pick<Bar, 'chords' | 'chordSubdivisions'>) =>
+      Boolean(getChordDisplaySlotOwnership(part.chords, beatCount).at(-1))
+      || part.chordSubdivisions?.some(entry => entry.beat >= beatCount - 1)
+      || part.chords.slice(beatCount).some(chord => chord.trim());
+    if (wouldOverflow(bar) || bar.chordPassVariants?.some(wouldOverflow)) return bar;
     const oldEntries = getChordDisplaySlotEntries(bar.chords, beatCount);
     const slots = getChordBeatSlots(bar, beatCount).map((slot) => slot.chord);
     slots.splice(slotIndex, 0, '');
@@ -598,7 +640,7 @@ export const getMultiMeasureRestPlacementError = (
   const located = findSongBar(song, target);
   if (!located) return '找不到要編輯的小節。';
   const slots = getChordBeatSlots(located.bar, getBeatCount(song, located.bar));
-  const hasOtherContent = slots.some((slot, slotIndex) => {
+  const hasOtherContent = Boolean(located.bar.chordSubdivisions?.length) || slots.some((slot, slotIndex) => {
     const chord = slot.chord.trim();
     if (!chord) return false;
     return slotIndex !== 0 || !MULTI_MEASURE_REST_TOKEN.test(chord);
@@ -661,23 +703,71 @@ export const parseChordBarText = (value: string, beatCount: number): ChordTextPa
     .replace(/、/g, '/')
     .trim();
   const chords = normalized ? normalized.split(/\s+/).map((token) => token.trim()).filter(Boolean) : [];
+  if (chords.includes('·')) {
+    const validated = normalizeChordBeatTokens(chords, beatCount);
+    if (validated.error) return validated;
+    const positioned = Array<string>(beatCount).fill('');
+    let beat = 0;
+    for (const token of chords) {
+      if (token !== '·') positioned[beat] = normalizeChordQualityAliases(token);
+      beat += getChordTokenBeatSpan(token, beatCount);
+    }
+    return { chords: positioned, error: null };
+  }
   return normalizeChordBeatTokens(chords, beatCount);
 };
 
-export const setBarChordText = (song: Song, target: SongBarIdentity, value: string): ChordTextParseResult & { song: Song } => {
+export interface BarChordInputContext {
+  inputMode: ChordInputMode;
+  storageMode: ChordInputMode;
+  displayedKey: Key;
+  storedKey: Key;
+}
+
+function displayBarChord(chord: string, bar: Bar, context?: BarChordInputContext) {
+  if (!context || bar.chordKeyUnspecified) return chord;
+  return convertStoredChordToDisplayedChord({
+    ...context, chord, storageMode: detectChordStorageMode(chord, context.storageMode), outputMode: context.inputMode
+  });
+}
+
+/** A middle dot represents an empty beat. Rests that span beats already encode their duration. */
+export function getBarChordInputText(bar: Bar, beatCount: number, context?: BarChordInputContext): string {
+  if (bar.chordTimingUnspecified || hasUnmeteredChords(bar)) {
+    return bar.chords.filter(chord => chord.trim()).map(chord => displayBarChord(chord, bar, context)).join(' ');
+  }
+  const tokens = getChordDisplaySlotOwnership(bar.chords, beatCount).flatMap(slot =>
+    slot?.covered ? [] : [slot ? displayBarChord(slot.chord, bar, context) : '·']);
+  return tokens.every(token => token === '·') ? '' : tokens.join(' ');
+}
+
+export const setBarChordText = (song: Song, target: SongBarIdentity, value: string, context?: BarChordInputContext): ChordTextParseResult & { song: Song } => {
   const located = findSongBar(song, target);
   if (!located) return { song, chords: [], error: '找不到要編輯的小節。' };
-  if (located.bar.chordTimingUnspecified) {
-    const chords=value.trim().split(/\s+/).filter(Boolean).map(normalizeChordQualityAliases);
-    return {song:replaceLocatedBar(song,located,{...located.bar,chords}),chords,error:null};
+  const bar = located.bar;
+  const beatCount = getBeatCount(song, bar);
+  if (value.trim().split(/\s+/).join(' ') === getBarChordInputText(bar, beatCount, context)) {
+    return { song, chords: bar.chords, error: null };
   }
-  const beatCount = getBeatCount(song, located.bar);
+  const storedToken = (token: string, previous = '') => {
+    if (token === displayBarChord(previous, bar, context)) return previous;
+    if (!context) return isNashville(token) ? token : normalizeChordEnharmonic(token);
+    if (bar.chordKeyUnspecified) return normalizeChordTextInput(token, 'nashville');
+    return convertDisplayedChordToStoredChord({
+      ...context, input: token, storageMode: detectChordStorageMode(previous, context.storageMode)
+    });
+  };
+  if (bar.chordTimingUnspecified) {
+    const chords = value.trim().split(/\s+/).filter(Boolean)
+      .map((token, index) => storedToken(normalizeChordQualityAliases(token), bar.chords[index]));
+    return { song: replaceLocatedBar(song, located, { ...bar, chords }), chords, error: null };
+  }
   const parsed = parseChordBarText(value, beatCount);
   if (parsed.error) return { ...parsed, song };
-  const normalized = parsed.chords.map((token) => (
-    isNashville(token) ? token : normalizeChordEnharmonic(token)
-  ));
-  const chords = normalized.length === 0 ? [] : normalized;
+  const existing = getChordDisplaySlotEntries(bar.chords, beatCount);
+  const anchors = getChordDisplaySlotEntries(parsed.chords, beatCount);
+  const previousByIndex = new Map(anchors.flatMap((entry, beat) => entry ? [[entry.rawIndex, existing[beat]?.chord] as const] : []));
+  const chords = parsed.chords.some(Boolean) ? parsed.chords.map((token, index) => storedToken(token, previousByIndex.get(index))) : [];
   const hasFullBarToken = chords.some((token) => isFullBarChordToken(token));
   const chordMarks = hasFullBarToken ? undefined : remapChordMarksByBeat(located.bar, chords, beatCount);
   return {
@@ -892,13 +982,30 @@ export const pasteBarsAtBar = (
 export const deleteBar = (song: Song, target: SongBarIdentity): Song => {
   const located = findSongBar(song, target);
   if (!located) return song;
-  const bars = located.section.bars.filter((_, index) => index !== located.barIndex);
-  if (bars.length === 0 && song.sections.length > 1) {
-    return deleteSection(song, located.section.id ?? target.sectionId);
+  // A rhythm tie stores its destination implicitly as the very next onset.
+  // Removing that measure must also remove the source marker in every lane.
+  const previous = adjacentSongBar(song, located, -1);
+  let draft = song;
+  if (previous) {
+    const bar = previous.bar;
+    const meter = getEffectiveTimeSignatureForBar(song, bar);
+    const rhythm = bar.rhythm && removeOutgoingRhythmTie(bar.rhythm, meter);
+    const rhythmVoices = bar.rhythmVoices?.map(voice => {
+      const value = removeOutgoingRhythmTie(voice.rhythm, meter);
+      return value === voice.rhythm ? voice : { ...voice, rhythm: value };
+    });
+    if (rhythm !== bar.rhythm || rhythmVoices?.some((voice, index) => voice !== bar.rhythmVoices?.[index])) {
+      draft = replaceLocatedBar(song, previous, { ...bar, rhythm, rhythmVoices });
+    }
   }
-  const sections = [...song.sections];
-  sections[located.sectionIndex] = { ...located.section, bars };
-  return { ...song, sections };
+  const section = draft.sections[located.sectionIndex];
+  const bars = section.bars.filter((_, index) => index !== located.barIndex);
+  if (bars.length === 0 && draft.sections.length > 1) {
+    return deleteSection(draft, section.id ?? target.sectionId);
+  }
+  const sections = [...draft.sections];
+  sections[located.sectionIndex] = { ...section, bars };
+  return { ...draft, sections };
 };
 
 const isFormatNeutralChord = (chord: string) => {

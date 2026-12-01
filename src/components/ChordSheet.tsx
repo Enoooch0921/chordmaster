@@ -40,10 +40,9 @@ import { getTransposeOffset, transposeChordForDisplay, getSectionColor, getNashv
 import { getChordFontFamily } from '../constants/chordFonts';
 import {
   findSongBar,
-  getEffectiveTimeSignatureForBar,
+  createSongMeterIndex,
   getSongKeyStates,
   getSongDisplayKeyStates,
-  getSongTimeSignatureStates,
   isBarCompletelyEmpty
 } from '../lib/songEditing';
 import { getNashvilleFontFamily } from '../constants/nashvilleFonts';
@@ -56,10 +55,11 @@ import BeatSlashGlyph from './BeatSlashGlyph';
 import BarRepeatGlyph from './BarRepeatGlyph';
 import ChordTimingArrow from './ChordTimingArrow';
 import { ChordFitScope, ChordFitGrid, FittedBeatChord } from './ChordFitGrid';
-import { convertRelativeJianpuToAbsoluteNotation, findJianpuNoteRanges, findJianpuPlaceholderRanges, getCanonicalJianpuBeatTokens, getJianpuOpenPhraseCount, serializeJianpuBeatTokens } from '../utils/jianpuUtils';
+import { convertRelativeJianpuToAbsoluteNotation, findJianpuNoteRanges, findJianpuPlaceholderRanges, getCanonicalJianpuBeatTokens, getJianpuOpenPhraseCount, hasOpenJianpuTie, serializeJianpuBeatTokens } from '../utils/jianpuUtils';
 import { hasMeaningfulChordContent, hasVisibleChordTokens } from '../utils/barUtils';
+import { matchingNotationVoice } from '../utils/matchingNotationVoice';
 import { getChordDisplaySlotEntries, getChordDisplaySlotOwnership } from '../utils/chordSlots';
-import { getEffectiveTimeSignature, getRestGlyph, getShuffleSymbolGlyphs, parseRhythmNotation, parseTimeSignature, rhythmEndsWithTieToNext } from '../utils/rhythmUtils';
+import { getEffectiveTimeSignature, getRestGlyph, getShuffleSymbolGlyphs, parseRhythmNotation, parseTimeSignature, rhythmEndsWithTieToNext, rhythmStartsWithTieTarget } from '../utils/rhythmUtils';
 import { DEFAULT_RHYTHM_MARK_COLOR, DEFAULT_SPECIAL_CHORD_COLOR, DEFAULT_UNISON_MARK_COLOR, getAnnotationColorOption } from '../constants/annotationColors';
 import type { PreviewNotationCursor, PreviewNotationMode } from '../lib/previewEditSession';
 import { getJianpuCursorForNote } from '../lib/jianpuEditing';
@@ -163,18 +163,6 @@ const isMultiMeasureRestChord = (chordString?: string) => {
   return !!trimmed && MULTI_MEASURE_REST_PATTERN.test(trimmed);
 };
 
-const getPreviewRiffNotation = (notation: string | undefined, timeSignature: string) => {
-  const trimmed = notation?.trim();
-  if (!trimmed) return undefined;
-
-  // Preserve the legacy single-line marker for "this bar is unused".
-  if (trimmed === '-') {
-    return trimmed;
-  }
-
-  return serializeJianpuBeatTokens(getCanonicalJianpuBeatTokens(trimmed, timeSignature));
-};
-
 const hasVisiblePreviewRiff = (notation: string | undefined) => {
   const trimmed = notation?.trim();
   if (!trimmed) return false;
@@ -230,7 +218,7 @@ const SlashChordQuality: React.FC<{ quality: string; numeric: boolean; abbreviat
   </span> : null
 );
 
-const FormattedChord: React.FC<FormattedChordProps> = ({
+const FormattedChord = React.memo(function FormattedChord({
   chordString,
   compactModifier = false,
   nashvilleFontFamily,
@@ -241,7 +229,7 @@ const FormattedChord: React.FC<FormattedChordProps> = ({
   specialLabel,
   avoidEndingCollision = false,
   restSpan = 1
-}) => {
+}: FormattedChordProps) {
   const markStyle = color
     ? ({ '--chord-mark-color': color } as React.CSSProperties)
     : undefined;
@@ -682,7 +670,7 @@ const FormattedChord: React.FC<FormattedChordProps> = ({
       {renderModifiers()}
     </div>
   );
-};
+});
 
 const getConsecutiveKeySequence = (keys: Key[]) => (
   keys.reduce<Key[]>((sequence, key) => {
@@ -1129,9 +1117,10 @@ const hasCrowdedAbbreviatableChordQuality = (chord: string) => (
   /maj\d*/i.test(chord) || /dim/i.test(chord)
 );
 
-const PreviewChordInputCaret: React.FC<{ className?: string }> = ({ className = '' }) => (
+const PreviewChordInputCaret: React.FC<{ className?: string; style?: React.CSSProperties }> = ({ className = '', style }) => (
   <span
     data-preview-input-caret
+    style={style}
     aria-hidden="true"
     className={`preview-chord-input-caret inline-block h-[18px] w-[2px] shrink-0 rounded-full bg-indigo-600 ${className}`}
   />
@@ -1362,18 +1351,42 @@ const ChordBeatGroup: React.FC<{
 const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMapEditor, onSongSettings, lastEditedAt, language, currentKey, practiceTuning, transposeFromOriginal = true, showWrittenKeyInMetadata = false, onElementClick, onMetaClick, onAddBarClick, onAddSectionAfterClick, onBarLabelLaneChange, highlightedSectionIds = [], activeSectionId = null, activeBar = null, activePreviewNotationTarget = null, activeChordSlot = null, selectedPreviewBars = [], onPreviewBarMetaClick, onPreviewBarContextMenu, previewIdentity = null, readerAudition = false, showPageBadges = true, excerpt, onSectionReorder, timingControls, onReviewEdit }) => {
   const pendingTitle = onReviewEdit && previewIdentity ? titleWithoutReviewMarker(song.title) : null;
   const editedAt = lastEditedAt === undefined ? getChartEditedAt(song) : lastEditedAt;
-  const phraseCarries = React.useMemo(() => song.sections.map(section => {
-    let primary = 0;
-    const voices: Record<string, number> = {};
-    return section.bars.map(bar => {
-      const incoming = { primary, voices: { ...voices } };
-      primary = getJianpuOpenPhraseCount(bar.riff, primary);
-      bar.riffVoices?.forEach(voice => {
-        voices[voice.id] = getJianpuOpenPhraseCount(voice.riff, voices[voice.id] ?? 0);
-      });
-      return incoming;
+  const jianpuArcCarries = React.useMemo(() => {
+    const empty = { phrases: 0, tie: false };
+    const advance = (notation: string | undefined, incoming: typeof empty) => ({
+      phrases: getJianpuOpenPhraseCount(notation, incoming.phrases),
+      tie: Boolean(notation?.trim()) && hasOpenJianpuTie(notation, incoming.tie)
     });
-  }), [song.sections]);
+    // At a written section boundary only join an explicitly marked arrival. An
+    // unclosed marker in one section does not establish a link in the next.
+    const arriving = (notation: string | undefined, incoming: typeof empty, firstBar: boolean) => {
+      if (!firstBar || (!incoming.tie && !incoming.phrases)) return incoming;
+      const notes = findJianpuNoteRanges(notation ?? '');
+      return { tie: incoming.tie && Boolean(notes[0]?.slurEnd),
+        phrases: notes.some(note => note.phraseEndCount) ? incoming.phrases : 0 };
+    };
+    let primary = advance(song.pickup?.riff, empty);
+    let previousVoiceList = song.pickup?.riffVoices;
+    let previousVoices = new Map(previousVoiceList?.map(voice => [voice.id, advance(voice.riff, empty)]));
+    return song.sections.map(section => {
+      return section.bars.map((bar, index) => {
+        const voices = new Map<string, typeof empty>();
+        const nextVoices = new Map<string, typeof empty>();
+        const currentVoices = bar.riffVoices ?? [];
+        for (const voice of currentVoices) {
+          const previous = matchingNotationVoice(previousVoiceList, voice, currentVoices);
+          const carry = arriving(voice.riff, (previous ? previousVoices.get(previous.id) : undefined) ?? empty, index === 0);
+          voices.set(voice.id, carry);
+          nextVoices.set(voice.id, advance(voice.riff, carry));
+        }
+        const incoming = { primary: arriving(bar.riff, primary, index === 0), voices };
+        primary = advance(bar.riff, incoming.primary);
+        previousVoiceList = currentVoices;
+        previousVoices = nextVoices;
+        return incoming;
+      });
+    });
+  }, [song.pickup, song.sections]);
   const copy = getUiCopy(language);
   const nashvilleFontFamily = getNashvilleFontFamily(song.nashvilleFontPreset);
   // Chords always use the sans-serif preset; the serif option was removed.
@@ -1426,7 +1439,7 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
   }, [clearLabelLaneLongPress]);
   const isPreviewIdentityChanged = previousPreviewIdentityRef.current !== previewIdentity;
   const suppressSectionTransitions = isPreviewIdentityChanged || keepTransitionsSuppressed;
-  const resolvedActiveNotationTarget = activePreviewNotationTarget ?? (activeChordSlot ? {
+  const resolvedActiveNotationTarget: ChordSheetProps['activePreviewNotationTarget'] = activePreviewNotationTarget ?? (activeChordSlot ? {
     ...activeChordSlot,
     notationMode: 'chords' as const,
     cursor: {
@@ -1440,7 +1453,8 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
     ? {
         sectionId: resolvedActiveNotationTarget.sectionId,
         barId: resolvedActiveNotationTarget.barId,
-        slotIndex: resolvedActiveNotationTarget.cursor.slotIndex
+        slotIndex: resolvedActiveNotationTarget.cursor.slotIndex,
+        offset: resolvedActiveNotationTarget.cursor.editOffset ?? resolvedActiveNotationTarget.cursor.auditionOffset
       }
     : null;
   const selectedPreviewBarKeys = React.useMemo(() => (
@@ -1707,14 +1721,27 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
       safeReleasePointerCapture(candidate.targetElement, candidate.pointerId);
     }
   };
-  const songTimeSignatureStates = getSongTimeSignatureStates(song);
+  const meterIndex = React.useMemo(() => createSongMeterIndex(song), [song]);
+  const songTimeSignatureStates = meterIndex.states;
   const getBarEffectiveTimeSignature = (bar?: Pick<Bar, 'id' | 'timeSignature'> | null) => (
-    bar ? getEffectiveTimeSignatureForBar(song, bar) : getEffectiveTimeSignature(undefined, song.timeSignature)
+    bar ? meterIndex.effective(bar) : getEffectiveTimeSignature(undefined, song.timeSignature)
   );
   const getBarEffectiveTimeSignatureByIndex = (sIdx: number, bIdx: number, bar?: Bar | null) => (
     songTimeSignatureStates.barActiveTimeSignatures[sIdx]?.[bIdx]
       ?? getBarEffectiveTimeSignature(bar)
   );
+  // Layout, adjacent-bar ties and the notation rows all read the same phrases.
+  const previewRiffs = new Map<string, string>();
+  const getPreviewRiffNotation = (notation: string | undefined, meter: string) => {
+    const trimmed = notation?.trim();
+    if (!trimmed || trimmed === '-') return trimmed || undefined;
+    const key = `${meter}:${trimmed}`;
+    const cached = previewRiffs.get(key);
+    if (cached !== undefined) return cached;
+    const canonical = serializeJianpuBeatTokens(getCanonicalJianpuBeatTokens(trimmed, meter));
+    previewRiffs.set(key, canonical);
+    return canonical;
+  };
   const emitElementClick = (
     event: React.MouseEvent<HTMLElement>,
     sIdx: number,
@@ -2933,13 +2960,14 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                       id: voice.id,
                       label: voice.label,
                       notation: displayVoiceNotation(voice.riff, effectiveTimeSignature, barPlayKey),
-                      incomingPhraseCount: phraseCarries[row.sIdx]?.[globalBarIndex]?.voices[voice.id] ?? 0,
+                      incomingPhraseCount: jianpuArcCarries[row.sIdx]?.[globalBarIndex]?.voices.get(voice.id)?.phrases ?? 0,
+                      incomingTie: jianpuArcCarries[row.sIdx]?.[globalBarIndex]?.voices.get(voice.id)?.tie ?? false,
                       previousNotation: bIdx > 0
-                        ? displayVoiceNotation(row.bars[bIdx - 1]?.riffVoices?.find(item => item.id === voice.id)?.riff,
+                        ? displayVoiceNotation(matchingNotationVoice(row.bars[bIdx - 1]?.riffVoices, voice, bar?.riffVoices ?? [])?.riff,
                           getBarEffectiveTimeSignatureByIndex(row.sIdx, globalBarIndex - 1, row.bars[bIdx - 1]), previousPlayKey)
                         : undefined,
                       nextNotation: bIdx < row.bars.length - 1
-                        ? displayVoiceNotation(row.bars[bIdx + 1]?.riffVoices?.find(item => item.id === voice.id)?.riff,
+                        ? displayVoiceNotation(matchingNotationVoice(row.bars[bIdx + 1]?.riffVoices, voice, bar?.riffVoices ?? [])?.riff,
                           getBarEffectiveTimeSignatureByIndex(row.sIdx, globalBarIndex + 1, row.bars[bIdx + 1]), nextPlayKey)
                         : undefined,
                     }));
@@ -3096,6 +3124,9 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                     );
                     const showIncomingRhythmTie = tieRhythmFromPrevious && bIdx === 0;
                     const nextRhythmBar = bIdx < row.bars.length - 1 ? row.bars[bIdx + 1] : undefined;
+                    const nextLineBar = !nextRhythmBar ? (section?.bars[row.startBIdx + bIdx + 1]
+                      ?? song.sections.slice(row.sIdx + 1).find(candidate => candidate.bars.length)?.bars[0]) : undefined;
+                    const nextLineMeter = nextLineBar ? getBarEffectiveTimeSignature(nextLineBar) : undefined;
                     const nextRhythmTimeSignature = nextRhythmBar
                       ? getBarEffectiveTimeSignatureByIndex(row.sIdx, row.startBIdx + bIdx + 1, nextRhythmBar)
                       : getEffectiveTimeSignature(undefined, song.timeSignature);
@@ -3562,6 +3593,9 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                                               previousVoices={bIdx === 0 ? (previousRhythmBar as Bar | undefined)?.rhythmVoices : undefined}
                                               previousTimeSignature={previousRhythmTimeSignature}
                                               nextVoices={nextRhythmBar?.rhythmVoices}
+                                              nextLineVoices={nextLineBar?.rhythmVoices}
+                                              nextLineMeter={nextLineMeter}
+                                              continuesOnNextLine={Boolean(nextLineBar && rhythmStartsWithTieTarget(nextLineBar.rhythm, nextLineMeter!))}
                                               activeVoiceId={activeRhythmCursor?.voiceId}
                                               onVoiceInsertSelect={onElementClick ? (voiceId, unit, event) => emitRhythmSelection(unit, event, voiceId) : undefined}
                                               primaryLabel={bar.rhythmLabel || bar.label || (language === 'zh' ? '主聲部' : 'Main')}
@@ -3587,15 +3621,19 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                                     }
 
                                     const timedEvents = getChordEvents(bar, beatsPerBar);
+                                    const selectedEvent = isActiveChordEditBar && resolvedActiveChordSlot
+                                      ? timedEvents.find(entry => entry.beat === resolvedActiveChordSlot.slotIndex &&
+                                        (resolvedActiveChordSlot.offset === undefined ? entry.subdivisionIndex === null : entry.offset === resolvedActiveChordSlot.offset))
+                                      : undefined;
                                     const renderChordBeatTargets = (weights = Array.from({ length: beatsPerBar }, () => 1), gap = 0) => (onElementClick || isActiveChordEditBar) ? <div data-preview-edit-ui className="absolute inset-x-0 bottom-0 z-10 grid h-[28px]" style={{ gridTemplateColumns: weights.map(weight => `minmax(0, ${weight}fr)`).join(' '), columnGap: gap }}>
                                       {Array.from({ length: beatsPerBar }, (_, beat) => {
                                         const selected = isActiveChordEditBar && resolvedActiveChordSlot?.slotIndex === beat;
-                                        const empty = !timedEvents.some(entry => entry.beat === beat && entry.subdivisionIndex === null);
                                         return <div key={beat} data-preview-slot-hit data-preview-slot-index={beat} data-preview-hover-field="chords"
                                           data-preview-edit-anchor={`${previewIdentity || 'preview'}|${section?.id || row.sIdx}|${bar.id}|chords|${beat}`}
                                           className={`relative pointer-events-auto z-10 cursor-pointer rounded-[4px] ${selected ? PREVIEW_CHORD_SLOT_ACTIVE_CLASS : ''}`}
                                           onClick={event => { event.stopPropagation(); emitElementClick(event, row.sIdx, row.startBIdx + bIdx, 'chords', beat); }}>
-                                          {selected && empty && <PreviewChordInputCaret className="absolute bottom-[4px] left-[5px]" />}
+                                          {selected && !selectedEvent && <PreviewChordInputCaret className="absolute bottom-[4px] left-[5px]"
+                                            style={resolvedActiveChordSlot?.offset ? { left: `${resolvedActiveChordSlot.offset * 100}%` } : undefined} />}
                                         </div>;
                                       })}
                                     </div> : null;
@@ -3603,7 +3641,10 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                                     // Keep special rest/repeat symbols and unmetered passages on their engraving path.
                                     const canAlignChords = timedEvents.length > 0 && timedEvents.every(entry => !/^(?:0|%|\|)/.test(entry.chord.trim()));
                                     const alignedAnchors = canAlignChords ? chordBeatAnchors(timedEvents, beatsPerBar) : null;
-                                    if (alignedAnchors) return <div className="relative">{renderChordBeatTargets()}<NotationAlignedChordRow anchors={alignedAnchors} spans={timedEvents.map((_, index) => chordAttackSpan(timedEvents, index))}
+                                    if (alignedAnchors) {
+                                      const glyphs = timedEvents.map(entry => displayBarChord(entry.chord));
+                                      return <div className="relative">{renderChordBeatTargets()}<NotationAlignedChordRow anchors={alignedAnchors} spans={timedEvents.map((_, index) => chordAttackSpan(timedEvents, index))}
+                                      measurementKey={JSON.stringify([glyphs, compactModifier, nashvilleFontFamily, chordFontFamily, Boolean(bar.ending)])}
                                       continuations={timedEvents.map(entry => entry.chord.trim() === '/')}
                                       balanceSpacing={timedEvents.length === beatsPerBar && timedEvents.every((entry, index) => entry.beat === index && entry.offset === 0)}
                                       labels={timedEvents.map(entry => { const group = timedEvents.filter(item => item.beat === entry.beat); return chordBeatGroupLabels(group)[group.indexOf(entry)]; })}
@@ -3618,24 +3659,25 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                                         data-preview-owner-slot={entry.subdivisionIndex === null ? entry.beat : undefined}
                                         className="relative flex h-[24px] min-w-max items-end"
                                         onClick={event => { event.stopPropagation(); emitElementClick(event, row.sIdx, row.startBIdx + bIdx, 'chords', entry.beat, entry.rawIndex ?? undefined); }}>
-                                        {entry.chord ? <FormattedChord chordString={displayBarChord(entry.chord)} compactModifier={compactModifier} nashvilleFontFamily={nashvilleFontFamily} chordFontFamily={chordFontFamily}
+                                        {entry.chord ? <FormattedChord chordString={glyphs[index]} compactModifier={compactModifier} nashvilleFontFamily={nashvilleFontFamily} chordFontFamily={chordFontFamily}
                                           color={entry.rawIndex === null ? undefined : getChordMarkTextColor(bar, entry.rawIndex)} specialLabel={entry.rawIndex === null ? undefined : getChordSpecialLabel(bar, entry.rawIndex, language)}
                                           avoidEndingCollision={Boolean(bar.ending && entry.beat === 0)} /> : <PreviewChordInputCaret />}
-                                        {entry.chord && entry.subdivisionIndex === null && isActiveChordEditBar && resolvedActiveChordSlot?.slotIndex === entry.beat && <PreviewChordInputCaret className="absolute bottom-px -right-[3px]" />}
+                                        {entry.chord && entry === selectedEvent && <PreviewChordInputCaret className="absolute bottom-px -right-[3px]" />}
                                       </div>)}
                                     </NotationAlignedChordRow></div>;
+                                    }
 
                                     if (bar.chordSubdivisions?.length) {
-                                      const events = getChordEvents(bar, beatsPerBar);
-                                      return <div className="relative">{renderChordBeatTargets(chordBeatTrackWeights(events, beatsPerBar), 6)}<div data-subbeat-chord-row className={`grid w-full min-w-0 items-end ${contentLeftInsetClass}`} style={{gridTemplateColumns:chordBeatTrackWeights(events,beatsPerBar).map(weight=>`minmax(0, ${weight}fr)`).join(' '),columnGap:6}}>
+                                      return <div className="relative">{renderChordBeatTargets(chordBeatTrackWeights(timedEvents, beatsPerBar), 6)}<div data-subbeat-chord-row className={`grid w-full min-w-0 items-end ${contentLeftInsetClass}`} style={{gridTemplateColumns:chordBeatTrackWeights(timedEvents,beatsPerBar).map(weight=>`minmax(0, ${weight}fr)`).join(' '),columnGap:6}}>
                                         {Array.from({length:beatsPerBar}, (_,beat) => {
-                                          const beatEvents = events.filter(entry => entry.beat === beat);
+                                          const beatEvents = timedEvents.filter(entry => entry.beat === beat);
                                           return <ChordBeatGroup key={beat} beat={beat} offset={beatEvents[0]?.offset ?? 0} labels={chordBeatGroupLabels(beatEvents)}>
                                             {beatEvents.map((entry,index) => <div key={index} {...moveProps(entry)} style={onElementClick ? { zIndex: 11 } : undefined} data-audition-beat={entry.beat} data-audition-offset={entry.offset} data-chord-event-position={chordEventLabel(entry.beat,entry.offset)} data-chord-event-kind={entry.subdivisionIndex === null ? 'primary' : 'additional'} className="relative min-w-max" onClick={event=>{event.stopPropagation();emitElementClick(event,row.sIdx,row.startBIdx+bIdx,'chords',entry.beat,entry.rawIndex ?? undefined);}}>
                                               <span className="sr-only">{chordEventLabel(entry.beat,entry.offset)}</span>
                                               <div className="flex h-[24px] items-end overflow-visible">
                                                 <FormattedChord chordString={displayBarChord(entry.chord)} compactModifier={compactModifier} nashvilleFontFamily={nashvilleFontFamily} chordFontFamily={chordFontFamily} color={entry.rawIndex === null ? undefined : getChordMarkTextColor(bar,entry.rawIndex)} specialLabel={entry.rawIndex === null ? undefined : getChordSpecialLabel(bar,entry.rawIndex,language)}/>
                                               </div>
+                                              {entry === selectedEvent && <PreviewChordInputCaret className="absolute bottom-px -right-[3px]" />}
                                             </div>)}
                                           </ChordBeatGroup>;
                                         })}
@@ -3950,6 +3992,9 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                                               previousVoices={bIdx === 0 ? (previousRhythmBar as Bar | undefined)?.rhythmVoices : undefined}
                                               previousTimeSignature={previousRhythmTimeSignature}
                                               nextVoices={nextRhythmBar?.rhythmVoices}
+                                              nextLineVoices={nextLineBar?.rhythmVoices}
+                                              nextLineMeter={nextLineMeter}
+                                              continuesOnNextLine={Boolean(nextLineBar && rhythmStartsWithTieTarget(nextLineBar.rhythm, nextLineMeter!))}
                                               activeVoiceId={activeRhythmCursor?.voiceId}
                                               onVoiceInsertSelect={onElementClick ? (voiceId, unit, event) => emitRhythmSelection(unit, event, voiceId) : undefined}
                                               primaryLabel={bar.rhythmLabel || bar.label || (language === 'zh' ? '主聲部' : 'Main')}
@@ -4002,9 +4047,11 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                                               gridSlotCount={notationBeatUnits}
                                               color={unisonMarkColor}
                                               className="w-full min-w-0"
-                                              incomingPhraseCount={phraseCarries[row.sIdx]?.[globalBarIndex]?.primary ?? 0}
+                                              incomingPhraseCount={jianpuArcCarries[row.sIdx]?.[globalBarIndex]?.primary.phrases ?? 0}
+                                              incomingTie={jianpuArcCarries[row.sIdx]?.[globalBarIndex]?.primary.tie ?? false}
                                               previousNotationForCrossBar={previewPreviousRiffNotation}
                                               nextNotationForCrossBar={previewNextRiffNotation}
+                                              nextTimeSignatureForCrossBar={nextRhythmTimeSignature}
                                               activeNote={activeJianpuCursor?.noteIndex != null ? {
                                                 tokenIndex: activeJianpuCursor.beatIndex,
                                                 noteIndex: activeJianpuCursor.noteIndex
@@ -4044,6 +4091,9 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                                               previousVoices={bIdx === 0 ? (previousRhythmBar as Bar | undefined)?.rhythmVoices : undefined}
                                               previousTimeSignature={previousRhythmTimeSignature}
                                               nextVoices={nextRhythmBar?.rhythmVoices}
+                                              nextLineVoices={nextLineBar?.rhythmVoices}
+                                              nextLineMeter={nextLineMeter}
+                                              continuesOnNextLine={Boolean(nextLineBar && rhythmStartsWithTieTarget(nextLineBar.rhythm, nextLineMeter!))}
                                                 activeVoiceId={activeRhythmCursor?.voiceId}
                                               onVoiceInsertSelect={onElementClick ? (voiceId, unit, event) => emitRhythmSelection(unit, event, voiceId) : undefined}
                                               primaryLabel={bar.rhythmLabel || bar.label || (language === 'zh' ? '主聲部' : 'Main')}
@@ -4083,9 +4133,11 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                                               gridSlotCount={notationBeatUnits}
                                               color={unisonMarkColor}
                                               className="w-full min-w-0"
-                                              incomingPhraseCount={phraseCarries[row.sIdx]?.[globalBarIndex]?.primary ?? 0}
+                                              incomingPhraseCount={jianpuArcCarries[row.sIdx]?.[globalBarIndex]?.primary.phrases ?? 0}
+                                              incomingTie={jianpuArcCarries[row.sIdx]?.[globalBarIndex]?.primary.tie ?? false}
                                               previousNotationForCrossBar={previewPreviousRiffNotation}
                                               nextNotationForCrossBar={previewNextRiffNotation}
+                                              nextTimeSignatureForCrossBar={nextRhythmTimeSignature}
                                               activeNote={activeJianpuCursor?.noteIndex != null ? {
                                                 tokenIndex: activeJianpuCursor.beatIndex,
                                                 noteIndex: activeJianpuCursor.noteIndex

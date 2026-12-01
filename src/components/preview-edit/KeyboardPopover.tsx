@@ -6,17 +6,23 @@ import { AnimatedPopover, PresenceSurface } from '../ui/InteractionMotion';
 import { useUiMotion } from '../../hooks/useUiMotion';
 import { notificationVariants } from '../../lib/uiMotion';
 
-export default function KeyboardPopover({ label, children }: { label: string; children: React.ReactNode }) {
+export default function KeyboardPopover({ label, triggerLabel = label, closeLabel, children }: {
+  label: string;
+  triggerLabel?: string;
+  closeLabel: string;
+  children: React.ReactNode;
+}) {
   const present = useIsPresent();
   const [open, setOpen] = React.useState(false);
   const [hasOpened, setHasOpened] = React.useState(false);
   if (open && !hasOpened) setHasOpened(true);
   const [position, setPosition] = React.useState<{ left: number; top: number; width: number } | null>(null);
+  const [phoneDock, setPhoneDock] = React.useState<HTMLElement | null>(null);
   const trigger = React.useRef<HTMLButtonElement>(null), panel = React.useRef<HTMLDivElement>(null);
   React.useLayoutEffect(() => {
     if (!open || !present) return;
     const place = () => {
-      if (!trigger.current || !panel.current) return;
+      if (!trigger.current || !panel.current || phoneDock) return;
       const viewport = window.visualViewport;
       const width = Math.min(400, (viewport?.width ?? innerWidth) - 16);
       const anchor = trigger.current.getBoundingClientRect();
@@ -28,7 +34,7 @@ export default function KeyboardPopover({ label, children }: { label: string; ch
       if (!panel.current?.contains(event.target as Node) && !trigger.current?.contains(event.target as Node)) setOpen(false);
     };
     const escape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       event.preventDefault(); event.stopPropagation(); setOpen(false); trigger.current?.focus({ preventScroll: true });
     };
     place();
@@ -40,27 +46,28 @@ export default function KeyboardPopover({ label, children }: { label: string; ch
       observer?.disconnect(); window.removeEventListener('resize', place); window.visualViewport?.removeEventListener('resize', place);
       document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape, true);
     };
-  }, [open, present]);
+  }, [open, present, phoneDock]);
   React.useLayoutEffect(() => {
     // Browsers ignore focus while the positioning shell is visibility:hidden.
-    if (open && present && position && panel.current && !panel.current.contains(document.activeElement)) {
+    if (open && present && (position || phoneDock) && panel.current && !panel.current.contains(document.activeElement)) {
       panel.current.focus({ preventScroll: true });
     }
-  }, [open, position, present]);
+  }, [open, position, present, phoneDock]);
   return <>
     <button ref={trigger} type="button" aria-label={label} aria-expanded={open} aria-haspopup="dialog"
       className="flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-medium text-slate-600"
-      onClick={() => { setPosition(null); setOpen(value => !value); }}>{label}</button>
-    {hasOpened && createPortal(<AnimatedPopover animateOnMount open={open && present} ready={Boolean(position)} instantExit={!present}
+      onClick={event => { setPhoneDock(event.currentTarget.closest<HTMLElement>('[data-phone-note-dock]')); setPosition(null); setOpen(value => !value); }}>{triggerLabel}</button>
+    {hasOpened && createPortal(<AnimatedPopover animateOnMount open={open && present} ready={Boolean(position || phoneDock)} instantExit={!present}
       panelRef={panel} origin="100% 100%" data-preview-edit-ui data-keyboard-auxiliary data-keyboard-refined
       tabIndex={-1} role="dialog" aria-label={label}
-      style={{ position: 'fixed', ...position, zIndex: 6500, visibility: position ? 'visible' : 'hidden' }}
+      shellClassName={phoneDock ? 'phone-dock-picker' : undefined}
+      style={phoneDock ? undefined : { position: 'fixed', ...position, zIndex: 6500, visibility: position ? 'visible' : 'hidden' }}
       className="rounded-xl border border-slate-200 bg-[var(--color-surface-raised)] p-2 shadow-xl"
       onKeyDown={event => event.stopPropagation()} onMouseDown={event => event.stopPropagation()}>
-      <header className="mb-2 flex items-center justify-between text-xs font-semibold"><span>{label}</span>
-        <button type="button" className="flex size-8 items-center justify-center rounded-md" aria-label={`關閉${label}`} onClick={() => { setOpen(false); trigger.current?.focus({ preventScroll: true }); }}><X size={16}/></button>
+      <header className={phoneDock ? "phone-dock-picker-heading" : "mb-2 flex items-center justify-between text-xs font-semibold"}><span>{label}</span>
+        <button type="button" className="flex size-8 items-center justify-center rounded-md" aria-label={closeLabel} onClick={() => { setOpen(false); trigger.current?.focus({ preventScroll: true }); }}><X size={16}/></button>
       </header>{children}
-    </AnimatedPopover>, document.body)}
+    </AnimatedPopover>, phoneDock ?? document.body)}
   </>;
 }
 

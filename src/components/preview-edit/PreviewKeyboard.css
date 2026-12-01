@@ -46,7 +46,7 @@
 [data-keyboard-refined] [data-keyboard-surface] {
   background: var(--keyboard-surface) !important;
   background-image: none !important;
-  gap: 8px !important;
+  gap: var(--keyboard-surface-gap, 8px) !important;
 }
 [data-keyboard-refined] button {
   position: relative;
@@ -62,14 +62,14 @@
   -webkit-user-select: none;
   user-select: none;
 }
-[data-keyboard-refined] [data-keyboard-surface] button {
+[data-keyboard-refined] [data-keyboard-surface] button:where(:not([data-beat-navigation])) {
   background: var(--keyboard-key) !important;
   border-color: var(--keyboard-border) !important;
   color: var(--keyboard-text) !important;
   transition: none !important;
 }
 [data-keyboard-refined] [data-keyboard-surface] button:active:not(:disabled) { transform: none !important; }
-[data-keyboard-refined] [data-key-surface="utility"] > button {
+[data-keyboard-refined] [data-key-surface="utility"] > button:where(:not([data-beat-navigation])) {
   background: var(--keyboard-utility) !important;
   border-color: var(--keyboard-border) !important;
   color: var(--keyboard-muted) !important;
@@ -197,7 +197,7 @@
   background: var(--color-danger-soft) !important;
   color: var(--color-danger) !important;
 }
-[data-keyboard-refined] [data-keyboard-common-actions] > button {
+[data-keyboard-refined] [data-keyboard-common-actions] > [data-keyboard-edit-action] {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -327,12 +327,12 @@
 [data-device-layout="phone"] [data-keyboard-done] { min-width: 44px; min-height: 44px; padding-inline: 5px; font-size: 14px; }
 [data-audition-footer] { gap: 5px; padding-inline: 6px; }
 
-[data-audition-footer] > button[aria-label$="beat"] { min-width: 0; }
+[data-audition-footer] > button[data-beat-navigation] { min-width: 0; }
 @media (max-width: 359px) {
   [data-device-layout="phone"] [data-audition-header] [data-notation-mode-segments] { width: 7rem; }
   [data-device-layout="phone"] header[data-audition-header] { padding-inline: 5px; gap: 3px; }
-  [data-audition-footer] > button[aria-label$="beat"] { gap: 0; }
-  [data-audition-footer] > button[aria-label$="beat"] svg { width: 14px; margin-inline: 0; }
+  [data-audition-footer] > button[data-beat-navigation] { gap: 0; }
+  [data-audition-footer] > button[data-beat-navigation] svg { width: 14px; margin-inline: 0; }
 }
 @media (pointer: coarse) {
   .chord-audition [data-audition-button], .chord-audition-scope { min-height: 32px; }
@@ -600,7 +600,12 @@
 .rhythm-quick-actions > button {
   min-width: 32px;
   min-height: 30px;
-  padding: 0 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding-inline: 6px;
+  white-space: nowrap;
   border-radius: 7px !important;
   border: 1px solid var(--keyboard-border);
   background: var(--keyboard-key);
@@ -609,3 +614,258 @@
   font-weight: 700 !important;
   cursor: pointer;
 }
+
+[data-rhythm-quick-symbol] { font-variant-numeric: tabular-nums; }
+[data-notation-function="link"] {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  line-height: 1;
+  white-space: nowrap;
+}
+[data-notation-function="link"] svg { width: 23px; height: 10px; flex: 0 1 10px; }
+[data-phone-note-dock] .rhythm-quick-bar { gap: 4px; }
+[data-phone-note-dock] .rhythm-fill-meter { min-width: min-content; }
+[data-phone-note-dock] .rhythm-fill-track { min-width: 14px; }
+[data-phone-note-dock] .rhythm-quick-actions { gap: 3px; }
+[data-phone-note-dock] .rhythm-quick-actions > button { padding-inline: 4px; min-height: var(--phone-control-height); }
+
+/* Reserve the width of each word while keeping shortcuts and musical symbols in their original cells. */
+[data-chord-key-row="modifiers"] {
+  grid-template-columns: repeat(12, minmax(min-content, 1fr));
+}
+[data-phone-note-dock] [data-chord-key-row="modifiers"] {
+  grid-template-columns: repeat(11, minmax(min-content, 1fr));
+}
+@media (max-width: 359px) {
+  [data-phone-note-dock] [data-chord-key-row="modifiers"] { column-gap: 2px; }
+}
+[data-chord-function-row] {
+  grid-template-columns: repeat(7, minmax(0, 1fr)) minmax(max-content, 1fr);
+}
+[data-phone-note-dock] [data-chord-function-row] {
+  grid-template-columns: minmax(min-content, 1fr) repeat(7, minmax(0, 1fr)) minmax(max-content, 1fr);
+}
+.chord-function-label {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-content: center;
+  max-width: 100%;
+  line-height: 1.1;
+}
+.chord-function-label > span { white-space: nowrap; }
+.chord-function-label:lang(en) { column-gap: .24em; }
+[data-chord-function="subdivisions"] { padding-inline: 2px; }
+
+/* The phone keeps the complete instrument on one page. Clipboard and navigation
+   share one row, leaving the central area for roots, durations and markings. */
+[data-phone-note-dock] {
+  --phone-usable-dock: calc(var(--phone-score-half-viewport, 50dvh) - var(--phone-score-top, 0px) - env(safe-area-inset-bottom));
+  --phone-key-height: clamp(26px, calc((var(--phone-usable-dock) - 174px) / 4), 44px);
+  --phone-control-height: clamp(32px, 5.5dvh, 44px);
+}
+[data-phone-note-dock] > [data-keyboard-motion] {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  box-sizing: border-box;
+  padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+}
+[data-phone-note-dock] > [data-keyboard-motion] > header {
+  grid-area: 1 / 1 / 2 / -1;
+  gap: 3px;
+  padding: 1px 5px;
+}
+[data-phone-note-dock] [data-notation-mode-segments] {
+  height: var(--phone-control-height);
+  width: clamp(120px, 36vw, 158px);
+  margin-inline-end: auto;
+}
+[data-phone-note-dock] [data-notation-mode-segments] button {
+  padding-inline: 0;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+[data-phone-note-dock] > [data-keyboard-motion] > header > button {
+  min-width: 28px;
+  min-height: var(--phone-control-height);
+  padding-inline: 4px;
+}
+[data-phone-note-dock] [data-keyboard-done] { min-width: 36px; }
+[data-phone-note-dock] header .chord-audition-labels { display: none; }
+[data-phone-note-dock] header .chord-audition[data-prominent] :is([data-audition-button], .chord-audition-scope) {
+  flex: 0 0 auto;
+  justify-content: center;
+  min-height: var(--phone-control-height);
+  width: clamp(28px, 8vw, 38px);
+  padding-inline: 4px;
+}
+@media (max-width: 359px) {
+  [data-phone-note-dock]:lang(en) .rhythm-quick-actions > button { gap: 2px; padding-inline: 2px; }
+  [data-phone-note-dock]:lang(en) > [data-keyboard-motion] > header { gap: 2px; padding-inline: 3px; }
+  [data-phone-note-dock]:lang(en) header [data-notation-mode-segments] { width: 136px; }
+  [data-phone-note-dock]:lang(en) [data-notation-mode-segments] button span { margin-inline: -1px; }
+  [data-phone-note-dock]:lang(en) header .chord-audition[data-prominent] :is([data-audition-button], .chord-audition-scope) {
+    width: 24px;
+    min-width: 24px;
+    flex-basis: 24px;
+  }
+}
+[data-phone-note-dock] > [data-keyboard-motion] > footer {
+  grid-area: 3 / 1 / 4 / -1;
+  min-width: 0;
+  gap: 3px;
+  padding: 2px 5px;
+}
+[data-phone-key-row] [data-keyboard-common-actions] {
+  --keyboard-surface-gap: 3px;
+  display: flex;
+  flex: 1;
+  align-items: stretch;
+  min-width: 0;
+  gap: 3px !important;
+  border: 0;
+  padding: 0;
+}
+[data-phone-key-row] button {
+  min-width: 28px;
+  min-height: var(--phone-control-height);
+  padding-inline: 3px;
+}
+[data-phone-key-row] [data-keyboard-common-actions] > [data-keyboard-edit-action] {
+  flex: 1 0 auto;
+  flex-direction: column;
+  min-width: 28px;
+  max-width: 64px;
+  height: var(--phone-control-height);
+  min-height: var(--phone-control-height);
+  padding: 0 2px;
+  gap: 1px;
+}
+[data-phone-key-row] [data-keyboard-edit-action] svg { width: var(--keyboard-icon-size) !important; height: var(--keyboard-icon-size) !important; }
+[data-phone-key-row] [data-keyboard-edit-action] span { font-size: var(--keyboard-label-size); }
+[data-phone-key-row] [data-keyboard-common-actions] > [data-keyboard-edit-action="delete"] { margin-inline-start: auto; }
+@media (max-width: 359px) {
+  [data-phone-key-row] [data-keyboard-common-actions] > [data-keyboard-edit-action] { flex: 0 0 auto; min-width: 32px; }
+}
+[data-phone-key-row] button[data-beat-navigation] { flex: 1.7 1 0; min-width: 0; font-size: var(--keyboard-label-size); }
+[data-phone-key-row] button[data-beat-navigation] svg { width: 14px; margin-inline: 0; }
+.chord-audition-short { display: none; }
+@media (min-width: 370px) and (orientation: portrait) {
+  [data-phone-note-dock] header .chord-audition-short { display: inline; font-weight: 650; white-space: nowrap; }
+  [data-phone-note-dock] header .chord-audition[data-prominent] [data-audition-button] {
+    width: auto;
+    min-width: 48px;
+    gap: 3px;
+    padding-inline: 4px;
+    font-size: 12px;
+  }
+}
+[data-phone-note-dock] [data-keyboard-scroll-body] {
+  grid-area: 2 / 1 / 3 / -1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+[data-phone-note-dock] [data-keyboard-surface="system"] { padding: 3px 5px; gap: 3px !important; }
+[data-phone-note-dock] [data-keyboard-view] { gap: 3px; }
+[data-phone-note-dock] [data-keyboard-view="main"] { min-height: 0; grid-template-rows: repeat(4, var(--phone-key-height)); }
+[data-phone-note-dock] [data-keyboard-view="rhythm"] { grid-template-rows: repeat(3, var(--phone-key-height)); }
+[data-phone-note-dock] [data-keyboard-view="jianpu"] {
+  grid-template-rows: var(--phone-key-height) var(--phone-key-height) calc(var(--phone-key-height) * 2 + 3px);
+}
+[data-phone-note-dock] :is([data-chord-key-row], [data-chord-function-row]) {
+  grid-template-rows: minmax(0, 1fr);
+}
+[data-phone-note-dock] :is([data-chord-key-row], [data-chord-function-row]) > button {
+  min-height: 0;
+  padding-block: 0;
+}
+[data-phone-note-dock] [data-jianpu-key-row="modifiers"] { row-gap: 3px; }
+[data-phone-note-dock] [data-rhythm-key-row],
+[data-phone-note-dock] [data-jianpu-key-row]:not([data-jianpu-key-row="modifiers"]) { grid-template-rows: minmax(0, 1fr); }
+[data-phone-note-dock] :is([data-rhythm-key-row], [data-jianpu-key-row]) > button {
+  min-height: 0;
+  min-width: 0;
+  padding: 0;
+}
+[data-phone-note-dock] [data-jianpu-input-glyph] {
+  --keyboard-jianpu-size: clamp(16px, calc(var(--phone-key-height) - 10px), 22px);
+  grid-template-rows: 4px minmax(0, 1fr) var(--duration-band, 0px) 4px;
+  align-content: stretch;
+  max-height: 36px;
+}
+[data-phone-note-dock] [data-jianpu-duration="eighth"],
+[data-phone-note-dock] [data-jianpu-duration="sixteenth"] { --duration-band: 5px; }
+[data-phone-note-dock] [data-jianpu-pitch-row] { height: 100%; }
+[data-phone-note-dock] [data-jianpu-triplet-key-glyph] {
+  display: grid;
+  grid-template-rows: minmax(8px, .8fr) 3px minmax(12px, 1.3fr);
+  max-height: 36px;
+  justify-items: center;
+}
+[data-phone-note-dock] [data-jianpu-triplet-key-glyph] > span {
+  position: static;
+  translate: none;
+  line-height: 1;
+}
+[data-phone-note-dock] [data-jianpu-triplet-key-number] { align-self: end; font-size: 9px; }
+[data-phone-note-dock] [data-jianpu-triplet-key-bracket] { height: 3px; align-self: start; }
+[data-phone-note-dock] [data-jianpu-triplet-key-notes] { font-size: clamp(12px, calc(var(--phone-key-height) * .43), 17px); }
+[data-phone-note-dock] [data-notation-voice-selector] { padding: 0 3px; }
+[data-phone-note-dock] [data-notation-voice-selector] button { height: clamp(29px, 4.8dvh, 38px); }
+[data-phone-note-dock] .keyboard-quick-chips { padding-block: 0; }
+[data-phone-note-dock] .keyboard-quick-chips button { min-height: clamp(24px, 4dvh, 34px); }
+[data-phone-note-dock] [data-keyboard-surface] > details > summary { padding-block: 2px; }
+[data-phone-note-dock][data-phone-wide] {
+  --phone-key-height: clamp(24px, calc((var(--phone-usable-dock) - 66px) / 4), 44px);
+  --phone-control-height: 34px;
+}
+[data-phone-note-dock][data-phone-wide] > [data-keyboard-motion] {
+  grid-template-columns: minmax(270px, 41%) minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+[data-phone-note-dock][data-phone-wide] > [data-keyboard-motion] > header { grid-area: 1 / 1; }
+[data-phone-note-dock][data-phone-wide] > [data-keyboard-motion] > footer { grid-area: 3 / 1 / 4 / -1; }
+[data-phone-note-dock][data-phone-wide] .phone-keyboard-side-tools { grid-area: 2 / 1; min-width: 0; overflow: auto; padding-inline: 4px; }
+[data-phone-note-dock][data-phone-wide] [data-keyboard-scroll-body] { grid-area: 1 / 2 / 3; border-inline-start: 1px solid var(--keyboard-border); }
+[data-phone-note-dock][data-phone-wide] [data-notation-mode-segments] { width: 120px; }
+[data-phone-note-dock][data-phone-wide] header .chord-audition[data-prominent] :is([data-audition-button], .chord-audition-scope) { width: 26px; }
+.phone-dock-picker {
+  position: absolute;
+  inset: 0;
+  z-index: 6500;
+  box-sizing: border-box;
+  padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+  padding-bottom: env(safe-area-inset-bottom);
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--keyboard-header);
+}
+.phone-dock-picker-heading {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 40px;
+  padding-inline: 10px 4px;
+  background: var(--keyboard-header);
+  color: var(--keyboard-text);
+  font-size: 14px;
+  font-weight: 600;
+}
+.phone-dock-picker-heading > button {
+  display: grid;
+  width: 44px;
+  min-height: 40px;
+  place-items: center;
+}
+.phone-dock-picker > div { height: auto; min-height: 100%; }
+
+[data-phone-note-dock] [data-chord-key-row="modifiers"] button { padding-inline: 0; }
+[data-phone-note-dock] [data-picker-trigger="quality"] { white-space: nowrap; }

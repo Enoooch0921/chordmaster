@@ -6,6 +6,8 @@ import {
   buildJianpuPitchContext,
   getJianpuSectionPlayKey,
   applyJianpuCommand,
+  getJianpuLinkAnchor,
+  deleteBarWithJianpuLinks,
   getDefaultJianpuCursor,
   getJianpuBarLayout,
   getJianpuCursorForNote,
@@ -246,6 +248,39 @@ describe('duration and placeholder commands', () => {
     const layout = getJianpuBarLayout(result.song, target)!;
     expect(layout.beats[0]).toMatchObject({ carryOutUnits: 2 });
     expect(layout.beats[1]).toMatchObject({ carryInUnits: 2 });
+  });
+
+  it('backspaces one eighth across the beat and inserts its replacement in the same slot', () => {
+    const song = makeSong({ riff: '1_2_' });
+    const removed = applyJianpuCommand(song, target, insertion(1), { type: 'delete', direction: 'backward' });
+    expect(getJianpuBarLayout(removed.song, target)?.beats[0].notes.map(note => note.pitch)).toEqual(['1']);
+    expect(removed.cursor).toEqual(insertion(0, 2));
+    const corrected = applyJianpuCommand(removed.song, target, removed.cursor, { type: 'insert-pitch', pitch: '3' }, removed.inputMode);
+    expect(corrected.song.sections[0].bars[0].riff).toBe('1_3_');
+  });
+
+  it('deletes forward across an empty beat without erasing neighboring notes', () => {
+    const removed = applyJianpuCommand(makeSong({ riff: '1 | | 2_3_' }), target, insertion(1), { type: 'delete', direction: 'forward' });
+    expect(getJianpuBarLayout(removed.song, target)?.beats[2].notes.map(note => note.pitch)).toEqual(['3']);
+  });
+
+  it('preserves the offbeat start of a neighbor when deleting a dotted note across a beat', () => {
+    const song = makeSong({ riff: '1. | 2_' });
+    const removed = applyJianpuCommand(song, target, { beatIndex: 0, unitIndex: 0, noteIndex: 0 }, { type: 'delete' });
+    const secondBeat = getJianpuBarLayout(removed.song, target)!.beats[1];
+    expect(secondBeat.notes.map(note => [note.pitch, note.unitStart])).toEqual([['2', 2]]);
+    const cleared = applyJianpuCommand(removed.song, target, { beatIndex: 1, unitIndex: 2, noteIndex: 0 }, { type: 'delete' });
+    expect(cleared.song.sections[0].bars[0].riff).toBeUndefined();
+  });
+
+  it('stops rapid pitch entry after the final beat while leaving the final note explicitly editable', () => {
+    const final = applyJianpuCommand(makeSong({ riff: '1 | 2 | 3' }), target, insertion(3), { type: 'insert-pitch', pitch: '4' });
+    expect(final.cursor).toEqual(insertion(3, 4));
+    const extra = applyJianpuCommand(final.song, target, final.cursor, { type: 'insert-pitch', pitch: '5' });
+    expect(extra.song).toBe(final.song);
+    expect(extra.error).toContain('Enter');
+    const selected = getJianpuCursorForNote(final.song, target, 3, 0)!;
+    expect(applyJianpuCommand(final.song, target, selected, { type: 'insert-pitch', pitch: '5' }).song.sections[0].bars[0].riff).toBe('1 | 2 | 3 | 5');
   });
 
   it('deletes a note into equal-duration placeholders without shifting its neighbor', () => {
@@ -603,6 +638,55 @@ describe('slurs and semantic navigation', () => {
     expect(result.song.sections[0].bars[0].riff).toBe('5. | (1_ | 1_)');
   });
 
+  it('removes the actual pair across a sustained note without attaching another line to the hold', () => {
+    const song = makeSong({ riff: '(5 | - | 5) | 3' });
+    const selected = getJianpuCursorForNote(song, target, 2, 0)!;
+    const result = applyJianpuCommand(song, target, selected, { type: 'toggle-slur' });
+    expect(result.error).toBeNull();
+    expect(result.song.sections[0].bars[0].riff).toBe('5 | - | 5 | 3');
+  });
+
+  it('gives feedback at a rest or a hold without changing any music', () => {
+    const song = makeSong({ riff: '2 | 0 | - | 1' });
+    for (const beat of [1, 2]) {
+      const selected = getJianpuCursorForNote(song, target, beat, 0)!;
+      const result = applyJianpuCommand(song, target, selected, { type: 'toggle-slur' });
+      expect(result.error).toBeTruthy();
+      expect(result.song).toBe(song);
+    }
+  });
+
+  it.each(['delete', 'insert-rest'] as const)('does not join the outside endpoints when applying %s to the middle of a chain', action => {
+    const song = makeSong({ riff: '(2 | (2) | 2) | 4' });
+    const selected = getJianpuCursorForNote(song, target, 1, 0)!;
+    const result = applyJianpuCommand(song, target, selected, { type: action });
+    expect(result.error).toBeNull();
+    expect(result.song.sections[0].bars[0].riff).not.toMatch(/[()]/);
+  });
+
+  it('deletes a bar and its incident connections while preserving a phrase that spans it', () => {
+    const song = makeSong();
+    song.sections[0].bars = [
+      {id: 'bar-1', chords: [], riff: '[1 | 2 | 3 | (4'},
+      {id: 'bar-2', chords: [], riff: '4) | 5 | 6 | (7'},
+      {id: 'bar-3', chords: [], riff: '7) | 6 | 5 | 1]'}
+    ];
+    const next = deleteBarWithJianpuLinks(song, {sectionId: target.sectionId, barId: 'bar-2'});
+    expect(next.sections[0].bars.map(bar => bar.riff)).toEqual(['[1 | 2 | 3 | 4', '7 | 6 | 5 | 1]']);
+  });
+
+  it('creates and removes an outer phrase without changing the inner tie', () => {
+    const song = makeSong({ riff: '1 | (2 | 2) | 3' });
+    const first = getJianpuCursorForNote(song, target, 0, 0)!;
+    const last = getJianpuCursorForNote(song, target, 3, 0)!;
+    const start = getJianpuLinkAnchor(song, target, first)!;
+    const result = applyJianpuCommand(song, target, last, { type: 'toggle-phrase', start });
+    expect(result.error).toBeNull();
+    expect(result.song.sections[0].bars[0].riff).toBe('[1 | (2 | 2) | 3]');
+    const removed = applyJianpuCommand(result.song, target, last, { type: 'toggle-phrase', start });
+    expect(removed.song.sections[0].bars[0].riff).toBe(song.sections[0].bars[0].riff);
+  });
+
   it('starts at the first available semantic position and moves across bars by stable id', () => {
     const song: Song = {
       ...makeSong({ riff: '1' }),
@@ -615,7 +699,7 @@ describe('slurs and semantic navigation', () => {
         ]
       }]
     };
-    expect(getDefaultJianpuCursor(song, target)).toMatchObject({ beatIndex: 3, noteIndex: 0 });
+    expect(getDefaultJianpuCursor(song, target)).toEqual(insertion(3, 4));
     const last = getJianpuCursorForNote(song, target, 3, 0)!;
     const moved = applyJianpuCommand(song, target, last, { type: 'move', direction: 1 });
     expect(moved.target.barId).toBe('bar-2');

@@ -66,6 +66,16 @@ describe('preview edit session', () => {
     expect(redoPreviewDraft(undone).draftSong.title).toBe('Second');
   });
 
+  it('restores the active voice, bar and insertion position for Undo and Redo', () => {
+    const before = { kind: 'jianpu' as const, voiceId: 'keys', beatIndex: 1, unitIndex: 0, noteIndex: null };
+    const after = { ...before, beatIndex: 2 };
+    const session = setPreviewNotationCursor(createPreviewEditSession({ song, target, inputMode: 'letters' }), before);
+    const changed = setPreviewNotationCursor(applyPreviewDraft(session, { ...song, title: 'Changed' }), after);
+    const undone = undoPreviewDraft(changed);
+    expect(undone.cursorByMode.jianpu).toEqual(before);
+    expect(redoPreviewDraft(undone).cursorByMode.jianpu).toEqual(after);
+  });
+
   it('coalesces text mutations within 500ms', () => {
     const session = createPreviewEditSession({ song, target, inputMode: 'letters' });
     const first = applyPreviewDraft(session, { ...song, title: 'D' }, { mergeKey: 'chord-text', now: 100 });
@@ -113,14 +123,14 @@ describe('preview edit session', () => {
     expect(nashville.inputMode).toBe('nashville');
     expect(nashville.baseSong.showNashvilleNumbers).toBe(true);
     expect(nashville.draftSong.showNashvilleNumbers).toBe(true);
-    expect(nashville.past[0].showNashvilleNumbers).toBe(true);
+    expect(nashville.past[0].draftSong.showNashvilleNumbers).toBe(true);
 
     const letters = setPreviewEditChordDisplayMode(nashville, false);
     expect(letters.chordInputMode).toBe('letters');
     expect(letters.inputMode).toBe('letters');
     expect(letters.baseSong.showNashvilleNumbers).toBe(false);
     expect(letters.draftSong.showNashvilleNumbers).toBe(false);
-    expect(letters.past[0].showNashvilleNumbers).toBe(false);
+    expect(letters.past[0].draftSong.showNashvilleNumbers).toBe(false);
   });
 
   it('cycles chords, rhythm and jianpu in a stable order', () => {

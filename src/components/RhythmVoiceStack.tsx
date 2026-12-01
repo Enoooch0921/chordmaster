@@ -1,18 +1,21 @@
 import React from 'react';
 import type { RhythmVoice } from '../types';
 import RhythmNotation from './RhythmNotation';
-import { rhythmEndsWithTieToNext } from '../utils/rhythmUtils';
+import { matchingNotationVoice } from '../utils/matchingNotationVoice';
+import { rhythmEndsWithTieToNext, rhythmStartsWithTieTarget } from '../utils/rhythmUtils';
 
 type Props = React.ComponentProps<typeof RhythmNotation> & {
   voices: RhythmVoice[];
   primaryLabel: string;
   previousVoices?: RhythmVoice[];
   nextVoices?: RhythmVoice[];
+  nextLineVoices?: RhythmVoice[];
+  nextLineMeter?: string;
   previousTimeSignature?: string;
   activeVoiceId?: string;
   onVoiceInsertSelect?: (voiceId: string, unit: number, event?: React.MouseEvent<HTMLElement>) => void;
 };
-export default function RhythmVoiceStack({ voices, primaryLabel, previousVoices, nextVoices, previousTimeSignature, activeVoiceId, onVoiceInsertSelect, ...primary }: Props) {
+export default function RhythmVoiceStack({ voices, primaryLabel, previousVoices, nextVoices, nextLineVoices, nextLineMeter, previousTimeSignature, activeVoiceId, onVoiceInsertSelect, ...primary }: Props) {
   const main = activeVoiceId ? { ...primary, selectedInsertIndex: null, showInsertCursor: false } : primary;
   if (!voices.length) return <RhythmNotation {...main} />;
   const lane = (label: string, notation: React.ReactNode, id: string) => (
@@ -25,7 +28,9 @@ export default function RhythmVoiceStack({ voices, primaryLabel, previousVoices,
   return <div data-rhythm-voice-stack className="flex w-full flex-col gap-1">
     {primary.notation.trim() && lane(primaryLabel, <RhythmNotation {...main} />, 'primary')}
     {voices.map(voice => {
-      const previous = previousVoices?.find(v => v.id === voice.id);
+      const previous = matchingNotationVoice(previousVoices, voice, voices);
+      const next = matchingNotationVoice(nextVoices, voice, voices);
+      const nextLine = matchingNotationVoice(nextLineVoices, voice, voices);
       return lane(voice.label, <RhythmNotation
       notation={voice.rhythm}
       selectionMode={primary.selectionMode}
@@ -35,7 +40,9 @@ export default function RhythmVoiceStack({ voices, primaryLabel, previousVoices,
       timeSignature={primary.timeSignature} compact={primary.compact}
       color={primary.color} accentScale={primary.accentScale}
       tieFromPrevious={Boolean(previous?.rhythm && rhythmEndsWithTieToNext(previous.rhythm, previousTimeSignature || primary.timeSignature))}
-      nextNotationForCrossBar={nextVoices?.find(v => v.id === voice.id)?.rhythm}
+      nextVoiceId={next?.id}
+      continuesOnNextLine={Boolean(nextLine && rhythmStartsWithTieTarget(nextLine.rhythm, nextLineMeter || primary.timeSignature))}
+      nextNotationForCrossBar={next?.rhythm}
       nextTimeSignatureForCrossBar={primary.nextTimeSignatureForCrossBar}
       className="w-full"
     />, voice.id); })}

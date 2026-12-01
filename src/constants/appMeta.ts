@@ -94,6 +94,16 @@ const localizedMeta: Record<AppLanguage, {
     changelogEntries: [
       {
         version: APP_VERSION,
+        date: '2026-12-02',
+        title: 'Score entry keyboards',
+        bullets: [
+          'Chord, rhythm and jianpu keyboards share their editing controls. Keep the score in view on a phone while entering notes, moving the cursor, copying, pasting or deleting.',
+          'Split beat and the root mode switch now describe their actions. Bar input stays on one line, and a chord quality such as sus can be deleted with one tap after entering it from a key.',
+          'Move between rhythm events or jianpu notes using the same navigation controls. Press T to toggle a rhythm tie or a jianpu slur. Select both endpoints of a jianpu phrase, or switch directly between fixed-do and movable-do input.'
+        ]
+      },
+      {
+        version: '0.12.79',
         date: '2026-12-01',
         title: 'Quarter-beat push arrow',
         bullets: [
@@ -1495,6 +1505,16 @@ const localizedMeta: Record<AppLanguage, {
     changelogEntries: [
       {
         version: APP_VERSION,
+        date: '2026-12-02',
+        title: '和弦、簡譜與節奏鍵盤',
+        bullets: [
+          '和弦、簡譜與節奏鍵盤共用編輯操作列。手機可一邊看譜，一邊輸入、切換位置、複製貼上或刪除。',
+          '「拍內和弦」、「字母和弦」與「數字和弦」直接標示用途。「整小節」保持單行，點鍵輸入的 sus 等和弦記號可以一次刪除。',
+          '節奏與簡譜都能用「上一音」、「下一音」移動。按 T 可切換節奏延音線或簡譜圓滑線。簡譜的樂句線可選兩端，固定調與首調的切換鍵也會直接顯示目的模式。'
+        ]
+      },
+      {
+        version: '0.12.79',
         date: '2026-12-01',
         title: '提前 ¼ 拍箭頭',
         bullets: [

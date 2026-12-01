@@ -4,7 +4,7 @@ import { transposeChordSubdivisions, getChordEvents, chordEventLabel } from '../
 import type { Bar, Key, Song } from '../types';
 import { getTransposeOffset, transposeChord } from '../utils/musicUtils';
 import {
-  getBarsByIdentities, getBarStoredKey, getEffectiveTimeSignatureForBar, getStructuralTimeSignatureForBar,
+  createSongMeterIndex, getBarsByIdentities, getBarStoredKey, getEffectiveTimeSignatureForBar,
   getSongKeyStates, getSongTimeSignatureStates, type SongBarIdentity
 } from './songEditing';
 
@@ -15,10 +15,11 @@ export interface PreviewClipboard {
 }
 
 export function copyPreviewContent(song: Song, targets: SongBarIdentity[], kind: PreviewClipboardKind): PreviewClipboard | null {
+  const meters = createSongMeterIndex(song);
   const items = getBarsByIdentities(song, targets).map(({ bar, target }) => ({
     bar: structuredClone(bar),
-    timeSignature: getEffectiveTimeSignatureForBar(song, bar),
-    structuralTimeSignature: getStructuralTimeSignatureForBar(song, bar),
+    timeSignature: meters.effective(bar),
+    structuralTimeSignature: meters.structural(bar),
     key: getBarStoredKey(song, target),
     absoluteJianpu: Boolean(song.jianpuInputAbsolute)
   }));

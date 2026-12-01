@@ -25,6 +25,9 @@ import {
   getSongDisplayKeyStates,
   getBarDisplayKey,
   applyBarKeyChange,
+  createSongMeterIndex,
+  getEffectiveTimeSignatureForBar,
+  getStructuralTimeSignatureForBar,
   getSongTimeSignatureStates,
   insertBar,
   insertChordBeatBeforeSlot,
@@ -123,7 +126,7 @@ describe('chord beat slots', () => {
 
   it('inserts an empty beat before the selected slot and shifts later chords and marks', () => {
     const song = makeSong({
-      chords: ['C', 'Dm', 'G', 'Am'],
+      chords: ['C', 'Dm', 'G', ''],
       chordMarks: { 1: { color: 'rose' }, 2: { color: 'sky' } }
     });
     const edited = insertChordBeatBeforeSlot(song, {
@@ -144,6 +147,26 @@ describe('chord beat slots', () => {
       chords: [],
       error: '此小節最多可使用 4 拍，目前內容需要 5 拍。'
     });
+  });
+
+  it('rejects an insert when it would truncate an offbeat, a spanning rest or a repeat-pass chord', () => {
+    const target = { sectionId: 'section-1', barId: 'bar-1', slotIndex: 0 };
+    const bars: Bar[] = [
+      { chords: [], chordSubdivisions: [{ beat: 3, offset: .5, chord: 'E' }] },
+      { chords: ['', '', '0h', ''] },
+      { chords: ['C'], chordPassVariants: [{ pass: 2, chords: ['', '', '', 'D'] }] }
+    ];
+    for (const bar of bars) {
+      const song = makeSong(bar);
+      expect(insertChordBeatBeforeSlot(song, target)).toBe(song);
+    }
+  });
+
+  it('preserves an isolated offbeat when applying a multi-measure rest that requires an empty bar', () => {
+    const song = makeSong({ chords: [], chordSubdivisions: [{ beat: 3, offset: .75, chord: 'G' }] });
+    const result = setMultiMeasureRestAtBar(song, { sectionId: 'section-1', barId: 'bar-1', slotIndex: 0 }, 4);
+    expect(result.error).toBeTruthy();
+    expect(result.song).toBe(song);
   });
 });
 
@@ -348,6 +371,23 @@ describe('bar commands', () => {
 
     expect(deleteBar(multiSectionSong, { sectionId: 'section-2', barId: 'bar-2' }).sections.map((section) => section.id)).toEqual(['section-1']);
     expect(deleteBar(makeSong({ chords: [] }), { sectionId: 'section-1', barId: 'bar-1' }).sections[0].bars).toHaveLength(0);
+  });
+
+  it.each([false, true])('disconnects rhythm ties when deleting a whole measure (across section: %s)', acrossSection => {
+    const source: Bar = { id: 'a', chords: [], rhythm: 'h~  h^~', rhythmVoices: [
+      { id: 'kick', label: 'Kick', rhythm: 'w~' }, { id: 'snare', label: 'Snare', rhythm: 'q~ q' }
+    ] };
+    const removed: Bar = { id: 'b', chords: [], rhythm: 'q', rhythmVoices: [{ id: 'kick2', label: 'Kick', rhythm: 'q' }] };
+    const survivor: Bar = { ...removed, id: 'c' };
+    const song = { ...makeSong({ chords: [] }), sections: acrossSection
+      ? [{ id: 'first', title: 'A', bars: [source] }, { id: 'middle', title: 'B', bars: [removed] }, { id: 'last', title: 'C', bars: [survivor] }]
+      : [{ id: 'first', title: 'A', bars: [source, removed, survivor] }] };
+    const result = deleteBar(song, { sectionId: acrossSection ? 'middle' : 'first', barId: 'b' });
+    const bars = result.sections.flatMap(section => section.bars);
+    expect(bars[0].rhythm).toBe('h~  h^');
+    expect(bars[0].rhythmVoices?.map(voice => voice.rhythm)).toEqual(['w', 'q~ q']);
+    expect(bars[1]).toBe(survivor);
+    expect(source.rhythm).toBe('h~  h^~');
   });
 
   it('toggles ending shortcut digits across selected bars', () => {
@@ -734,6 +774,23 @@ describe('section commands', () => {
     expect(getBeatCount(song, song.sections[0].bars[1])).toBe(5);
     expect(getBeatCount(song, song.sections[0].bars[2])).toBe(3);
     expect(getBeatCount(song, song.sections[1].bars[0])).toBe(3);
+  });
+
+  it('keeps indexed render lookups in their revision and reads the current meter for each standalone command', () => {
+    const change: Bar = { chords: [], timeSignature: '3/4' };
+    const next: Bar = { id: 'next', chords: [] };
+    const song: Song = { ...sectionSong, timeSignature: '4/4', sections: [{ title: 'A', bars: [change, next] }] };
+    const before = createSongMeterIndex(song);
+    expect(before.effective(change)).toBe('3/4');
+    expect(before.effective({ id: 'next' })).toBe('3/4');
+    change.timeSignature = '2/4';
+    change.partialMeasure = true;
+    expect(getEffectiveTimeSignatureForBar(song, change)).toBe('2/4');
+    expect(getStructuralTimeSignatureForBar(song, change)).toBe('4/4');
+    expect(getBeatCount(song, next)).toBe(4);
+    expect(getSongTimeSignatureStates(song).barActiveTimeSignatures).toEqual([['2/4', '4/4']]);
+    expect(before.effective(next)).toBe('3/4');
+    expect(createSongMeterIndex(song).effective(next)).toBe('4/4');
   });
 
   it('uses a partial measure length for one bar without changing the following meter', () => {

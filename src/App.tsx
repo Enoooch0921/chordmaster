@@ -23,7 +23,7 @@ import SlidingSelection from './components/ui/SlidingSelection';
 import { useContentSwitchMotion } from './hooks/useContentSwitchMotion';
 import { loadChordInputPreference, saveChordInputPreference } from './lib/chordInputPreference';
 import PreviewPasteMenu from './components/PreviewPasteMenu';
-import { usePreviewKeyboardVisibility } from './hooks/usePreviewKeyboardVisibility';
+import { usePhoneScoreViewport, usePreviewKeyboardVisibility } from './hooks/usePreviewKeyboardVisibility';
 import { SwipeActionGroup, SwipeActionRow } from './components/SwipeActionRow';
 import { canCloseBar, isClosedBar } from './utils/closedBar';
 import { AnimatedDisclosure, AnimatedPopover, PresenceSurface, PresenceBackdrop } from './components/ui/InteractionMotion';
@@ -261,7 +261,6 @@ import {
   type BarCellAction,
   createEmptyBar,
   deleteSection,
-  deleteBar,
   duplicateBar,
   duplicateSection,
   ensureSongEditingIds,
@@ -303,6 +302,7 @@ import { getChordDisplaySlotOwnership } from './utils/chordSlots';
 import { getDefaultRhythmCursor, getRhythmCursorUnits } from './lib/rhythmEditing';
 import {
   buildJianpuPitchContext,
+  deleteBarWithJianpuLinks,
   getDefaultJianpuCursor,
   getJianpuNavigationEdgeCursor,
   reinterpretSongJianpuInput
@@ -2545,10 +2545,10 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     : activeDraftEditorSong
   ), [isSetlistMode, activeDraftEditorSong, selectedSetlistSong, selectedSetlistSourceSong, effectiveSelectedSetlist, setlistCapoResolutionOptions, isJoinedSetlist, joinedSetlistBarNumberMode, activeNavigationPreviewSong]);
   const activeJianpuPitchContext = React.useMemo(() => (
-    activeDraftNavigationPreviewSong
+    activePreviewEditSession?.notationMode === 'jianpu' && activeDraftNavigationPreviewSong
       ? buildJianpuPitchContext(activeDraftNavigationPreviewSong)
       : undefined
-  ), [activeDraftNavigationPreviewSong]);
+  ), [activePreviewEditSession?.notationMode, activeDraftNavigationPreviewSong]);
   const workspaceModeBadge = isSetlistMode ? copy.setlistModeBadge : copy.songModeBadge;
   const backendConnection = useBackendConnection(
     hasVerifiedAuth ? cloudRepositoryRef.current?.checkConnection : undefined, authenticatedUser?.id ?? ''
@@ -8718,7 +8718,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     };
 
     const handleEscapeKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.keyCode === 229) {
         return;
       }
 
@@ -9561,7 +9561,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         draftSong = result.song;
         targetBarId = located.bar.id ?? targetBarId;
       } else {
-        draftSong = deleteBar(draftSong, current.target);
+        draftSong = deleteBarWithJianpuLinks(draftSong, current.target);
         const sameSection = draftSong.sections.find((section) => section.id === current.target.sectionId);
         targetBarId = sameSection?.bars[Math.max(0, Math.min(located.barIndex - 1, sameSection.bars.length - 1))]?.id
           ?? draftSong.sections.flatMap((section) => section.bars).find((candidate) => candidate.id)?.id
@@ -9780,7 +9780,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     if (!canOpenEditor) return;
     const existingTargets = getBarsByIdentities(sourceSong, targets).map(({ target }) => target);
     if (!existingTargets.length) return;
-    const nextSong = existingTargets.reduce((current, target) => deleteBar(current, target), sourceSong);
+    const nextSong = existingTargets.reduce((current, target) => deleteBarWithJianpuLinks(current, target), sourceSong);
     commitPreviewBarBatchSong(nextSong, sourceSong);
     setPreviewSelectedBars([]);
     previewSelectionAnchorRef.current = null;
@@ -10924,6 +10924,9 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     }
   }, [activePreviewEditSession?.notationMode, activePreviewEditSession?.previewIdentity, activePreviewEditSession?.target.barId, activePreviewEditSession?.target.kind, previewEditorDeviceLayout]);
 
+  const phoneBarKeyboardOpen = previewEditorDeviceLayout === 'phone' && isSheetView && !isLyricsMode
+    && canOpenEditor && activePreviewEditSession?.target.kind === 'bar';
+  usePhoneScoreViewport(phoneBarKeyboardOpen, previewRef);
   usePreviewKeyboardVisibility(
     activePreviewEditSession?.target.kind === 'bar' && canOpenEditor && !isLyricsMode ? activePreviewEditSession.target.anchorKey : null,
     previewRef, previewCanvasRef, sheetRef, refreshPreviewEditAnchorRect, activePreviewEditSession?.target.sectionOccurrence ?? 0
@@ -13371,7 +13374,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
 
       {/* Main Content */}
       <main data-main-panel inert={isPerformanceMode || undefined} className="flex min-w-0 flex-1 flex-col">
-        {(!isAuthenticated || authUiError || authUiMessage || isLoadingCloudWorkspace) && (
+        {((!isAuthenticated && !phoneBarKeyboardOpen) || authUiError || authUiMessage || isLoadingCloudWorkspace) && (
           <div className={`flex-shrink-0 border-b ${
             authUiError
               ? 'border-rose-200 bg-rose-50'
@@ -13442,7 +13445,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         ) : null}
 
         {/* Top Control Bar */}
-        <header data-topbar data-lyrics-reading={isLyricsWorkspace && isLyricsReading && isLyricsContinuous || undefined} className={`z-40 flex-shrink-0 border-b border-gray-200 bg-white/95 dark:border-[color:var(--color-border)] dark:bg-[color:var(--color-surface)]/95 ${
+        <header data-topbar hidden={phoneBarKeyboardOpen} data-lyrics-reading={isLyricsWorkspace && isLyricsReading && isLyricsContinuous || undefined} className={`z-40 flex-shrink-0 border-b border-gray-200 bg-white/95 dark:border-[color:var(--color-border)] dark:bg-[color:var(--color-surface)]/95 ${
           isPhoneViewport
             ? 'px-3 py-2.5'
             : usesDenseDesktopHeader

@@ -10,6 +10,29 @@ export const scoreSignature = (song: Song | undefined): string => stableJson(son
   ? Object.fromEntries(Object.entries(song).filter(([key]) => !recordFields.has(key)))
   : null);
 
+// Preview edits share unchanged sections and bars with their source. Comparing
+// these JSON values by identity first avoids serializing two scores per key.
+function equalScoreValue(left: unknown, right: unknown): boolean {
+  if (left === right) return true;
+  if (!left || !right || typeof left !== 'object' || typeof right !== 'object') return false;
+  if (Array.isArray(left) || Array.isArray(right)) {
+    return Array.isArray(left) && Array.isArray(right) && left.length === right.length
+      && left.every((item, index) => equalScoreValue(item, right[index]));
+  }
+  const a = left as Record<string, unknown>;
+  const b = right as Record<string, unknown>;
+  return Object.keys(a).every(key => equalScoreValue(a[key], b[key]))
+    && Object.keys(b).every(key => b[key] === undefined || Object.hasOwn(a, key));
+}
+
+export function sameScoreContent(left: Song, right: Song): boolean {
+  if (left === right) return true;
+  const a = left as unknown as Record<string, unknown>;
+  const b = right as unknown as Record<string, unknown>;
+  return Object.keys(a).every(key => recordFields.has(key) || equalScoreValue(a[key], b[key]))
+    && Object.keys(b).every(key => recordFields.has(key) || b[key] === undefined || Object.hasOwn(a, key));
+}
+
 export const getChartEditedAt = (song?: Song): number | null => {
   const legacy = (song as Partial<StoredSong> | undefined)?.updatedAt;
   const times = [song?.lastEditedAt, legacy].filter((time): time is number => typeof time === 'number' && Number.isFinite(time) && time > 0);

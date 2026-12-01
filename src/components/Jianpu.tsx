@@ -1,6 +1,7 @@
 import NotationSelectionPointer from './NotationSelectionPointer';
 import React from 'react';
-import { type JianpuNoteRange, applyJianpuAutoDurationShorthand, findJianpuNoteRanges, findJianpuPlaceholderRanges, getJianpuDurationUnits, getJianpuGraceNotes, getJianpuPhraseSegments, getJianpuOpenPhraseCount, splitJianpuTokens } from '../utils/jianpuUtils';
+import { useStableNotationEvent } from '../hooks/useStableEvent';
+import { type JianpuNoteRange, applyJianpuAutoDurationShorthand, findJianpuNoteRanges, findJianpuPlaceholderRanges, getJianpuDurationUnits, getJianpuGraceNotes, getJianpuPhraseSegments, getJianpuOpenPhraseCount, getJianpuTieSegments, hasOpenJianpuTie, splitJianpuTokens } from '../utils/jianpuUtils';
 import { parseTimeSignature } from '../utils/rhythmUtils';
 
 interface JianpuProps {
@@ -14,8 +15,11 @@ interface JianpuProps {
   literalDurations?: boolean; // Pickup notes retain their value across changes in beat grouping.
   previousNotationForCrossBar?: string;
   nextNotationForCrossBar?: string;
+  nextTimeSignatureForCrossBar?: string;
   /** Open phrase arcs from the section history, including across line breaks. */
   incomingPhraseCount?: number;
+  /** A tie may enter the first bar on a new visual line. */
+  incomingTie?: boolean;
   activeTokenIndex?: number | null;
   activeInsertPosition?: { tokenIndex: number; slotIndex: number; slotCount: number; spanSlots?: number } | null;
   gridSlotCount?: number;
@@ -83,13 +87,17 @@ const JIANPU_LAYOUT_EPSILON = 0.001;
 const JIANPU_DIGIT_FONT = '"SF Mono", "Cascadia Mono", "Roboto Mono", "Menlo", "Consolas", ui-monospace, monospace';
 const JIANPU_SYMBOL_FONT = '"Avenir Next", "PingFang TC", "Microsoft JhengHei", ui-sans-serif, system-ui, sans-serif';
 
-const resolveSlurAnchor = <T extends LayoutNote,>(markedNote: T | null, notes: T[]): T | null => {
+const resolveSlurAnchor = <T extends LayoutNote,>(markedNote: T | null, notes: T[], beatUnits: number): T | null => {
   if (!markedNote || markedNote.pitch !== '-') return markedNote;
 
   const markedIndex = notes.lastIndexOf(markedNote);
+  let startUnits = markedNote.tokenIndex * beatUnits + markedNote.unitStart;
   for (let index = markedIndex - 1; index >= 0; index -= 1) {
     const candidate = notes[index];
-    if (candidate.pitch !== '-' && candidate.pitch !== '0') return candidate;
+    const endUnits = candidate.tokenIndex * beatUnits + candidate.unitEnd;
+    if (candidate.pitch === '0' || Math.abs(endUnits - startUnits) > JIANPU_LAYOUT_EPSILON) break;
+    if (candidate.pitch !== '-') return candidate;
+    startUnits = candidate.tokenIndex * beatUnits + candidate.unitStart;
   }
 
   return markedNote;
@@ -131,7 +139,9 @@ const Jianpu: React.FC<JianpuProps> = ({
   literalDurations = false,
   previousNotationForCrossBar,
   nextNotationForCrossBar,
+  nextTimeSignatureForCrossBar,
   incomingPhraseCount,
+  incomingTie,
   activeTokenIndex = null,
   activeInsertPosition = null,
   gridSlotCount = TOKEN_CAPACITY_UNITS,
@@ -150,12 +160,7 @@ const Jianpu: React.FC<JianpuProps> = ({
     () => getTokenList(notation, tokens),
     [notation, tokens]
   );
-  const hasIncomingCrossBarSlur = React.useMemo(() => {
-    if (!compact) return false;
-    const previousTokens = getTokenList(previousNotationForCrossBar);
-    const previousNotes = findJianpuNoteRanges(previousTokens[previousTokens.length - 1] ?? '');
-    return Boolean(previousNotes[previousNotes.length - 1]?.slurStart);
-  }, [compact, previousNotationForCrossBar]);
+  const hasIncomingCrossBarSlur = incomingTie ?? (compact && hasOpenJianpuTie(previousNotationForCrossBar));
   const hasCompactTripletNotes = React.useMemo(() => (
     compact && tokenList.some((token) => findJianpuNoteRanges(token).some((note) => note.triplet))
   ), [compact, tokenList]);
@@ -441,37 +446,8 @@ const Jianpu: React.FC<JianpuProps> = ({
     });
     flushTripletGroup();
 
-    const slurs: SlurSegment[] = [];
-    let openSlur: LayoutNote | null = null;
-    const incomingCrossBarEnd = hasIncomingCrossBarSlur ? notes.find((note) => note.slurEnd) : null;
-
-    notes.forEach((note) => {
-      if (note.slurEnd && openSlur) {
-        slurs.push({
-          key: `pair-${openSlur.tokenIndex}-${openSlur.noteIndex}-${note.tokenIndex}-${note.noteIndex}`,
-          type: 'pair',
-          start: openSlur,
-          end: note
-        });
-        openSlur = null;
-      } else if (note.slurStart && note.slurEnd && note !== incomingCrossBarEnd) {
-        slurs.push({ key: `self-${note.tokenIndex}-${note.noteIndex}`, type: 'self', start: note, end: note });
-      } else if (note.slurEnd) {
-        slurs.push({ key: `incoming-${note.tokenIndex}-${note.noteIndex}`, type: 'incoming', end: note });
-      }
-
-      if (note.slurStart) {
-        openSlur = note;
-      }
-    });
-
-    if (openSlur) {
-      slurs.push({
-        key: `outgoing-${openSlur.tokenIndex}-${openSlur.noteIndex}`,
-        type: 'outgoing',
-        start: openSlur
-      });
-    }
+    const slurs: SlurSegment[] = getJianpuTieSegments(notes, hasIncomingCrossBarSlur)
+      .map((segment, index) => ({ ...segment, key: `tie-${index}` }));
 
     getJianpuPhraseSegments(notes, phraseIncomingCount).forEach((phrase, index) => {
       slurs.push({ ...phrase, key: `phrase-${index}`, phrase: true });
@@ -532,7 +508,7 @@ const Jianpu: React.FC<JianpuProps> = ({
     const referenceTopY = Math.min(digitTopY, highDotTopY);
     return referenceTopY + (compact ? -1.6 : renderMode === 'editor' ? -2.5 : -3.6);
   }, [compact, metrics.digitCenterY, metrics.digitFontSize, metrics.highDotY, metrics.octaveDotSize, renderMode]);
-  const getNotationPreviewNotes = React.useCallback((notationText?: string) => {
+  const getNotationPreviewNotes = React.useCallback((notationText: string | undefined, beatUnits: number) => {
     const nextTokenList = getTokenList(notationText);
     const nextTokenCount = Math.max(1, nextTokenList.length);
     const nextTotalWidthUnits = nextTokenCount * TOKEN_WIDTH_UNITS;
@@ -544,18 +520,18 @@ const Jianpu: React.FC<JianpuProps> = ({
       const carryInUnits = carryUnits;
       const rawNotes = findJianpuNoteRanges(token);
       const parsedPlaceholders = findJianpuPlaceholderRanges(token);
-        const parsedNotes = applyJianpuAutoDurationShorthand(
-          rawNotes,
-          rawNotes.length + parsedPlaceholders.length,
-          parsedPlaceholders.length > 0,
-        tokenCapacityUnits
+      const parsedNotes = applyJianpuAutoDurationShorthand(
+        rawNotes,
+        rawNotes.length + parsedPlaceholders.length,
+        parsedPlaceholders.length > 0,
+        beatUnits
       );
       const slotItems = [
         ...parsedNotes.map((note) => ({ kind: 'note' as const, start: note.start, end: note.end, note })),
         ...parsedPlaceholders.map((placeholder) => ({ kind: 'placeholder' as const, start: placeholder.start, end: placeholder.end, placeholder }))
       ].sort((a, b) => a.start - b.start);
       if (slotItems.length === 0) {
-        carryUnits = Math.max(0, carryInUnits - tokenCapacityUnits);
+        carryUnits = Math.max(0, carryInUnits - beatUnits);
         return;
       }
 
@@ -566,7 +542,7 @@ const Jianpu: React.FC<JianpuProps> = ({
         const spanUnits = item.kind === 'note' ? getLayoutUnits(item.note) : getLayoutUnits(item.placeholder);
         const unitStart = carryInUnits + unitCursor;
         const unitEnd = unitStart + spanUnits;
-        const xUnits = beatStartUnits + (TOKEN_WIDTH_UNITS * ((unitStart + getAnchorOffsetUnits(item.kind === 'note' ? item.note : item.placeholder)) / tokenCapacityUnits));
+        const xUnits = beatStartUnits + (TOKEN_WIDTH_UNITS * ((unitStart + getAnchorOffsetUnits(item.kind === 'note' ? item.note : item.placeholder)) / beatUnits));
         unitCursor += spanUnits;
 
         if (item.kind !== 'note') return;
@@ -588,18 +564,15 @@ const Jianpu: React.FC<JianpuProps> = ({
       const tokenTotalUnits = slotItems.reduce((sum, item) => (
         sum + (item.kind === 'note' ? getLayoutUnits(item.note) : getLayoutUnits(item.placeholder))
       ), 0);
-      carryUnits = Math.max(0, carryInUnits + tokenTotalUnits - tokenCapacityUnits);
+      carryUnits = Math.max(0, carryInUnits + tokenTotalUnits - beatUnits);
     });
 
     return nextNotes;
-  }, [metrics.noteHalfWidthUnits, tokenCapacityUnits]);
-  const previousCrossBarNotes = React.useMemo(
-    () => getNotationPreviewNotes(previousNotationForCrossBar),
-    [getNotationPreviewNotes, previousNotationForCrossBar]
-  );
+  }, [metrics.noteHalfWidthUnits]);
+  const nextBeatUnits = nextTimeSignatureForCrossBar ? parseTimeSignature(nextTimeSignatureForCrossBar).beatUnits : tokenCapacityUnits;
   const nextCrossBarNotes = React.useMemo(
-    () => getNotationPreviewNotes(nextNotationForCrossBar),
-    [getNotationPreviewNotes, nextNotationForCrossBar]
+    () => getNotationPreviewNotes(nextNotationForCrossBar, nextBeatUnits),
+    [getNotationPreviewNotes, nextNotationForCrossBar, nextBeatUnits]
   );
 
   React.useLayoutEffect(() => {
@@ -1233,7 +1206,7 @@ const Jianpu: React.FC<JianpuProps> = ({
               slur.type === 'incoming' &&
               (slur.phrase
                 ? previousNotationForCrossBar !== undefined && phraseIncomingCount > 0
-                : previousCrossBarNotes[previousCrossBarNotes.length - 1]?.slurStart)
+                : previousNotationForCrossBar !== undefined && hasIncomingCrossBarSlur)
             ) {
               return null;
             }
@@ -1241,16 +1214,16 @@ const Jianpu: React.FC<JianpuProps> = ({
             const isSelfSlur = slur.type === 'self' && slur.start && slur.end;
             const selfSpan = renderMode === 'editor' ? 12 : compact ? 10 : 18;
             const edgeOvershoot = renderMode === 'editor' ? 8 : compact ? 5 : 10;
-            const startNote = resolveSlurAnchor(slur.start ?? null, layoutNotes);
-            const endNote = resolveSlurAnchor(slur.end ?? null, layoutNotes);
+            const startNote = resolveSlurAnchor(slur.start ?? null, layoutNotes, tokenCapacityUnits);
+            const endNote = resolveSlurAnchor(slur.end ?? null, layoutNotes, tokenCapacityUnits);
             const outgoingPhraseCount = slurSegments.filter(segment => segment.phrase && segment.type === 'outgoing').length;
             const markedCrossBarNextEnd = compact && slur.type === 'outgoing'
               ? slur.phrase
                 ? getJianpuPhraseSegments(nextCrossBarNotes, outgoingPhraseCount)
                   .find(segment => segment.type === 'incoming' && segment.incomingIndex === slur.depth)?.end ?? null
-                : nextCrossBarNotes.find((note) => note.slurEnd) ?? null
+                : getJianpuTieSegments(nextCrossBarNotes, true).find(segment => segment.type === 'incoming')?.end ?? null
               : null;
-            const crossBarNextEnd = resolveSlurAnchor(markedCrossBarNextEnd, nextCrossBarNotes);
+            const crossBarNextEnd = resolveSlurAnchor(markedCrossBarNextEnd, nextCrossBarNotes, nextBeatUnits);
             const laneWidth = containerWidth ?? totalWidthUnits;
             const crossBarGap = compact ? 18 : 20;
             const slurAnchorXBias = compact ? 0 : renderMode === 'editor' ? 0 : -1.2;
@@ -1330,4 +1303,10 @@ const Jianpu: React.FC<JianpuProps> = ({
   );
 };
 
-export default Jianpu;
+const MemoizedJianpu = React.memo(Jianpu);
+
+export default function JianpuMeasure({ onTokenClick, onNoteClick, ...props }: JianpuProps) {
+  const selectPosition = useStableNotationEvent(onTokenClick);
+  const selectNote = useStableNotationEvent(onNoteClick);
+  return <MemoizedJianpu {...props} onTokenClick={selectPosition} onNoteClick={selectNote} />;
+}

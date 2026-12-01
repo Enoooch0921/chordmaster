@@ -3,6 +3,20 @@ import { describe, expect, it, vi } from 'vitest';
 import RhythmNotation from './RhythmNotation';
 
 describe('RhythmNotation', () => {
+  it('draws across the barline only for contiguous playable endpoints, including wrapped rows', () => {
+    const { container, rerender } = render(<RhythmNotation notation="w~" timeSignature="4/4" nextNotationForCrossBar="q" compact />);
+    const ties = () => container.querySelectorAll('[data-rhythm-tie]').length;
+    expect(ties()).toBe(1);
+    rerender(<RhythmNotation notation="w~" timeSignature="4/4" nextNotationForCrossBar="qr q" compact />);
+    expect(ties()).toBe(0);
+    rerender(<RhythmNotation notation="q~ qr h" timeSignature="4/4" nextNotationForCrossBar="q" compact />);
+    expect(ties()).toBe(0);
+    rerender(<RhythmNotation notation="qr q" timeSignature="4/4" tieFromPrevious compact />);
+    expect(ties()).toBe(0);
+    rerender(<RhythmNotation notation="w~" timeSignature="4/4" continuesOnNextLine compact />);
+    expect(ties()).toBe(1);
+  });
+
   it('can clear and restore crosshead notation without changing hook order or losing layout width', async () => {
     vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(240);
     const { container, rerender } = render(<RhythmNotation notation="" timeSignature="4/4" compact />);
@@ -227,6 +241,9 @@ describe('RhythmNotation', () => {
     expect(container.querySelector('[data-preview-notation-cursor-beat]')).toHaveStyle({ left: '0%', width: '25%' });
     expect(caret()).toHaveClass('notation-note-pointer');
     expect(container.querySelector('[data-rhythm-selected-note-highlight]')).toBeNull();
+    expect(container.querySelector('[data-rhythm-overlay]')).toHaveClass('pointer-events-none');
+    expect(getByRole('button', { name: 'Select rhythm note 3' })).toHaveClass('pointer-events-auto');
+    expect(getByRole('button', { name: 'Insert rhythm note at position 1' })).toHaveClass('pointer-events-auto');
     fireEvent.click(getByRole('button', { name: 'Select rhythm note 3' }));
     expect(onInsertSelect).toHaveBeenCalledWith(10, expect.anything());
     rerender(<RhythmNotation {...props} selectedInsertIndex={10} />);
@@ -254,6 +271,19 @@ it('shows a triplet marker even when its group is incomplete, without joining no
   expect(container.querySelector('[data-rhythm-incomplete-triplet]')).toBeNull();
   expect(container.querySelectorAll('[data-rhythm-primary-beam]')).toHaveLength(1);
   expect(container.querySelectorAll('[data-rhythm-beamed-symbol]')).toHaveLength(2);
+});
+
+it('keeps the barline insertion target beyond the last notehead of a full bar', () => {
+  const change = vi.fn();
+  const { getByRole } = render(<RhythmNotation notation="h e s s q" timeSignature="4/4" compact onInsertSelect={change} />);
+  const lastNote = getByRole('button', {name: 'Select rhythm note 5'});
+  const end = getByRole('button', {name: 'Insert rhythm note at position 6'});
+  expect(lastNote).toHaveStyle({left: '75%', width: '25%'});
+  expect(end).toHaveStyle({left: '93.75%', width: '6.25%', zIndex: '4'});
+  fireEvent.click(lastNote);
+  expect(change).toHaveBeenLastCalledWith(12, expect.anything());
+  fireEvent.click(end);
+  expect(change).toHaveBeenLastCalledWith(16, expect.anything());
 });
 
 it('restores the selected rhythm event frame when returning from another input mode', () => {

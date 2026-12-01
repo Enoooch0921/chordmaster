@@ -6,6 +6,36 @@ import { useUiMotion } from './useUiMotion';
 import { UI_DRAWER_EASE } from '../lib/uiMotion';
 import { findPreviewAnchor } from '../lib/previewAnchor';
 
+/** Reserve half of the visible phone screen for the score, below the app toolbar. */
+export function usePhoneScoreViewport(active: boolean, previewRef: RefObject<HTMLDivElement | null>) {
+  useLayoutEffect(() => {
+    const chart = previewRef.current;
+    if (!active || !chart) return;
+    const root = document.documentElement.style;
+    const viewport = window.visualViewport;
+    const measure = () => {
+      const visibleHeight = viewport?.height || window.innerHeight;
+      const top = Math.max(0, chart.getBoundingClientRect().top - (viewport?.offsetTop ?? 0));
+      root.setProperty('--phone-score-top', Math.ceil(top) + 'px');
+      root.setProperty('--phone-score-half-viewport', Math.floor(visibleHeight / 2) + 'px');
+    };
+    measure();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    observer?.observe(chart);
+    window.addEventListener('resize', measure);
+    viewport?.addEventListener('resize', measure);
+    viewport?.addEventListener('scroll', measure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', measure);
+      viewport?.removeEventListener('resize', measure);
+      viewport?.removeEventListener('scroll', measure);
+      root.removeProperty('--phone-score-top');
+      root.removeProperty('--phone-score-half-viewport');
+    };
+  }, [active, previewRef]);
+}
+
 /** Keep pinned controls in bounds; scrollable keys never reserve their full scroll height. */
 export function getKeyboardRestingRect(panel: HTMLElement) {
   const rect = panel.getBoundingClientRect();

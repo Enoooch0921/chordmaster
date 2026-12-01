@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Setlist, StoredSong } from '../types';
-import { adoptChartEditTimes, getChartEditedAt, getSetlistChartEditedAt, stampChartEdits } from './chartRevision';
+import { adoptChartEditTimes, getChartEditedAt, getSetlistChartEditedAt, sameScoreContent, stampChartEdits } from './chartRevision';
 import { historySignature } from './workspaceHistory';
 
 const song: StoredSong = { id: 'song', title: '常常喜樂', originalKey: 'C', currentKey: 'C', updatedAt: 100,
@@ -8,6 +8,25 @@ const song: StoredSong = { id: 'song', title: '常常喜樂', originalKey: 'C', 
 const list: Setlist = { id: 'list', name: '主日', displayMode: 'chord-movable-key', createdAt: 1, updatedAt: 200,
   songs: [{ id: 'entry', songId: song.id, setlistId: 'list', songData: song, order: 0, sectionOrder: ['verse'] }] };
 const saved = () => JSON.parse(JSON.stringify({ songs: [song], setlists: [list] })) as { songs: StoredSong[]; setlists: Setlist[] };
+
+describe('preview score content comparison', () => {
+  it('ignores record dates and missing optional fields in independently loaded scores', () => {
+    const other = structuredClone(song);
+    other.updatedAt++;
+    other.sections[0].bars[0].riff = undefined;
+    expect(sameScoreContent(song, other)).toBe(true);
+    expect(sameScoreContent(other, song)).toBe(true);
+  });
+
+  it('detects changes to nested notes, bar identities and otherwise missing properties', () => {
+    for (const patch of [{ riff: '1 | 2' }, { id: 'new-bar' }, { chords: ['D'] }]) {
+      const other = structuredClone(song);
+      Object.assign(other.sections[0].bars[0], patch);
+      expect(sameScoreContent(song, other)).toBe(false);
+      expect(sameScoreContent(other, song)).toBe(false);
+    }
+  });
+});
 
 describe('saved score edit dates', () => {
   it('retains dates for viewing, re-saving, and setlist metadata/key/order changes', () => {
