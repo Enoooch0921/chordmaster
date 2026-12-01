@@ -4,6 +4,7 @@
  */
 
 import { Key } from '../types';
+import { TRAILING_CHORD_MODIFIERS } from './chordModifiers';
 
 const NOTES_SHARP = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 const NOTES_FLAT = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
@@ -231,17 +232,24 @@ export function getParenthesizedChordInner(chord: string): string | null {
   return depth === 0 ? inner : null;
 }
 
+function parenthesizedChordWithModifiers(chord: string) {
+  if (!chord.startsWith('(')) return null;
+  const suffix = chord.match(TRAILING_CHORD_MODIFIERS)?.[0] ?? '';
+  const inner = getParenthesizedChordInner(chord.slice(0, chord.length - suffix.length));
+  return inner ? { inner, suffix } : null;
+}
+
 /** Accept the manual half-diminished shorthand without rewriting other qualities. */
 export function normalizeChordQualityAliases(chord: string): string {
-  return chord.replace(/^(\(?)([A-Ga-g][#b]?|[#b]?[1-7][#b]?)m7-5(?=$|[\/)<>^~])/, '$1$2m7b5');
+  return chord.replace(/^(\(?)([A-Ga-g][#b]?|[#b]?[1-7][#b]?)m7-5(?=$|[\/)<>‹^~])/, '$1$2m7b5');
 }
 
 export function normalizeChordEnharmonic(chord: string): string {
   if (!chord || chord === '%' || chord === '/') {
     return chord;
   }
-  const parenthesized = getParenthesizedChordInner(chord);
-  if (parenthesized) return `(${normalizeChordEnharmonic(parenthesized)})`;
+  const parenthesized = parenthesizedChordWithModifiers(chord);
+  if (parenthesized) return `(${normalizeChordEnharmonic(parenthesized.inner)})${parenthesized.suffix}`;
 
   if (chord.includes('/')) {
     const [base, bass] = chord.split('/');
@@ -393,8 +401,8 @@ function transposeRootPreservingDegree(
 
 export function transposeChord(chord: string, offset: number, targetKey?: Key, isBass: boolean = false, sourceKey?: Key): string {
   if (!chord || chord === '%' || chord === '/') return chord;
-  const parenthesized = getParenthesizedChordInner(chord);
-  if (parenthesized) return `(${transposeChord(parenthesized, offset, targetKey, isBass, sourceKey)})`;
+  const parenthesized = parenthesizedChordWithModifiers(chord);
+  if (parenthesized) return `(${transposeChord(parenthesized.inner, offset, targetKey, isBass, sourceKey)})${parenthesized.suffix}`;
   const normalizedOffset = ((offset % 12) + 12) % 12;
   if (normalizedOffset === 0 && !targetKey) {
     return normalizeChordEnharmonic(chord);
@@ -590,8 +598,8 @@ export function getSectionColor(title: string, useColors: boolean = true) {
 
 export function getNashvilleNumber(chord: string, key: Key, isBass: boolean = false): string {
   if (!chord || chord === '%' || chord === '/') return chord;
-  const parenthesized = getParenthesizedChordInner(chord);
-  if (parenthesized) return `(${getNashvilleNumber(parenthesized, key, isBass)})`;
+  const parenthesized = parenthesizedChordWithModifiers(chord);
+  if (parenthesized) return `(${getNashvilleNumber(parenthesized.inner, key, isBass)})${parenthesized.suffix}`;
 
   // Handle slash chords like E/G#
   if (chord.includes('/')) {
@@ -629,8 +637,8 @@ export function getNashvilleNumber(chord: string, key: Key, isBass: boolean = fa
 
 export function parseNashvilleToChord(input: string, key: Key): string {
   if (!input || input === '%' || input === '/') return input;
-  const parenthesized = getParenthesizedChordInner(input);
-  if (parenthesized) return `(${parseNashvilleToChord(parenthesized, key)})`;
+  const parenthesized = parenthesizedChordWithModifiers(input);
+  if (parenthesized) return `(${parseNashvilleToChord(parenthesized.inner, key)})${parenthesized.suffix}`;
 
   // Handle slash chords
   if (input.includes('/')) {
@@ -692,8 +700,8 @@ export function parseNashvilleToChord(input: string, key: Key): string {
 export function isNashville(chord: string): boolean {
   if (!chord || chord === '%' || chord === '/') return false;
   const trimmed = chord.trim();
-  const parenthesized = getParenthesizedChordInner(trimmed);
-  if (parenthesized) return isNashville(parenthesized);
+  const parenthesized = parenthesizedChordWithModifiers(trimmed);
+  if (parenthesized) return isNashville(parenthesized.inner);
   return /^([b#]?)([1-7])([#b]?)/.test(trimmed) || /^\/([b#]?)([1-7])([#b]?)/.test(trimmed);
 }
 

@@ -3,6 +3,7 @@ import type { Bar, ChordSubdivision, Key } from '../types';
 import { getChordDisplaySlotEntries, getChordDisplaySlotOwnership } from './chordSlots';
 import { canOffsetChord, getChordBeatOffset, normalizeChordBeatOffset, chordBeatPositionLabel } from './chordBeatOffsets';
 import { isNashville, transposeChord } from './musicUtils';
+import { CHORD_TIMING_ARROW } from './chordModifiers';
 
 export function normalizeChordSubdivisions(value: unknown): ChordSubdivision[] | undefined {
   if (!Array.isArray(value)) return undefined;
@@ -13,7 +14,7 @@ export function normalizeChordSubdivisions(value: unknown): ChordSubdivision[] |
     const offset = normalizeChordBeatOffset(entry.offset);
     const chord = typeof entry.chord === 'string' ? entry.chord.trim() : '';
     const eighthRest = chord === '0_' && offset === 0.5;
-    if (!Number.isInteger(entry.beat) || entry.beat < 0 || entry.beat >= 32 || !offset || (!eighthRest && !canOffsetChord(chord)) || /[<>\s]/.test(chord)) continue;
+    if (!Number.isInteger(entry.beat) || entry.beat < 0 || entry.beat >= 32 || !offset || (!eighthRest && !canOffsetChord(chord)) || CHORD_TIMING_ARROW.test(chord) || /\s/.test(chord)) continue;
     const position = entry.beat + offset;
     if (seen.has(position)) continue;
     seen.add(position);
@@ -80,7 +81,7 @@ export function splitDirectChordRun(value: string, includeSingle = false): strin
     while (rest) {
       // Partial words support live typing of add/dim/maj without corrupting roots.
       const word = rest.match(/^(maj|min|dim|aug|add|sus|ma$|mi$|di$|au$|ad$|su$)/i);
-      const token = word ?? rest.match(/^(?:m|M|[0-9]+|[#b][0-9]+|[()+°øΔ△^~><-])/);
+      const token = word ?? rest.match(/^(?:m|M|[0-9]+|[#b][0-9]+|[()+°øΔ△^~><‹-])/);
       if (!token) break;
       quality += word ? token[0].toLowerCase() : token[0];
       rest = rest.slice(token[0].length);

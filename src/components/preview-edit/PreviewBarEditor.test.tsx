@@ -10,6 +10,7 @@ import PreviewBarEditor from './PreviewBarEditor';
 import { PREVIEW_KEYBOARD_SCALE_KEY } from '../../hooks/usePreviewKeyboardScale';
 import { PICKUP_EDITOR_BAR_ID, PICKUP_EDITOR_SECTION_ID } from '../../utils/pickupUtils';
 import { normalizeSongBars } from '../../lib/workspace';
+import { QUARTER_BEAT_PUSH } from '../../utils/chordModifiers';
 
 const song: Song = {
   title: 'Test song',
@@ -358,6 +359,44 @@ describe('PreviewBarEditor', () => {
     fireEvent.change(screen.getByRole('combobox',{name:'追加和弦 1 拍位'}),{target:{value:'1.75'}});
     expect(onApplyDraft.mock.calls.at(-1)?.[0].sections[0].bars[0].chordSubdivisions[0]).toEqual({beat:1,offset:.75,chord:'G/B'});
     fireEvent.click(screen.getByRole('button',{name:'移除追加和弦 1'}));expect(onApplyDraft.mock.calls.at(-1)?.[0].sections[0].bars[0].chordSubdivisions).toBeUndefined();
+  });
+
+  it.each(['desktop', 'phone'] as const)('chooses the quarter-beat arrow on written beat 2 on %s', deviceLayout => {
+    const source: Song = { ...song, chordTimingVersion: 2, sections: [{ ...song.sections[0], bars: [
+      { ...song.sections[0].bars[0], chords: ['Dsus4', 'D<^', '', ''] }
+    ] }] };
+    const session = createPreviewEditSession({ song: source, target: { ...target, rawChordIndex: 1 }, inputMode: 'letters' });
+    const { onApplyDraft, rerenderSession } = renderEditor({ session, deviceLayout });
+    fireEvent.click(screen.getByRole('button', { name: '選擇演奏記號' }));
+    const quarterPush = screen.getByRole('button', { name: '提前 ¼ 拍', pressed: false });
+    expect(quarterPush.querySelector('svg text')).toHaveTextContent('¼');
+    fireEvent.click(quarterPush);
+    const draftSong = normalizeSongBars(JSON.parse(JSON.stringify(onApplyDraft.mock.lastCall![0])));
+    expect(draftSong.sections[0].bars[0].chords).toEqual(['Dsus4', `D^${QUARTER_BEAT_PUSH}`, '', '']);
+    expect(draftSong.sections[0].bars[0].chordSubdivisions).toBeUndefined();
+    rerenderSession({ ...session, draftSong });
+
+    expect(quarterPush).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: '搶拍' })).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(screen.getByRole('button', { name: '拖拍' }));
+    const pulled = onApplyDraft.mock.lastCall![0] as Song;
+    expect(pulled.sections[0].bars[0].chords).toEqual(['Dsus4', 'D^>', '', '']);
+    rerenderSession({ ...session, draftSong: pulled });
+    fireEvent.click(quarterPush);
+    rerenderSession({ ...session, draftSong: onApplyDraft.mock.lastCall![0] });
+    fireEvent.click(quarterPush);
+    expect(onApplyDraft.mock.lastCall![0].sections[0].bars[0].chords).toEqual(['Dsus4', 'D^', '', '']);
+  });
+
+  it('replaces a legacy arrow inside parentheses without dropping the accent', () => {
+    const source: Song = { ...song, chordTimingVersion: 2, sections: [{ ...song.sections[0], bars: [
+      { ...song.sections[0].bars[0], chords: ['Dsus4', '(D<^)', '', ''] }
+    ] }] };
+    const session = createPreviewEditSession({ song: source, target: { ...target, rawChordIndex: 1 } });
+    const { onApplyDraft } = renderEditor({ session });
+    fireEvent.click(screen.getByRole('button', { name: '選擇演奏記號' }));
+    fireEvent.click(screen.getByRole('button', { name: '提前 ¼ 拍' }));
+    expect(onApplyDraft.mock.lastCall![0].sections[0].bars[0].chords).toEqual(['Dsus4', `(D^)${QUARTER_BEAT_PUSH}`, '', '']);
   });
 
   it.each(['desktop', 'phone'] as const)('edits precise chord timing on %s without changing the chord or its color', deviceLayout => {

@@ -1,8 +1,9 @@
 import type { Song } from '../types';
+import { TRAILING_CHORD_MODIFIERS } from '../utils/chordModifiers';
 
 export const CURRENT_CHORD_TIMING_VERSION = 2 as const;
 
-const migrateSuffix = (chord: string) => chord.replace(/[<>^~]+$/, (suffix) => (
+const migrateSuffix = (chord: string) => chord.replace(TRAILING_CHORD_MODIFIERS, (suffix) => (
   suffix.replace(/[<>]/g, (marker) => marker === '<' ? '>' : '<')
 ));
 

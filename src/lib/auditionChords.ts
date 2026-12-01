@@ -1,5 +1,6 @@
 import type { Key } from '../types';
 import { getParenthesizedChordInner, isNashville, normalizeChordQualityAliases } from '../utils/musicUtils';
+import { TRAILING_CHORD_MODIFIERS } from '../utils/chordModifiers';
 import { convertStoredChordToDisplayedChord } from './songEditing';
 
 // Each entry describes the tones above the root. Extensions keep their upper register.
@@ -26,9 +27,9 @@ function pitchClass(note: string) {
 
 export type Harmony = { notes: number[] } | { issue: 'key' | 'unsupported'; token: string };
 export function resolveAuditionChord(token: string, storedKey: Key, concertKey: Key, unknownKey: boolean): Harmony {
-  const cleaned = token.trim().replace(/[<>^~]+$/, '');
+  const cleaned = token.trim().replace(TRAILING_CHORD_MODIFIERS, '');
   const inner = getParenthesizedChordInner(cleaned) ?? cleaned;
-  const normalized = normalizeChordQualityAliases(inner.replace(/[<>^~]+$/, '').replace(/\s*\/\s*/g, '/'))
+  const normalized = normalizeChordQualityAliases(inner.replace(TRAILING_CHORD_MODIFIERS, '').replace(/\s*\/\s*/g, '/'))
     .replaceAll('♭', 'b').replaceAll('♯', '#');
   // A standalone slash bass changes the left hand under the preceding harmony.
   if (/^\/(?:[A-G][#b]?|[#b]?[1-7][#b]?)$/.test(normalized)) {

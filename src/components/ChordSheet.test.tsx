@@ -241,6 +241,21 @@ describe('ChordSheet preview input caret', () => {
     expect(arrowheads()).toEqual(['M25 7l3 3-3 3', 'M7 7l-3 3 3 3']);
   });
 
+  it.each([false, true])('prints the quarter-beat arrow on beat 2 after a save and key change, Nashville = %s', showNashvilleNumbers => {
+    const source: Song = {
+      ...song, originalKey: 'D', currentKey: 'D', chordTimingVersion: 2, showNashvilleNumbers,
+      sections: [{ ...song.sections[0], bars: [{ chords: ['Dsus4', '(D/F#)‹', '', ''] }] }]
+    };
+    const saved = normalizeSongBars(JSON.parse(JSON.stringify(source)));
+    const { container } = render(<ChordSheet song={saved} language="zh" currentKey="E" />);
+    const quarterPush = container.querySelector('[data-chord-marker="quarter-push"]')!;
+    expect(quarterPush.querySelector('svg text')).toHaveTextContent('¼');
+    expect(quarterPush.closest('[data-chord-event-position]')).toHaveAttribute('data-chord-event-position', '2');
+    expect(quarterPush.closest('[data-aligned-chord-content]')).toHaveAttribute('data-chord-beat-anchor', '0.375');
+    expect(quarterPush.closest('[data-chord-event-position]')).toHaveTextContent(showNashvilleNumbers ? '1' : 'E');
+    expect(container.querySelector('[data-chord-beat-labels]')).toBeNull();
+  });
+
   it('toggles preview bar multi-selection with command or control click without opening edit', () => {
     const onElementClick = vi.fn();
     const onPreviewBarMetaClick = vi.fn();

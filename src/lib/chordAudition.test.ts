@@ -2,12 +2,25 @@ import { expect, it } from 'vitest';
 import type { Song, Bar } from '../types';
 import { auditionBeats, buildChordAudition } from './chordAudition';
 import { resolveAuditionChord } from './auditionChords';
+import { QUARTER_BEAT_PUSH } from '../utils/chordModifiers';
 
 const score = (bars: Bar[], extra?: Partial<Song>): Song => ({
   title: '', originalKey: 'C', currentKey: 'C', timeSignature: '4/4', tempo: 120,
   sections: [{ id: 'v', title: 'Verse', bars: bars.map((bar, i) => ({ id: String(i), ...bar })) }], ...extra,
 });
 const target = { sectionId: 'v', barId: '0', slotIndex: 0 };
+it('plays a quarter-beat push at 1a without moving the second written beat', () => {
+  const source = score([{ chords: ['Dsus4', `D${QUARTER_BEAT_PUSH}`, '', ''] }], { originalKey: 'D', currentKey: 'D' });
+  const plan = buildChordAudition(source, target, 'bar');
+  expect(plan.sounds.map(sound => [sound.start, sound.end])).toEqual([[0, .375], [.375, 2]]);
+  expect([...auditionBeats(plan.bars)].map(beat => beat.at)).toEqual([0, .5, 1, 1.5]);
+  expect(buildChordAudition(source, { ...target, slotIndex: 1 }, 'chord').sounds[0].notes).toEqual(plan.sounds[1].notes);
+});
+
+it('anticipates a quarter of a /8 beat across a barline in continuous audition', () => {
+  const source = score([{ chords: ['C'] }, { chords: [`G${QUARTER_BEAT_PUSH}`] }], { timeSignature: '6/8' });
+  expect(buildChordAudition(source, target, 'song').sounds.map(sound => sound.start)).toEqual([0, 1.4375]);
+});
 it('continues through a 2 chord with a slash bass and plays its added second in concert pitch', () => {
   const song = score([{ chords: ['Am7'] }, { chords: ['G2/B'] }, { chords: ['C'] }], { originalKey: 'G', currentKey: 'G' });
   const plan = buildChordAudition(song, target, 'song');

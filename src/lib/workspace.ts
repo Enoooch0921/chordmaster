@@ -5,6 +5,7 @@ import { normalizeUnmeteredChordLines } from '../utils/unmeteredChords';
 import { normalizeChordPassVariants } from '../utils/chordPassVariants';
 import { normalizeChordSubdivisions } from '../utils/chordSubdivisions';
 import { normalizeChordBeatOffset, canOffsetChord } from '../utils/chordBeatOffsets';
+import { CHORD_TIMING_ARROW } from '../utils/chordModifiers';
 import { normalizeRhythmVoices } from '../utils/rhythmVoices';
 import { normalizeJianpuVoices } from '../utils/jianpuVoices';
 import { migrateChordTimingArrows } from './chordTimingMigration';
@@ -146,7 +147,7 @@ const normalizeChordMarks = (value: unknown, chords: string[]) => {
     const normalizedMark = {
       color: isAnnotationColorId(mark.color) ? mark.color : undefined,
       special: mark.special === true ? true : undefined,
-      beatOffset: canOffsetChord(chords[index]) && !/[<>]/.test(chords[index]) ? normalizeChordBeatOffset(mark.beatOffset) : undefined
+      beatOffset: canOffsetChord(chords[index]) && !CHORD_TIMING_ARROW.test(chords[index]) ? normalizeChordBeatOffset(mark.beatOffset) : undefined
     };
 
     if (normalizedMark.color || normalizedMark.special || normalizedMark.beatOffset) {

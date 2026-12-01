@@ -17,6 +17,7 @@ import { getChordPassEvents } from '../utils/chordPassVariants';
 import { getChordEvents, chordEventLabel } from '../utils/chordSubdivisions';
 import NotationAlignedChordRow from './NotationAlignedChordRow';
 import { chordBeatGroupLabels, chordBeatTrackWeights, chordBeatAnchors, chordAttackSpan } from '../utils/chordBeatLayout';
+import { CHORD_TIMING_ARROW, QUARTER_BEAT_PUSH, TRAILING_CHORD_MODIFIERS, type ChordTimingArrowMarker } from '../utils/chordModifiers';
 import { getChordBeatOffset, chordBeatPositionLabel } from '../utils/chordBeatOffsets';
 import RhythmVoiceStack from './RhythmVoiceStack';
 import { visibleRhythmVoices } from '../utils/rhythmVoices';
@@ -303,28 +304,12 @@ const FormattedChord: React.FC<FormattedChordProps> = ({
     );
   }
 
-  // Detect push/pull/accent/fermata markers
-  let marker: 'push' | 'pull' | null = null;
-  let accent = false;
-  let fermata = false;
-  let cleanChord = chordString;
-
-  // Extract modifiers from the end
-  while (cleanChord.endsWith('<') || cleanChord.endsWith('>') || cleanChord.endsWith('^') || cleanChord.endsWith('~')) {
-    if (cleanChord.endsWith('<')) {
-      marker = 'push';
-      cleanChord = cleanChord.slice(0, -1);
-    } else if (cleanChord.endsWith('>')) {
-      marker = 'pull';
-      cleanChord = cleanChord.slice(0, -1);
-    } else if (cleanChord.endsWith('^')) {
-      accent = true;
-      cleanChord = cleanChord.slice(0, -1);
-    } else if (cleanChord.endsWith('~')) {
-      fermata = true;
-      cleanChord = cleanChord.slice(0, -1);
-    }
-  }
+  const modifiers = chordString.match(TRAILING_CHORD_MODIFIERS)?.[0] ?? '';
+  const cleanChord = chordString.slice(0, chordString.length - modifiers.length);
+  const marker = modifiers.match(CHORD_TIMING_ARROW)?.[0] as ChordTimingArrowMarker | undefined;
+  const quarterPush = marker === QUARTER_BEAT_PUSH;
+  const accent = modifiers.includes('^');
+  const fermata = modifiers.includes('~');
 
   const markerWrapperClass = avoidEndingCollision
     ? compactModifier
@@ -360,22 +345,15 @@ const FormattedChord: React.FC<FormattedChordProps> = ({
           </svg>
         </div>
       )}
-      {marker === 'push' && (
+      {marker && (
         <div
           className={markerWrapperClass}
-          data-chord-marker="push"
+          data-chord-marker={quarterPush ? 'quarter-push' : marker === '<' ? 'push' : 'pull'}
           data-ending-collision-offset={avoidEndingCollision ? true : undefined}
+          role={quarterPush ? 'img' : undefined}
+          aria-label={quarterPush ? '← ¼' : undefined}
         >
-          <ChordTimingArrow marker="<" className="w-full h-full text-gray-900 overflow-visible" strokeWidth={compactModifier ? 1.75 : 1.5} />
-        </div>
-      )}
-      {marker === 'pull' && (
-        <div
-          className={markerWrapperClass}
-          data-chord-marker="pull"
-          data-ending-collision-offset={avoidEndingCollision ? true : undefined}
-        >
-          <ChordTimingArrow marker=">" className="w-full h-full text-gray-900 overflow-visible" strokeWidth={compactModifier ? 1.75 : 1.5} />
+          <ChordTimingArrow marker={marker} className="w-full h-full text-gray-900 overflow-visible" strokeWidth={compactModifier ? 1.75 : 1.5} />
         </div>
       )}
     </>

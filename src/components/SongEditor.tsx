@@ -10,6 +10,8 @@ import ChordSubdivisionsEditor from './ChordSubdivisionsEditor';
 import { reconcileChordSubdivisions, transposeChordSubdivisions } from '../utils/chordSubdivisions';
 import ChordBeatOffsetPicker from './ChordBeatOffsetPicker';
 import { canOffsetChord, getChordBeatOffset, setRawChordBeatOffset } from '../utils/chordBeatOffsets';
+import { QUARTER_BEAT_PUSH, toggleChordModifier } from '../utils/chordModifiers';
+import { movableHarmony } from '../lib/chordTimingReview';
 import RhythmVoicesEditor from './RhythmVoicesEditor';
 import JianpuVoicesEditor from './JianpuVoicesEditor';
 import React, { useState, useRef, useEffect, useLayoutEffect } from 'react';
@@ -5121,7 +5123,7 @@ const SongEditor: React.FC<Props> = ({
     }
   };
 
-  const applyTransformation = (type: 'sixteenth' | 'eighth' | 'dot' | 'slur' | 'clear' | 'push' | 'pull' | 'accent' | 'fermata' | 'rest' | 'rest8' | 'rest2' | 'rest1' | 'multirest') => {
+  const applyTransformation = (type: 'sixteenth' | 'eighth' | 'dot' | 'slur' | 'clear' | 'push' | 'quarter-push' | 'pull' | 'accent' | 'fermata' | 'rest' | 'rest8' | 'rest2' | 'rest1' | 'multirest') => {
     if (!selection) return;
     const { sIdx, bIdx, start, end, text, type: selectionType } = selection;
     const bar = song.sections[sIdx].bars[bIdx];
@@ -5162,63 +5164,52 @@ const SongEditor: React.FC<Props> = ({
       if (c === '%' || c === '/') return;
       c = c || '';
 
-      let hasPush = c.includes('<');
-      let hasPull = c.includes('>');
+      let timingMarks = c.match(/[<>‹]/g)?.join('') ?? '';
       let hasAccent = c.includes('^');
       let hasFermata = c.includes('~');
 
-      let clean = c.replace(/[><^~]/g, '');
+      let clean = c.replace(/[<>‹^~]/g, '');
 
-      if (type === 'push') {
-        hasPush = !hasPush;
-        hasPull = false; // mutually exclusive with pull
-      } else if (type === 'pull') {
-        hasPull = !hasPull;
-        hasPush = false; // mutually exclusive with push
+      if (type === 'push' || type === 'quarter-push' || type === 'pull') {
+        const marker = type === 'push' ? '<' : type === 'pull' ? '>' : QUARTER_BEAT_PUSH;
+        if (type === 'quarter-push' && !movableHarmony(clean)) return;
+        timingMarks = toggleChordModifier(timingMarks, marker);
       } else if (type === 'accent') {
         hasAccent = !hasAccent;
       } else if (type === 'fermata') {
         hasFermata = !hasFermata;
       } else if (type === 'rest') {
         clean = '0';
-        hasPush = false;
-        hasPull = false;
+        timingMarks = '';
         hasAccent = false;
         hasFermata = false;
       } else if (type === 'rest8') {
         clean = '0_';
-        hasPush = false;
-        hasPull = false;
+        timingMarks = '';
         hasAccent = false;
         hasFermata = false;
       } else if (type === 'rest2') {
         clean = '0h';
-        hasPush = false;
-        hasPull = false;
+        timingMarks = '';
         hasAccent = false;
         hasFermata = false;
       } else if (type === 'rest1') {
         clean = '0w';
-        hasPush = false;
-        hasPull = false;
+        timingMarks = '';
         hasAccent = false;
         hasFermata = false;
       } else if (type === 'multirest') {
         clean = '||';
-        hasPush = false;
-        hasPull = false;
+        timingMarks = '';
         hasAccent = false;
         hasFermata = false;
       } else if (type === 'clear') {
-        hasPush = false;
-        hasPull = false;
+        timingMarks = '';
         hasAccent = false;
         hasFermata = false;
       }
 
-      let transformed = clean;
-      if (hasPush) transformed += '<';
-      if (hasPull) transformed += '>';
+      let transformed = clean + timingMarks;
       if (hasAccent) transformed += '^';
       if (hasFermata) transformed += '~';
       if (type === 'rest1') {
@@ -5236,7 +5227,10 @@ const SongEditor: React.FC<Props> = ({
       const committedChords = normalizedResult.chords;
 
       const newBars = [...song.sections[sIdx].bars];
-      newBars[bIdx] = { ...bar, chords: committedChords };
+      const updatedBar = { ...bar, chords: committedChords };
+      newBars[bIdx] = timingMarks && bar.chordMarks?.[targetChordIdx]?.beatOffset
+        ? setRawChordBeatOffset(updatedBar, targetChordIdx, 0)
+        : updatedBar;
       const newSections = [...song.sections];
       newSections[sIdx] = { ...song.sections[sIdx], bars: newBars };
       notifyChange({ ...song, sections: newSections });
@@ -8777,6 +8771,19 @@ const SongEditor: React.FC<Props> = ({
                       <ChordTimingArrow marker="<" className="w-6 h-4.5" />
                     </div>
                     <span className={chordToolbarLabelClass}>{copy.editor.push}</span>
+                  </button>
+
+                  <button type="button"
+                    onClick={() => applyTransformation('quarter-push')}
+                    className={chordToolbarButtonClass}
+                    aria-label={language === 'zh' ? '提前 ¼ 拍' : 'Quarter-beat push'}
+                    aria-pressed={selection.text.includes(QUARTER_BEAT_PUSH)}
+                    title={language === 'zh' ? '提前 ¼ 拍' : 'A quarter beat early'}
+                  >
+                    <div className="w-8 h-8 bg-indigo-100 text-indigo-600 rounded-lg flex items-center justify-center group-hover:bg-indigo-600 group-hover:text-white transition-colors motion-reduce:transition-none">
+                      <ChordTimingArrow marker={QUARTER_BEAT_PUSH} className="w-6 h-4.5" />
+                    </div>
+                    <span className={chordToolbarLabelClass}>{language === 'zh' ? '提前 ¼ 拍' : '¼ early'}</span>
                   </button>
 
                   <button

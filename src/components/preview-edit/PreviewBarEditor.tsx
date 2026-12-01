@@ -33,6 +33,7 @@ import ChordBeatStrip, { canSelectOffbeat, type OffbeatMoveControls } from './Ch
 import { getChordDisplaySlotOwnership } from '../../utils/chordSlots';
 import { splitDirectChordRun } from '../../utils/chordSubdivisions';
 import { canOffsetChord, getChordBeatOffset } from '../../utils/chordBeatOffsets';
+import { CHORD_TIMING_ARROW, QUARTER_BEAT_PUSH, TRAILING_CHORD_MODIFIERS, toggleChordModifier, type ChordModifier } from '../../utils/chordModifiers';
 import NotationVoiceSelector from './NotationVoiceSelector';
 import NotationColorControls from './NotationColorControls';
 import KeyboardPopover, { KeyboardNotice } from './KeyboardPopover';
@@ -207,8 +208,8 @@ const getEndingShortcutDigit = (key: string, code: string) => {
   return /^[1-9]$/.test(key) ? key : null;
 };
 
-const trailingModifiers = (value: string) => value.match(/[<>^~]+$/)?.[0] ?? '';
-const withoutModifiers = (value: string) => value.replace(/[<>^~]+$/, '');
+const trailingModifiers = (value: string) => value.match(TRAILING_CHORD_MODIFIERS)?.[0] ?? '';
+const withoutModifiers = (value: string) => value.replace(TRAILING_CHORD_MODIFIERS, '');
 
 const parseChordParts = (value: string, mode: 'letters' | 'nashville') => {
   const modifiers = trailingModifiers(value);
@@ -612,7 +613,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
       displayedKey,
       storedKey
     });
-    if (editOffset !== undefined && editOffset !== 0 && stored && !(editingAdditional && editOffset === 0.5 && stored === '0_') && (!canOffsetChord(stored) || /[<>\s]/.test(stored))) {
+    if (editOffset !== undefined && editOffset !== 0 && stored && !(editingAdditional && editOffset === 0.5 && stored === '0_') && (!canOffsetChord(stored) || CHORD_TIMING_ARROW.test(stored) || /\s/.test(stored))) {
       setMultiRestActionError(language === 'zh' ? '請在反拍輸入和弦。' : 'Enter a chord at the offbeat.');
       return false;
     }
@@ -1118,13 +1119,9 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
     mode: chordInputMode
   }));
 
-  const toggleModifier = (modifier: '<' | '>' | '^' | '~') => {
+  const toggleModifier = (modifier: ChordModifier) => {
     const clean = withoutModifiers(displayedChord) || rootChoices[0];
-    let modifiers = trailingModifiers(displayedChord);
-    if (modifier === '<') modifiers = modifiers.replace(/>/g, '');
-    if (modifier === '>') modifiers = modifiers.replace(/</g, '');
-    modifiers = modifiers.includes(modifier) ? modifiers.replaceAll(modifier, '') : `${modifiers}${modifier}`;
-    applyDisplayedChord(`${clean}${modifiers}`);
+    applyDisplayedChord(toggleChordModifier(clean + trailingModifiers(displayedChord), modifier));
   };
 
   const applyBarText = () => {
@@ -1263,6 +1260,29 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
   const pasteKeyClass = `${utilityKeyClass} dark:!border-emerald-800 dark:!bg-emerald-950 dark:!text-emerald-200 !border-emerald-300/80 !bg-emerald-100/90 !text-emerald-800 hover:!bg-emerald-100`;
   const toolbarButtonClass = 'inline-flex shrink-0 min-h-8 min-w-8 items-center justify-center whitespace-nowrap rounded-[11px] border border-white/80 bg-white/85 px-2 text-[11px] font-semibold text-slate-700 shadow-[0_1px_3px_rgba(15,23,42,0.09)] transition-[transform,background-color,box-shadow] duration-75 hover:bg-white active:translate-y-px active:scale-[0.97] active:bg-slate-100 disabled:shadow-none disabled:opacity-35';
   const activeButtonClass = 'keyboard-key-active !border-indigo-500/70 !bg-indigo-700 !text-white !shadow-[0_1px_0_rgba(49,46,129,0.8),0_3px_8px_rgba(79,70,229,0.28)] hover:!bg-indigo-700';
+  const renderChordArticulationKeys = (compact = false) => {
+    const zh = language === 'zh';
+    const modifiers = trailingModifiers(displayedChord);
+    const choices: { modifier: ChordModifier; label: string; title?: string }[] = [
+      { modifier: '<', label: zh ? '搶拍' : 'Push', title: zh ? '提前半拍' : 'Half a beat early' },
+      { modifier: QUARTER_BEAT_PUSH, label: zh ? '提前 ¼ 拍' : 'Quarter-beat push' },
+      { modifier: '>', label: zh ? '拖拍' : 'Pull', title: zh ? '延後半拍' : 'Half a beat late' },
+      { modifier: '^', label: zh ? '重音' : 'Accent' },
+      { modifier: '~', label: zh ? '延長記號' : 'Fermata' }
+    ];
+    return choices.map(({ modifier, label, title = label }) => {
+      const pressed = modifiers.includes(modifier);
+      return <button key={modifier} type="button"
+        className={`${buttonClass} ${compact ? '!min-h-7' : '!min-h-11'} touch-manipulation px-0 motion-reduce:transition-none motion-reduce:active:translate-y-0 motion-reduce:active:scale-100 ${pressed ? activeButtonClass : ''}`}
+        disabled={modifier === QUARTER_BEAT_PUSH && (!movableHarmony(storedChord) || activeChordOffset !== 0)}
+        aria-label={label} aria-pressed={pressed} title={title}
+        onClick={() => toggleModifier(modifier)}>
+        {modifier === '^' ? <span aria-hidden="true" className="text-xl">&gt;</span>
+          : modifier === '~' ? <span aria-hidden="true" className="font-rhythm text-[22px] leading-none">ß</span>
+          : <ChordTimingArrow marker={modifier} className="h-6 w-8" strokeWidth={1.8} />}
+      </button>;
+    });
+  };
   const fieldClass = 'h-9 w-full rounded-xl border border-white/90 bg-white/95 px-3 text-sm font-semibold text-slate-800 shadow-inner outline-none transition focus:border-indigo-400 focus:ring-2 focus:ring-indigo-200/70';
 
   const dragGrip = deviceLayout === 'desktop' ? <button type="button"
@@ -1832,12 +1852,9 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
               )}
 
               {activePicker === 'articulation' && (
-                <div className="grid min-h-0 flex-1 grid-cols-4 gap-1.5">
-                  <div className="col-span-4">{renderChordBeatOffsetPicker()}</div>
-                  <button type="button" className={`${buttonClass} min-h-0 ${trailingModifiers(displayedChord).includes('<') ? activeButtonClass : ''}`} onClick={() => toggleModifier('<')} title={language === 'zh' ? '提前半拍' : 'Half a beat early'} aria-label={language === 'zh' ? '搶拍' : 'Push'}><ChordTimingArrow marker="<" className="h-6 w-8" strokeWidth={1.8} /></button>
-                  <button type="button" className={`${buttonClass} min-h-0 ${trailingModifiers(displayedChord).includes('>') ? activeButtonClass : ''}`} onClick={() => toggleModifier('>')} title={language === 'zh' ? '延後半拍' : 'Half a beat late'} aria-label={language === 'zh' ? '拖拍' : 'Pull'}><ChordTimingArrow marker=">" className="h-6 w-8" strokeWidth={1.8} /></button>
-                  <button type="button" className={`${buttonClass} min-h-0 text-xl ${trailingModifiers(displayedChord).includes('^') ? activeButtonClass : ''}`} onClick={() => toggleModifier('^')} aria-label={language === 'zh' ? '重音' : 'Accent'}>&gt;</button>
-                  <button type="button" className={`${buttonClass} min-h-0 ${trailingModifiers(displayedChord).includes('~') ? activeButtonClass : ''}`} onClick={() => toggleModifier('~')} aria-label={language === 'zh' ? '延長記號' : 'Fermata'}><span className="font-rhythm text-[22px] leading-none" aria-hidden="true">ß</span></button>
+                <div className="grid min-h-0 flex-1 grid-cols-5 gap-1.5">
+                  <div className="col-span-full">{renderChordBeatOffsetPicker()}</div>
+                  {renderChordArticulationKeys()}
                 </div>
               )}
 
@@ -1924,11 +1941,8 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
           </div>
 
           {renderChordBeatOffsetPicker()}
-          <div className="grid grid-cols-4 gap-1">
-            <button type="button" className={`${buttonClass} !min-h-7 ${trailingModifiers(displayedChord).includes('<') ? activeButtonClass : ''}`} onClick={() => toggleModifier('<')} title={language === 'zh' ? '提前半拍' : 'Half a beat early'} aria-label={language === 'zh' ? '搶拍' : 'Push'}><ChordTimingArrow marker="<" className="h-6 w-8" strokeWidth={1.8} /></button>
-            <button type="button" className={`${buttonClass} !min-h-7 ${trailingModifiers(displayedChord).includes('>') ? activeButtonClass : ''}`} onClick={() => toggleModifier('>')} title={language === 'zh' ? '延後半拍' : 'Half a beat late'} aria-label={language === 'zh' ? '拖拍' : 'Pull'}><ChordTimingArrow marker=">" className="h-6 w-8" strokeWidth={1.8} /></button>
-            <button type="button" className={`${buttonClass} !min-h-7 text-xl ${trailingModifiers(displayedChord).includes('^') ? activeButtonClass : ''}`} onClick={() => toggleModifier('^')} aria-label={language === 'zh' ? '重音' : 'Accent'}>&gt;</button>
-            <button type="button" className={`${buttonClass} !min-h-7 ${trailingModifiers(displayedChord).includes('~') ? activeButtonClass : ''}`} onClick={() => toggleModifier('~')} aria-label={language === 'zh' ? '延長記號' : 'Fermata'}><span className="font-rhythm text-[22px] leading-none" aria-hidden="true">ß</span></button>
+          <div className="grid grid-cols-5 gap-1">
+            {renderChordArticulationKeys(true)}
           </div>
 
           <div className="grid grid-cols-9 gap-1">

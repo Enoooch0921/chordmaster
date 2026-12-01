@@ -3,6 +3,7 @@ import { canCloseBar } from '../utils/closedBar';
 import { transposeChordPassVariants } from '../utils/chordPassVariants';
 import { reconcileChordSubdivisions, transposeChordSubdivisions } from '../utils/chordSubdivisions';
 import { canOffsetChord, getChordBeatOffset, setRawChordBeatOffset } from '../utils/chordBeatOffsets';
+import { CHORD_TIMING_ARROW } from '../utils/chordModifiers';
 /**
  * Pure immutable commands shared by the legacy editor and preview-first editor.
  * Long-lived edit targets use section/bar ids; array indexes never leave this
@@ -420,7 +421,7 @@ const remapChordMarksByBeat = (
     const nextEntry = nextEntries[slotIndex];
     if (mark && nextEntry) {
       const nextMark = { ...mark };
-      if (!canOffsetChord(nextEntry.chord) || /[<>]/.test(nextEntry.chord)) delete nextMark.beatOffset;
+      if (!canOffsetChord(nextEntry.chord) || CHORD_TIMING_ARROW.test(nextEntry.chord)) delete nextMark.beatOffset;
       if (Object.values(nextMark).some(value => value !== undefined && value !== false)) nextMarks[nextEntry.rawIndex] = nextMark;
     }
   });

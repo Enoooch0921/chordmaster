@@ -1,5 +1,6 @@
 import type { Bar, ChordMark, Song } from '../types';
 import { canOffsetChord, getChordBeatOffset, normalizeChordBeatOffset } from '../utils/chordBeatOffsets';
+import { CHORD_TIMING_ARROW } from '../utils/chordModifiers';
 import { getChordDisplaySlotEntries, getChordDisplaySlotOwnership } from '../utils/chordSlots';
 import { hasUnmeteredChords } from '../utils/unmeteredChords';
 import { findSongBar, getBeatCount, updateBarById, getSongKeyStates, getSongTimeSignatureStates, type SongBarIdentity } from './songEditing';
@@ -128,7 +129,7 @@ const isValidOffset = (value: number): value is ChordBeatOffsetValue =>
   value === 0 || value === 0.25 || value === 0.5 || value === 0.75;
 
 const canHoldOffset = (chord: string, offset: ChordBeatOffsetValue) =>
-  offset === 0 || (canOffsetChord(chord) && !/[<>]/.test(chord));
+  offset === 0 || (canOffsetChord(chord) && !CHORD_TIMING_ARROW.test(chord));
 
 const hasVisualMark = (mark?: ChordMark) => Boolean(mark?.color || mark?.special);
 

@@ -3,6 +3,7 @@ import { layoutJianpuBeats } from './jianpuEditing';
 import { getJianpuGraceNotes, jianpuMidi } from '../utils/jianpuUtils';
 import { getPickupDisplay, PICKUP_EDITOR_BAR_ID, PICKUP_EDITOR_SECTION_ID } from '../utils/pickupUtils';
 import { getParenthesizedChordInner } from '../utils/musicUtils';
+import { CHORD_TIMING_ARROW, QUARTER_BEAT_PUSH, TRAILING_CHORD_MODIFIERS } from '../utils/chordModifiers';
 import { getChordEvents } from '../utils/chordSubdivisions';
 import { isClosedBar } from '../utils/closedBar';
 import { getSongTempoStates } from '../utils/tempoEvents';
@@ -67,11 +68,12 @@ export function* auditionBeats(bars: AuditionBar[]) {
 type Attack = { position: number; written: number; harmony: Harmony };
 type TimedAttack = { at: number; harmony: Harmony };
 
-function halfBeatShift(token: string) {
-  const suffix = (value: string) => value.match(/[<>^~]+$/)?.[0] ?? '';
+function chordTimingShift(token: string) {
+  const suffix = (value: string) => value.match(TRAILING_CHORD_MODIFIERS)?.[0] ?? '';
   const outer = suffix(token);
   const inner = getParenthesizedChordInner(token.slice(0, token.length - outer.length));
-  const arrow = (outer + suffix(inner ?? '')).match(/[<>]/)?.[0];
+  const arrow = (outer + suffix(inner ?? '')).match(CHORD_TIMING_ARROW)?.[0];
+  if (arrow === QUARTER_BEAT_PUSH) return -0.25;
   return arrow === '<' ? -0.5 : arrow === '>' ? 0.5 : 0;
 }
 
@@ -282,7 +284,7 @@ function buildLinearAudition(song: Song, target: AuditionTarget, scope: Exclude<
             harmony = { notes: [...harmony.notes, ...preceding.notes.slice(1)] };
           }
           const written = event.beat + event.offset;
-          attacks.push({ written, position: written + halfBeatShift(token), harmony });
+          attacks.push({ written, position: written + chordTimingShift(token), harmony });
           preceding = harmony;
         }
         // A blank measure sustains the preceding harmony. Only a written rest releases it.

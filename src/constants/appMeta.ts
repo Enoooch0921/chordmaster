@@ -94,6 +94,14 @@ const localizedMeta: Record<AppLanguage, {
     changelogEntries: [
       {
         version: APP_VERSION,
+        date: '2026-12-01',
+        title: 'Quarter-beat push arrow',
+        bullets: [
+          'Choose the quarter-beat push in Articulation. A D written on beat 2 stays there in the chart and sounds on 1a during bar playback.'
+        ]
+      },
+      {
+        version: '0.12.78',
         date: '2026-11-29',
         title: 'Offline drafts and reconnecting',
         bullets: [
@@ -1487,6 +1495,14 @@ const localizedMeta: Record<AppLanguage, {
     changelogEntries: [
       {
         version: APP_VERSION,
+        date: '2026-12-01',
+        title: '提前 ¼ 拍箭頭',
+        bullets: [
+          '在演奏記號選擇「提前 ¼ 拍」。D 寫在第 2 拍，整小節試聽會在 1a 換成 D。'
+        ]
+      },
+      {
+        version: '0.12.78',
         date: '2026-11-29',
         title: '離線草稿與重連權限',
         bullets: [
