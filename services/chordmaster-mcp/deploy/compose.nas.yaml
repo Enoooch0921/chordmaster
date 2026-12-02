@@ -1,0 +1,75 @@
+services:
+  chordmaster-mcp:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - mcp-state:/state
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  chordmaster-auth:
+    image: supabase/gotrue:v2.196.0
+    # `auth` starts with migrations. The existing instance owns its schema.
+    command: ["auth", "serve"]
+    restart: unless-stopped
+    env_file: .auth.env
+    environment:
+      GOTRUE_API_HOST: 0.0.0.0
+      GOTRUE_API_PORT: "9999"
+      GOTRUE_DB_DRIVER: postgres
+      GOTRUE_DB_MAX_POOL_SIZE: "8"
+      GOTRUE_DISABLE_SIGNUP: "true"
+      GOTRUE_EXTERNAL_GOOGLE_ENABLED: "true"
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: "false"
+      GOTRUE_EXTERNAL_PHONE_ENABLED: "false"
+      GOTRUE_EXTERNAL_ANONYMOUS_USERS_ENABLED: "false"
+      GOTRUE_JWT_ADMIN_ROLES: service_role
+      GOTRUE_JWT_AUD: authenticated
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+      GOTRUE_JWT_EXP: "3600"
+      GOTRUE_LOG_LEVEL: error
+    networks:
+      - default
+      - chordmaster-db
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  mcp-ingress:
+    image: nginx:1.28-alpine
+    restart: unless-stopped
+    env_file: .ingress.env
+    environment:
+      NGINX_ENVSUBST_FILTER: ^MCP_(PUBLIC_HOST|INGRESS_ORIGIN_KEY)$$
+    ports:
+      - "127.0.0.1:16309:8080"
+    volumes:
+      - ./deploy/ingress.conf.template:/etc/nginx/templates/default.conf.template:ro
+    networks:
+      - default
+      - chordmaster-db
+    read_only: true
+    tmpfs:
+      - /etc/nginx/conf.d
+      - /var/cache/nginx
+      - /run
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  mcp-state:
+
+networks:
+  chordmaster-db:
+    external: true
+    name: replace-with-existing-supabase-network

@@ -1,0 +1,72 @@
+import type { Song } from '../types';
+import { supabase } from './supabase';
+
+export type AiProposalStatus = 'pending' | 'confirmed' | 'cancelled' | 'expired';
+export interface AiEntryPreview {
+  entry_id: string;
+  title: string;
+  key: string | null;
+  bpm?: number | null;
+}
+
+export interface AiProposalSummary {
+  title: string;
+  created_at: string;
+  kind: 'import_score' | 'edit_setlist' | 'create_setlist' | 'edit_project' | 'create_project';
+  id: string;
+  status: AiProposalStatus;
+  expires_at: string;
+  receipt: null | { resource_type: 'song' | 'setlist' | 'project'; resource_id: string; library_id: string | null };
+}
+
+export interface AiResourcePreview {
+  name: string;
+  before_name?: string | null;
+  before_archived?: boolean | null;
+  archived?: boolean;
+  library_name?: string;
+}
+
+export interface AiProjectProposal extends AiProposalSummary {
+  status: 'pending';
+  kind: 'create_project' | 'edit_project';
+  preview: AiResourcePreview;
+}
+
+export interface AiSetlistProposal extends AiProposalSummary {
+  status: 'pending';
+  kind: 'edit_setlist' | 'create_setlist';
+  preview: AiResourcePreview & { before_project?: string | null; project?: string | null; before: AiEntryPreview[]; after: AiEntryPreview[] };
+}
+
+export interface AiScoreProposal extends AiProposalSummary {
+  status: 'pending';
+  kind: 'import_score';
+  preview: { library_name: string; library_kind?: 'team' | 'personal';
+    source?: { kind: 'paper' | 'audio' | 'youtube'; youtube_video_id?: string; start_seconds?: number; end_seconds?: number };
+    title: string; score: Song; questions: string[]; duplicates: { id: string; title: string }[] };
+}
+
+export type AiPendingProposal = AiSetlistProposal | AiScoreProposal | AiProjectProposal;
+export type AiProposal = AiPendingProposal | (AiProposalSummary & {
+  status: Exclude<AiProposalStatus, 'pending'>;
+  preview: null;
+});
+
+async function call<T>(name: string, args: Record<string, unknown> = {}): Promise<T> {
+  if (!supabase) throw new Error('Not configured');
+  const { data, error } = await supabase.rpc(name, args);
+  if (error) throw error;
+  return data as T;
+}
+
+export const listAiProposals = () => call<AiProposalSummary[]>('mcp_list_proposals');
+export const getAiProposal = (id: string) => call<AiProposal>('mcp_get_proposal', { p_id: id });
+export const cancelAiProposal = (id: string) => call<AiProposal>('mcp_cancel', { p_id: id });
+export const reviseAiScore = (id: string, score: Song, expectedScore: Song) => call<AiProposal>('mcp_revise_score', {
+  p_id: id, p_score: score, p_expected_score: expectedScore,
+});
+export const confirmAiProposal = (proposal: AiPendingProposal) => call<AiProposal>('mcp_confirm', {
+  p_id: proposal.id,
+  ...(proposal.kind === 'import_score' ? { p_score: proposal.preview.score } : {}),
+});

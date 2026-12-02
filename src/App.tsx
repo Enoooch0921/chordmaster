@@ -94,7 +94,8 @@ import { useSetlistBarNumberPreference, useSetlistBarRowPreference, useSetlistDi
 import { useSongEditingPresence } from './hooks/useSongEditingPresence';
 import { SongEditingNotice } from './components/SongEditingNotice';
 import { writeTeamDraft, removeTeamDraft, restoreTeamDraft } from './lib/teamDrafts';
-import { setRecoverySnapshot } from './lib/recovery';
+import { downloadRecoveryData, setRecoverySnapshot } from './lib/recovery';
+import { aiReviewUrl } from './lib/aiNavigation';
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
@@ -237,7 +238,7 @@ import {
   savePendingSync
 } from './lib/workspace';
 import { isTemporaryWorkspaceFailure, isWorkspaceAccessDenied, syncWorkspaceDiff } from './lib/sync';
-import { collectWorkspaceDeletions, mergeWorkspaceByUpdatedAt } from './lib/workspaceMerge';
+import { collectWorkspaceDeletions, conflictingAiSetlist, editedSetlistRevisions, mergeWorkspaceByUpdatedAt } from './lib/workspaceMerge';
 import { applySongLibraryImport, getSongLibraryImportMode, resolveImportedSongIdentity } from './lib/songLibraryImport';
 import { hasSupabaseConfig } from './lib/supabase';
 import {
@@ -773,6 +774,7 @@ type ScopedSetlistShareStatus = SetlistShareStatus & { resourceId: string };
 type ScopedProjectShareStatus = ProjectShareStatus & { resourceId: string };
 
 const createSongId = () => crypto.randomUUID();
+const aiReviewPortalUrl = aiReviewUrl();
 const createSetlistId = () => crypto.randomUUID();
 const createSetlistSongId = () => crypto.randomUUID();
 
@@ -1001,6 +1003,8 @@ const normalizeStoredSetlist = (setlist: Partial<Setlist> & Record<string, unkno
 
   return {
     id: setlistId,
+    ...(typeof setlist.aiRevision === 'number' && Number.isSafeInteger(setlist.aiRevision) && setlist.aiRevision >= 0
+      ? { aiRevision: setlist.aiRevision } : {}),
     name: normalizeText(setlist.name, `Setlist ${index + 1}`),
     displayMode: normalizeSetlistDisplayMode(setlist.displayMode),
     createdAt: typeof setlist.createdAt === 'number' && Number.isFinite(setlist.createdAt) ? setlist.createdAt : Date.now(),
@@ -3505,6 +3509,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
           userId: authenticatedUser.id,
           libraryId: activeLibraryId ?? undefined,
           deletions: collectWorkspaceDeletions({ songs: nextSongs, setlists: nextSetlists, projects: nextProjects }, { songs: savedSongs, setlists: savedSetlists, projects: savedProjects }),
+          setlistRevisions: editedSetlistRevisions(nextSetlists, savedSetlists),
           songs: cloneSong(nextSongs),
           setlists: cloneSong(nextSetlists),
           projects: cloneSong(nextProjects),
@@ -3590,6 +3595,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
             userId: authenticatedUser.id,
             libraryId: activeLibraryId ?? undefined,
             deletions: collectWorkspaceDeletions({ songs: nextSongs, setlists: nextSetlists, projects: nextProjects }, { songs: savedSongs, setlists: savedSetlists, projects: savedProjects }),
+            setlistRevisions: editedSetlistRevisions(nextSetlists, savedSetlists),
             songs: cloneSong(nextSongs),
             setlists: cloneSong(nextSetlists),
             projects: cloneSong(nextProjects),
@@ -3946,7 +3952,8 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     const entry = setlistSongsWithSource.find(({ item }) => item.id === itemId);
     if (!entry) return;
     if (canArrangeJoinedSetlist) {
-      return saveJoinedSetlistSongSettings(entry.item.setlistId, itemId, { tempo: tempo ?? null });
+      const previous = entry.item.songData ?? entry.sourceSong;
+      return saveJoinedSetlistSongSettings(entry.item.setlistId, itemId, { tempo: tempo ?? null }, normalizeTempoBpm(previous.tempo) ?? null);
     }
     if (activePreviewEditSession?.previewIdentity === itemId) {
       applyPreviewEditDraft({ ...activePreviewEditSession.draftSong, tempo }, { mergeKey: 'tempo' });
@@ -4750,7 +4757,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     });
   };
 
-  const handleJoinedSetlistKeyChange = (listId: string, entryId: string, key: Key, suggestedCapo?: number) => {
+  const handleJoinedSetlistKeyChange = (listId: string, entryId: string, key: Key, expectedKey: Key, suggestedCapo?: number) => {
     const repository = cloudRepositoryRef.current;
     if (!repository) return;
     if (navigator.onLine === false) { toast.info(sharedWriteInterruptedMessage); return; }
@@ -4759,7 +4766,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     const release = beginCloudMutation();
     work.queue = work.queue.then(async () => {
       assertSharedWriteConnection(epoch);
-      await repository.setProjectSetlistSongKey(entryId, key);
+      await repository.setProjectSetlistSongKey(entryId, key, expectedKey);
       if (joinedHistoryWork.current === work && cloudRepositoryRef.current === repository) {
         updateJoinedSetlistSongs(listId, songs => songs.map(entry => entry.id === entryId
           ? { ...entry, overrideKey: key, ...(suggestedCapo === undefined ? {} : { personalCapoOverride: suggestedCapo }) } : entry));
@@ -4771,7 +4778,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     }).finally(release);
   };
 
-  const saveJoinedSetlistSongSettings = useStableEvent(async (listId: string, entryId: string, settings: SharedSetlistSongSettings) => {
+  const saveJoinedSetlistSongSettings = useStableEvent(async (listId: string, entryId: string, settings: SharedSetlistSongSettings, expectedTempo?: number | null) => {
     const repository = cloudRepositoryRef.current;
     if (!repository || !canArrangeJoinedSetlist || selectedSetlist?.id !== listId) {
       throw new Error(language === 'zh' ? '目前無法編輯這份共享歌單。' : 'You cannot edit this shared setlist.');
@@ -4783,7 +4790,9 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     const release = beginCloudMutation();
     const save = work.queue.then(async () => {
       assertSharedWriteConnection(epoch);
-      const songData = await repository.saveSharedSetlistSongSettings(listId, entryId, settings);
+      const songData = expectedTempo === undefined
+        ? await repository.saveSharedSetlistSongSettings(listId, entryId, settings)
+        : await repository.saveSharedSetlistSongSettings(listId, entryId, settings, expectedTempo);
       if (joinedHistoryWork.current === work && cloudRepositoryRef.current === repository) {
         updateJoinedSetlistSongs(listId, songs => songs.map(entry => entry.id === entryId ? { ...entry, songData } : entry));
       }
@@ -4806,7 +4815,8 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       'timeSignatureUnspecified', 'originalKeyUnspecified', 'shuffle', 'groove', 'showSongMap'] as const;
     const settings = Object.fromEntries(fields.filter(field => previous[field] !== next[field])
       .map(field => [field, next[field] ?? null]));
-    return saveJoinedSetlistSongSettings(selectedSetlist.id, selectedSetlistSong.id, settings);
+    return saveJoinedSetlistSongSettings(selectedSetlist.id, selectedSetlistSong.id, settings,
+      'tempo' in settings ? normalizeTempoBpm(previous.tempo) ?? null : undefined);
   });
 
   const handleSetlistSongKeyChange = (setlistSongId: string, currentKey: Key, currentCapo: number, newKey: Key) => {
@@ -4818,7 +4828,9 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     const shouldUpdateCapoForKeyChange = currentKey !== newKey && currentCapo > 0;
 
     if (canArrangeJoinedSetlist) {
-      handleJoinedSetlistKeyChange(selectedSetlist.id, setlistSongId, newKey, shouldUpdateCapoForKeyChange ? nextCapo : undefined);
+      const entry = setlistSongsWithSource.find(({ item }) => item.id === setlistSongId);
+      const expectedKey = entry?.item.overrideKey ?? entry?.item.songData?.currentKey ?? entry?.sourceSong.currentKey ?? currentKey;
+      handleJoinedSetlistKeyChange(selectedSetlist.id, setlistSongId, newKey, expectedKey, shouldUpdateCapoForKeyChange ? nextCapo : undefined);
       return;
     }
 
@@ -5198,6 +5210,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         return {
           ...cloneSong(source),
           id: newSetlistId,
+          aiRevision: undefined,
           name: copiedName,
           projectId: nextProjectId,
           archived: false,
@@ -5344,6 +5357,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     const newSetlist: Setlist = {
       ...cloneSong(target),
       id: newSetlistId,
+      aiRevision: undefined,
       name: copiedName,
       projectId: nextProjectId,
       archived: false,
@@ -8338,6 +8352,17 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         setSyncStatus('syncing');
         const remoteWorkspace = await repository.loadLibraryWorkspace(activeLibraryId);
         if (!isCurrent() || !queueUnchanged()) return;
+        const conflictingSetlist = conflictingAiSetlist(pending, remoteWorkspace);
+        if (conflictingSetlist) {
+          setSyncStatus('failed');
+          toast.error(language === 'zh' ? `「${conflictingSetlist.name}」已有新的 AI 編排，離線草稿已保留。` :
+            `“${conflictingSetlist.name}” has a newer AI arrangement. Your offline draft was kept.`, {
+            id: 'ai-offline-draft-conflict',
+            action: { label: language === 'zh' ? '下載草稿' : 'Download draft',
+              run: () => { void downloadRecoveryData(pending, 'ChordMaster-offline-draft.json'); } }
+          });
+          return;
+        }
         const mergedWorkspace = mergeWorkspaceByUpdatedAt(pending, remoteWorkspace);
         const savedAt = Math.max(
           pending.savedAt,
@@ -8477,6 +8502,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
             userId: snapshot.userId,
             libraryId: snapshot.libraryId ?? undefined,
             deletions: collectWorkspaceDeletions(snapshot, snapshot.baseline),
+            setlistRevisions: editedSetlistRevisions(snapshot.setlists, snapshot.baseline.setlists),
             songs: cloneSong(snapshot.songs),
             setlists: cloneSong(snapshot.setlists),
             projects: cloneSong(snapshot.projects),
@@ -12864,8 +12890,22 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       <LegacyDraftRecovery userId={authenticatedUser?.id} libraryId={activeLibraryId} account={authenticatedUser?.email}
         enabled={!isTeamWorkspace && !isLoadingCloudWorkspace && !workspaceIsDirty && workspaceOwnerId === authenticatedUser?.id} />
       <TeamDraftRecovery draft={teamDraft.pending} error={teamDraft.error} onDiscard={teamDraft.dismiss} onRestore={() => void (async () => {
-        if (!teamDraft.pending) return;
-        const restored = restoreTeamDraft(teamDraft.pending, { songs, setlists, projects });
+        const draft = teamDraft.pending;
+        if (!draft) return;
+        const currentWorkspace = { songs, setlists, projects };
+        const conflictingSetlist = conflictingAiSetlist({ ...draft.workspace,
+          setlistRevisions: editedSetlistRevisions(draft.workspace.setlists, draft.baseline.setlists)
+        }, currentWorkspace);
+        if (conflictingSetlist) {
+          toast.error(language === 'zh' ? `「${conflictingSetlist.name}」已有新的 AI 編排，團隊草稿已保留。` :
+            `“${conflictingSetlist.name}” has a newer AI arrangement. Your team draft was kept.`, {
+            id: 'ai-team-draft-conflict',
+            action: { label: language === 'zh' ? '下載草稿' : 'Download draft',
+              run: () => { void downloadRecoveryData(draft, 'ChordMaster-team-draft.json'); } }
+          });
+          return;
+        }
+        const restored = restoreTeamDraft(draft, currentWorkspace);
         if (restored.conflicts > 0) {
           const confirmed = await appDialog.confirm({
             title: '確認覆蓋雲端修改',
@@ -13818,6 +13858,11 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                           <div className="truncate text-sm font-semibold text-gray-800">{authenticatedUser.name}</div>
                           <div className="mt-0.5 truncate text-[11px] text-gray-500">{authenticatedUser.email}</div>
                         </div>
+                        {aiReviewPortalUrl && <a href={aiReviewPortalUrl} target="_blank" rel="noopener noreferrer" role="menuitem"
+                          className="ui-press mt-1 flex min-h-11 items-center gap-2 rounded-xl px-3 text-sm font-semibold text-gray-700 transition-colors hover:bg-gray-50">
+                          <ExternalLink size={14} aria-hidden="true" />
+                          {language === 'zh' ? '我的 AI 連線與草稿' : 'My AI connections and drafts'}
+                        </a>}
                         <button
                           type="button"
                           onClick={handleGoogleSignOut}
@@ -14082,6 +14127,11 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                           <div className="truncate text-sm font-semibold text-gray-800">{authenticatedUser.name}</div>
                           <div className="mt-0.5 truncate text-[11px] text-gray-500">{authenticatedUser.email}</div>
                         </div>
+                        {aiReviewPortalUrl && <a href={aiReviewPortalUrl} target="_blank" rel="noopener noreferrer" role="menuitem"
+                          className="ui-press mt-1 flex min-h-11 items-center gap-2 rounded-xl px-3 text-sm font-semibold text-gray-700 transition-colors hover:bg-gray-50">
+                          <ExternalLink size={14} aria-hidden="true" />
+                          {language === 'zh' ? '我的 AI 連線與草稿' : 'My AI connections and drafts'}
+                        </a>}
                         <button
                           type="button"
                           onClick={handleGoogleSignOut}
@@ -15242,15 +15292,15 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                             <div className="truncate text-xs text-gray-500">{authenticatedUser?.email}</div>
                           </div>
                         </div>
-                        <a
-                          href={`${import.meta.env.BASE_URL}ai`}
+                        {aiReviewPortalUrl && <a
+                          href={aiReviewPortalUrl}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="ui-press mt-3 flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-gray-200 bg-gray-50 px-3 text-sm font-semibold text-gray-700 transition-colors hover:bg-gray-100"
                         >
                           <ExternalLink size={14} aria-hidden="true" />
                           <span>{language === 'zh' ? '我的 AI 連線與草稿' : 'My AI connections and drafts'}</span>
-                        </a>
+                        </a>}
                         <button
                           type="button"
                           onClick={() => {

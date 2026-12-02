@@ -139,7 +139,12 @@ export const syncWorkspaceDiff = async (params: {
   // Phase 1: deletes (parallel; songs and setlists deletes are independent).
   await Promise.all([
     ...songDiff.deleted.map((songId) => write(() => beforeWrite ? repository.deleteSong(songId, beforeWrite) : repository.deleteSong(songId))),
-    ...setlistDiff.deleted.map((setlistId) => write(() => beforeWrite ? repository.deleteSetlist(setlistId, beforeWrite) : repository.deleteSetlist(setlistId)))
+    ...setlistDiff.deleted.map((setlistId) => write(() => {
+      const revision = savedSetlistById.get(setlistId)?.aiRevision;
+      return revision === undefined && !beforeWrite
+        ? repository.deleteSetlist(setlistId)
+        : repository.deleteSetlist(setlistId, beforeWrite, revision);
+    }))
   ]);
 
   // Phase 2: project upserts must complete before setlist upserts so the

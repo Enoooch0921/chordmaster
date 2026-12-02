@@ -62,7 +62,8 @@ afterEach(() => localStorage.clear());
 async function mount(width: number) {
   vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(width);
   render(<MemoryRouter><ToastProvider><App /></ToastProvider></MemoryRouter>);
-  await waitFor(() => expect(state.share).toHaveBeenCalledWith('meeting'));
+  // Workspace restoration renders the chart before the sharing request starts.
+  await waitFor(() => expect(state.share).toHaveBeenCalledWith('meeting'), { timeout: 5_000 });
   if (width < 640) fireEvent.click(await screen.findByRole('button', { name: '固定歌曲列表' }));
   return screen.findByRole('button', { name: '成員與權限：測試團員' });
 }

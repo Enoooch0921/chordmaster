@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { collectWorkspaceDeletions, mergeWorkspaceByUpdatedAt, type WorkspaceData } from './workspaceMerge';
+import type { Setlist } from '../types';
+import { collectWorkspaceDeletions, conflictingAiSetlist, editedSetlistRevisions, mergeWorkspaceByUpdatedAt, type WorkspaceData } from './workspaceMerge';
 import { syncWorkspaceDiff } from './sync';
 import type { WorkspaceRepository } from './repository';
 import { loadPendingSync, savePendingSync } from './workspace';
@@ -30,6 +31,25 @@ describe('offline workspace reconciliation', () => {
     const merged = mergeWorkspaceByUpdatedAt({ ...empty(), savedAt: 9999,
       deletions: collectWorkspaceDeletions(empty(), baseline) }, { ...empty(), projects: [project('updated', 101)] });
     expect(merged.projects).toHaveLength(1);
+  });
+
+  it('blocks stale offline changes and deletions when an AI arrangement has been confirmed', () => {
+    const original: Setlist = { id: 'sunday', name: 'Sunday', aiRevision: 2, displayMode: 'chord-fixed-key',
+      songs: [], createdAt: 1, updatedAt: 200 };
+    const localOnly: Setlist = { ...original, id: 'other', aiRevision: 0, updatedAt: 400 };
+    const remote = { ...empty(), setlists: [{ ...original, name: 'Sunday service', aiRevision: 3, updatedAt: 300 },
+      { ...localOnly, name: 'Fresh arrangement', aiRevision: 1, updatedAt: 390 }] };
+    const edited = [{ ...original, name: 'Offline rename', updatedAt: 500 }, localOnly];
+    const pending = { ...empty(), setlists: edited, setlistRevisions: editedSetlistRevisions(edited, [original, localOnly]) };
+    expect(pending.setlistRevisions).toEqual({ sunday: 2 });
+    expect(conflictingAiSetlist(pending, remote)?.id).toBe('sunday');
+    const noChanges = { ...pending, setlists: [original, localOnly], setlistRevisions: {} };
+    expect(conflictingAiSetlist(noChanges, remote)).toBeUndefined();
+    expect(mergeWorkspaceByUpdatedAt(noChanges, remote).setlists).toEqual(remote.setlists);
+    const deletion = { ...pending, setlists: [localOnly], setlistRevisions: editedSetlistRevisions([localOnly], [original, localOnly]) };
+    expect(conflictingAiSetlist(deletion, remote)?.id).toBe('sunday');
+    expect(conflictingAiSetlist({ ...deletion, setlistRevisions: undefined,
+      deletions: { setlists: { sunday: 200 }, songs: {}, projects: {} } }, remote)?.id).toBe('sunday');
   });
 
   it('clears deletion evidence when the user restores an item', () => {

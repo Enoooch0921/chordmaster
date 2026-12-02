@@ -1,0 +1,39 @@
+services:
+  prepare-chordmaster-mcp:
+    image: postgres:17-alpine
+    entrypoint: ["/bin/sh", "/deploy/bootstrap.sh"]
+    restart: "no"
+    environment:
+      MCP_DB_MODE: preflight
+      MCP_ORIGIN: ""
+      APP_PUBLIC_BASE_URL: ""
+    networks:
+      - chordmaster-db
+    volumes:
+      - type: bind
+        source: /path/to/existing/supabase/.env
+        target: /run/nas-supabase.env
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /path/to/new/chordmaster-mcp/deploy
+        target: /deploy
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /path/to/new/chordmaster-mcp
+        target: /output
+        bind:
+          create_host_path: false
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777
+    security_opt:
+      - no-new-privileges:true
+
+networks:
+  chordmaster-db:
+    external: true
+    name: replace-with-existing-supabase-network

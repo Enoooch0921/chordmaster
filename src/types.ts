@@ -264,6 +264,7 @@ export interface SetlistSong {
 }
 
 export interface Setlist {
+  aiRevision?: number;
   id: string;
   name: string;
   displayMode: SetlistDisplayMode;

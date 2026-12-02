@@ -6,6 +6,7 @@ import { AuthenticatedUser } from '../types';
 import { hasSupabaseConfig, supabase } from './supabase';
 import { clearInvitationAuthReturn, invitationPath, rememberInvitationAuthReturn, type InvitationAuthReturn } from './invitationJourney';
 import { clearCloudStartupPointer } from './cloudWorkspaceCache';
+import { isAiReviewGateway, safeAiAuthNextPath } from './aiNavigation';
 
 type AuthStatus = 'loading' | 'authenticated' | 'unauthenticated' | 'unconfigured' | 'offline';
 const INITIAL_RETRY_MS = 5_000;
@@ -48,9 +49,10 @@ export const signInWithGoogleRedirect = async (nextPath = '/', invitation?: Invi
     throw new Error('Supabase is not configured.');
   }
 
-  const isNative = Capacitor.isNativePlatform();
-  const normalizedNextPath = nextPath.startsWith('/') ? nextPath : `/${nextPath}`;
-  const callbackUrl = new URL(isNative ? buildNativeAppUrl('auth/callback') : buildAppUrl('auth/callback'));
+  const isNative = !isAiReviewGateway && Capacitor.isNativePlatform();
+  const normalizedNextPath = isAiReviewGateway ? safeAiAuthNextPath(nextPath) : (nextPath.startsWith('/') ? nextPath : `/${nextPath}`);
+  const callbackPath = isAiReviewGateway ? 'ai/callback' : 'auth/callback';
+  const callbackUrl = new URL(isNative ? buildNativeAppUrl(callbackPath) : buildAppUrl(callbackPath));
 
   if (isNative) {
     window.localStorage.setItem(NATIVE_AUTH_NEXT_PATH_STORAGE_KEY, normalizedNextPath);
@@ -127,7 +129,7 @@ export const useSupabaseAuth = () => {
       cancelRetry();
       nextDelay = INITIAL_RETRY_MS;
       knownSession.current = value;
-      if (!value) clearCloudStartupPointer();
+      if (!value && !isAiReviewGateway) clearCloudStartupPointer();
       setSession(value);
       setStatus(value ? 'authenticated' : 'unauthenticated');
     };
@@ -201,11 +203,11 @@ export const useSupabaseAuth = () => {
       return;
     }
 
-    const { error } = await supabase.auth.signOut();
+    const { error } = isAiReviewGateway ? await supabase.auth.signOut({ scope: 'local' }) : await supabase.auth.signOut();
     if (error) {
       throw error;
     }
-    clearCloudStartupPointer();
+    if (!isAiReviewGateway) clearCloudStartupPointer();
   };
 
   return {

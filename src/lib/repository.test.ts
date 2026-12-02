@@ -317,7 +317,7 @@ describe('cloud repository shared setlist updates', () => {
       overrideKey: 'D', sectionOrder: [], songData: makeSong() }))
   });
 
-  beforeEach(() => { vi.clearAllMocks(); mocks.rpc.mockResolvedValue({ data: null, error: null }); });
+  beforeEach(() => { vi.clearAllMocks(); mocks.rpc.mockResolvedValue({ data: null, error: { code: 'PGRST202' } }); });
 
   it.each(['setlist_manager', 'editor', undefined] as Array<LibraryRole | undefined>)('passes the preflight role %s through sync without storing it in the local score', async (teamRole) => {
     const entries = makeBuilder();
@@ -374,9 +374,9 @@ describe('cloud repository shared setlist updates', () => {
       setlists: [makeSetlist(['kept'])], savedSetlists: [makeSetlist(['kept', 'removed'])], projects: [], savedProjects: [] }))
       .rejects.toThrow('Team role changed');
     expect(entries.upsert).not.toHaveBeenCalled();
-    expect(mocks.rpc).toHaveBeenCalledWith('delete_setlist_entries_checked', {
-      p_setlist_id: 'setlist-1', p_entry_ids: ['removed'], p_expected_role: 'editor'
-    });
+    expect(mocks.rpc).toHaveBeenCalledWith('save_setlist_checked', expect.objectContaining({
+      p_id: 'setlist-1', p_changes: [], p_removed: ['removed'], p_team_role: 'editor'
+    }));
     expect(entries.delete).not.toHaveBeenCalled();
   });
 
@@ -411,6 +411,43 @@ describe('cloud repository shared setlist updates', () => {
     expect(entries.eq).toHaveBeenCalledWith('setlist_id', 'setlist-1');
     expect(entries.in).toHaveBeenCalledExactlyOnceWith('id', ['removed']);
     expect(entries.upsert.mock.invocationCallOrder[0]).toBeLessThan(entries.delete.mock.invocationCallOrder[0]);
+  });
+
+  it('sends only edited entries and removed IDs using the loaded arrangement revision', async () => {
+    const existing = makeBuilder({ maybeSingle: vi.fn().mockResolvedValue({
+      data: { id: 'setlist-1', library_id: 'team-1', created_by: 'other' }, error: null
+    }) });
+    mocks.from.mockReturnValue(existing);
+    mocks.rpc.mockResolvedValue({ data: true, error: null });
+    const repository = createRepository();
+    repository.setActiveLibrary('team-1');
+    const previous = { ...makeSetlist(['kept', 'edited', 'removed']), aiRevision: 4 };
+    const next = { ...makeSetlist(['kept', 'edited']), aiRevision: 4 };
+    next.songs[1].overrideKey = 'E';
+    const beforeWrite = vi.fn();
+    await repository.saveSetlist(next, previous, { teamRole: 'admin', beforeWrite });
+    expect(beforeWrite).toHaveBeenCalledOnce();
+    expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith('save_setlist_checked', expect.objectContaining({
+      p_id: 'setlist-1', p_library_id: 'team-1', p_revision: 4, p_team_role: 'admin', p_removed: ['removed'],
+      p_changes: [expect.objectContaining({ id: 'edited', override_json: expect.objectContaining({ overrideKey: 'E' }) })]
+    }));
+    expect(mocks.from).toHaveBeenCalledExactlyOnceWith('setlists');
+    expect(existing.update).not.toHaveBeenCalled();
+  });
+
+  it('keeps the stale arrangement and its children off the wire when revision validation fails', async () => {
+    const queries = makeBuilder();
+    const conflict = { code: '40001', message: 'Another arrangement was confirmed' };
+    mocks.from.mockReturnValue(queries);
+    mocks.rpc.mockResolvedValue({ data: null, error: conflict });
+    const repository = createRepository();
+    repository.setActiveLibrary('team-1');
+    await expect(repository.saveSetlist(makeSetlist(['kept']), makeSetlist(['kept', 'removed']))).rejects.toEqual(conflict);
+    await expect(repository.deleteSetlist('setlist-1', undefined, 2)).rejects.toEqual(conflict);
+    expect(mocks.rpc).toHaveBeenLastCalledWith('delete_setlist_checked', { p_id: 'setlist-1', p_library_id: 'team-1', p_revision: 2 });
+    expect(queries.update).not.toHaveBeenCalled();
+    expect(queries.delete).not.toHaveBeenCalled();
+    expect(mocks.from).toHaveBeenCalledExactlyOnceWith('setlists');
   });
 
   it('does not delete entries if writing their replacements fails', async () => {
@@ -613,7 +650,7 @@ describe.each(['songs', 'setlists', 'projects'] as const)('cloud repository %s c
     ? repository.saveSong(makeSong({ id: item.id }))
     : table === 'setlists' ? repository.saveSetlist(item, item) : repository.saveProject(item);
 
-  beforeEach(() => { vi.clearAllMocks(); });
+  beforeEach(() => { vi.clearAllMocks(); mocks.rpc.mockResolvedValue({ data: null, error: { code: 'PGRST202' } }); });
 
   const install = (existingLibrary: string | null, writeResult: { data: { id: string } | null; error: unknown }) => {
     const reader = makeBuilder({ maybeSingle: vi.fn().mockResolvedValue({ data: existingLibrary

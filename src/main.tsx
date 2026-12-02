@@ -9,6 +9,8 @@ import { Capacitor } from '@capacitor/core';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 const App = lazy(() => import('./App.tsx'));
+const AiConnectionsPage = lazy(() => import('./pages/AiConnectionsPage'));
+const AiReviewPage = lazy(() => import('./pages/AiReviewPage'));
 const AuthCallbackPage = lazy(() => import('./pages/AuthCallbackPage.tsx'));
 const SharedChartPage = lazy(() => import('./pages/SharedChartPage.tsx'));
 const TeamInvitePage = lazy(() => import('./pages/TeamInvitePage.tsx'));
@@ -139,6 +141,8 @@ const renderApp = () => {
           <Suspense fallback={<AppLoadingScreen />}>
           <Routes>
             <Route path="/" element={<App />} />
+            <Route path="/ai" element={<AiConnectionsPage />} />
+            <Route path="/ai/review/:id" element={<AiReviewPage />} />
             <Route path="/auth/callback" element={<AuthCallbackPage />} />
             <Route path="/share/:token" element={<SharedChartPage />} />
             <Route path="/team-invite/:token" element={<TeamInvitePage />} />

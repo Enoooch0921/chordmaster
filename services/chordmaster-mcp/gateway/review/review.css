@@ -1,0 +1,55 @@
+@import 'tailwindcss' source(none);
+@source '../../../../src/components';
+@source '../../../../src/pages/AiConnectionsPage.tsx';
+@source '../../../../src/pages/AiReviewPage.tsx';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  color-scheme: light;
+  --color-indigo-50: #f0faf5;
+  --color-indigo-100: #daf1e5;
+  --color-indigo-200: #b6e3ca;
+  --color-indigo-300: #8ad0ac;
+  --color-indigo-400: #5ebd8f;
+  --color-indigo-500: #3daa78;
+  --color-indigo-600: #2e8c5e;
+  --color-indigo-700: #236e48;
+  --color-indigo-800: #1a5234;
+  --color-indigo-900: #1a3a2a;
+  --color-indigo-950: #0d1f17;
+  --color-surface: #fff;
+  --color-surface-muted: #f9fafb;
+  --color-surface-sunken: #f3f4f6;
+  --color-surface-raised: #fff;
+  --color-border: #e5e7eb;
+  --color-border-strong: #d1d5db;
+  --color-text: #111827;
+  --color-text-muted: #4b5563;
+  --color-text-faint: #9ca3af;
+  --color-text-inverse: #fff;
+  --color-danger: #e11d48;
+  --color-danger-soft: #ffe4e6;
+  --color-focus-ring: #2e8c5e;
+}
+
+.dark {
+  color-scheme: dark;
+  --color-surface: #161b22;
+  --color-surface-muted: #0d1117;
+  --color-surface-sunken: #0a0d12;
+  --color-surface-raised: #1c2128;
+  --color-border: #30363d;
+  --color-border-strong: #484f58;
+  --color-text: #e6edf3;
+  --color-text-muted: #9ba1a8;
+  --color-text-faint: #6e7681;
+  --color-text-inverse: #0d1117;
+  --color-danger: #f43f5e;
+  --color-danger-soft: #4c1024;
+  --color-focus-ring: #5ebd8f;
+}
+
+body { background: var(--color-surface-muted); color: var(--color-text); }
+.review-loading { margin: 24px; }
+:focus-visible { outline: 3px solid var(--color-focus-ring); outline-offset: 2px; }

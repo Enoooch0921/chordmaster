@@ -5,6 +5,7 @@ import { safeAuthNextPath, takeInvitationAuthReturn } from '../lib/invitationJou
 import { useInvitationTransition } from '../components/InvitationTransition';
 import { supabase } from '../lib/supabase';
 import { useThemeMode } from '../hooks/useThemeMode';
+import { safeAiAuthNextPath } from '../lib/aiNavigation';
 
 const getCallbackNextPath = (url: URL) => {
   const nextPath = url.searchParams.get('next');
@@ -15,7 +16,7 @@ const getCallbackNextPath = (url: URL) => {
   } catch { return safeAuthNextPath(nextPath); }
 };
 
-export default function AuthCallbackPage() {
+export default function AuthCallbackPage({ aiOnly = false }: { aiOnly?: boolean }) {
   const navigate = useNavigate();
   useThemeMode();
   const { resume, fail } = useInvitationTransition();
@@ -27,10 +28,11 @@ export default function AuthCallbackPage() {
   useLayoutEffect(() => {
     // Capture and consume once, including React StrictMode's effect replay.
     if (nextPath.current !== null) return;
-    nextPath.current = getCallbackNextPath(new URL(window.location.href));
-    const invitation = takeInvitationAuthReturn(nextPath.current);
+    const location = new URL(window.location.href);
+    nextPath.current = aiOnly ? safeAiAuthNextPath(location.searchParams.get('next')) : getCallbackNextPath(location);
+    const invitation = aiOnly ? null : takeInvitationAuthReturn(nextPath.current);
     if (invitation) resume(invitation);
-  }, [resume]);
+  }, [aiOnly, resume]);
 
   useEffect(() => {
     let cancelled = false;
@@ -41,7 +43,8 @@ export default function AuthCallbackPage() {
     };
     const showError = (error: unknown) => {
       if (cancelled || navigated.current) return;
-      const message = error instanceof Error ? error.message : '無法完成登入，請返回邀請後重試。';
+      const message = aiOnly ? '無法完成登入，請返回後重試。'
+        : error instanceof Error ? error.message : '無法完成登入，請返回邀請後重試。';
       setErrorMessage(message); fail(message);
     };
     if (!supabase) { showError(new Error('登入服務尚未設定。')); return; }
@@ -67,7 +70,7 @@ export default function AuthCallbackPage() {
       else showError(new Error('無法完成登入，請返回後重試。'));
     }, showError);
     return () => { cancelled = true; listener.subscription.unsubscribe(); };
-  }, [navigate, fail]);
+  }, [aiOnly, navigate, fail]);
 
   return <main className="invitation-page">
     <div className="invitation-sheet"><div className="invitation-body">

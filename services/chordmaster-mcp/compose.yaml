@@ -1,0 +1,19 @@
+services:
+  chordmaster-mcp:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "127.0.0.1:16309:3000"
+    volumes:
+      - mcp-state:/state
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+volumes:
+  mcp-state:

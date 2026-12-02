@@ -95,6 +95,17 @@ const localizedMeta: Record<AppLanguage, {
       {
         version: APP_VERSION,
         date: '2026-12-02',
+        title: 'AI review for projects, setlists and charts',
+        bullets: [
+          'Once the site is configured for AI connections, sign in and open My AI connections and drafts from your account menu to get the MCP URL and manage connections.',
+          'Team owners and administrators can ask AI to propose project and setlist changes, reorder songs, and set performance BPM and Key in teams they manage. Review and confirm changes in ChordMaster to save them.',
+          'Your AI can prepare editable charts from photos, PDFs, recordings or YouTube excerpts it can read or listen to. With draft submission enabled, review and save a chart to your personal library or to a team library you manage.',
+          'If a setlist has a newer AI arrangement when you reconnect, your offline draft is kept for review.'
+        ]
+      },
+      {
+        version: '0.12.85',
+        date: '2026-12-02',
         title: 'Modulation labels and single-line pagination',
         bullets: [
           'Chart headers show Cm to Eb correctly and preserve the key labels when transposing or using a capo.',
@@ -1547,6 +1558,17 @@ const localizedMeta: Record<AppLanguage, {
     changelogEntries: [
       {
         version: APP_VERSION,
+        date: '2026-12-02',
+        title: 'AI 專案、歌單與轉譜',
+        bullets: [
+          '網站完成 AI 連線設定後，登入可從帳號選單開啟「我的 AI 連線與草稿」，取得 MCP 網址並管理連線。',
+          '團隊擁有者與總管理員可在自己管理的團隊請 AI 提議建立或管理專案與歌單、調整歌序，以及設定單首歌的演出 BPM 和 Key。在 ChordMaster 核對並確認後儲存。',
+          'AI 可將能讀取的照片、PDF、錄音或 YouTube 片段整理成可編輯的歌譜。開放草稿提交的帳號可在校對後把歌曲存入自己的歌曲庫或自己管理的團隊歌曲庫。',
+          '恢復連線時若歌單已有新的 AI 編排，會保留離線草稿供核對。'
+        ]
+      },
+      {
+        version: '0.12.85',
         date: '2026-12-02',
         title: '轉調標示與單行譜分頁',
         bullets: [

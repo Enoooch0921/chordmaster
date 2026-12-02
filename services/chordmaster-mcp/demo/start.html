@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ChordMaster 本機試用</title>
+<style>
+:root{color-scheme:light dark;--ink:#193c2b;--line:#c9d9cf;--link:#236e48;--paper:#fff;--muted:#4b5563}
+@media(prefers-color-scheme:dark){:root{--ink:#e6f1ea;--line:#4a6253;--link:#98d4af;--paper:#161b22;--muted:#c2ccc6}}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:1rem/1.65 system-ui,sans-serif}
+main{max-width:42rem;margin:auto;padding:clamp(1.25rem,5vw,3.5rem)}h1{font-size:clamp(1.9rem,5vw,2.65rem);line-height:1.3}
+h2{font-size:1.22rem;margin-bottom:.4rem}section{border-top:1px solid var(--line);padding:.55rem 0 1rem}p{margin:.5rem 0;color:var(--muted)}
+a{color:var(--link);text-underline-offset:3px}a,button{touch-action:manipulation}button{font:inherit;font-weight:620;color:var(--link);background:var(--paper);border:1px solid var(--line);border-radius:.5rem;min-height:44px;padding:.4rem .9rem;cursor:pointer}button:hover{background:color-mix(in srgb,var(--link) 9%,var(--paper))}
+button:focus-visible,a:focus-visible{outline:3px solid var(--link);outline-offset:3px}
+button:disabled{opacity:.65}code{overflow-wrap:anywhere}#feedback{min-height:1.5em}a[download]{display:inline-flex;align-items:center;min-height:44px}
+</style></head><body><main>
+<h1>用自己的 AI 試排歌</h1>
+<p>這是這台 Mac 上的範例曲庫。主領可以掃譜、排歌；樂手可以查詢「主日早堂」這份歌單。</p>
+<section><h2>選擇試用身分</h2><p>用主領身分可直接打開範例草稿，試著修和弦或調整歌序。</p>
+<button type="button" data-user="leader">以主領身分進入</button> <button type="button" data-user="musician">以樂手身分進入</button>
+<p id="feedback" role="status"></p></section>
+<section><h2>從自己的 AI 發出指令</h2>
+<p>在這台 Mac 的 AI 助手加入 MCP 網址 <code>http://localhost:3109/mcp</code>。勾選這次要用的轉譜、歌單編排或專案管理權限，並選擇與上方相同的範例身分。</p>
+<p>這台 Mac 的 Codex 可直接執行 <code>codex mcp login chordmaster-rehearsal --scopes chordmaster.read,chordmaster.score.draft,chordmaster.setlist.propose,chordmaster.project.propose</code>，完成後開啟新對話。</p>
+<p>你可以說「把主日早堂最後一首移到第二首，這次改用 G 調、96 BPM」。打開 AI 提供的連結即可核對變更。</p></section>
+<section><h2>掃描一張和弦譜</h2><a href="/try/score.pdf" download="Morning Rehearsal.pdf">下載練習譜 Morning Rehearsal（PDF）</a>
+<p>把 PDF 附在自己的 AI 對話，說「把這首轉成 ChordMaster 可編輯的草稿，給我校對連結」。</p></section>
+<script type="module">
+import { supabase } from '/src/lib/supabase.ts';
+const feedback = document.getElementById('feedback');
+const buttons = [...document.querySelectorAll('button[data-user]')];
+async function enter(role) {
+  buttons.forEach(b => b.disabled=true);
+  feedback.textContent='正在開啟範例帳號…';
+  try {
+    const response=await fetch('http://localhost:54329/demo/session?as='+encodeURIComponent(role),{cache:'no-store'});
+    if (!response.ok) throw new Error();
+    const session=await response.json();
+    const {error}=await supabase.auth.setSession({access_token:session.access_token,refresh_token:session.refresh_token});
+    if (error) throw error;
+    location.assign('/ai');
+  } catch { feedback.textContent='無法開啟範例帳號。請確認本機試用服務已啟動，再試一次。';buttons.forEach(b=>b.disabled=false); }
+}
+buttons.forEach(b=>b.addEventListener('click',()=>enter(b.dataset.user)));
+</script></main></body></html>

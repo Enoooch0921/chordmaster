@@ -182,7 +182,7 @@ it.each(['viewer', 'manager'] as const)('uses the direct %s role for the shared 
     expect(key).toBeEnabled();
     fireEvent.click(key);
     fireEvent.click(await screen.findByRole('button', { name: 'D' }));
-    await waitFor(() => expect(state.setKey).toHaveBeenCalledWith('first-entry', 'D'));
+    await waitFor(() => expect(state.setKey).toHaveBeenCalledWith('first-entry', 'D', 'C'));
     await screen.findByRole('button', { name: 'Key D' });
   } else expect(key).toBeDisabled();
   expect(Boolean(screen.queryByRole('combobox', { name: '歌曲設定' }))).toBe(role === 'manager');
@@ -256,7 +256,7 @@ it('saves shared BPM from the song row and toolbar while retaining a failed edit
   expect(input).toHaveFocus();
   fireEvent.click(within(panel).getByRole('button', { name: '套用' }));
   await waitFor(() => expect(screen.queryByRole('dialog', { name: '調整速度' })).toBeNull());
-  expect(state.saveSettings).toHaveBeenLastCalledWith('first', 'first-entry', { tempo: 108 });
+  expect(state.saveSettings).toHaveBeenLastCalledWith('first', 'first-entry', { tempo: 108 }, null);
 
   const bpmControls = await screen.findAllByRole('button', { name: '速度 108 BPM' });
   expect(bpmControls).toHaveLength(2);
@@ -266,7 +266,7 @@ it('saves shared BPM from the song row and toolbar while retaining a failed edit
   expect(within(toolbarPanel).queryByRole('button', { name: /還原歌曲庫速度|設為歌曲原始速度/ })).toBeNull();
   fireEvent.change(within(toolbarPanel).getByRole('textbox', { name: '速度 BPM' }), { target: { value: '' } });
   fireEvent.click(within(toolbarPanel).getByRole('button', { name: '套用' }));
-  await waitFor(() => expect(state.saveSettings).toHaveBeenLastCalledWith('first', 'first-entry', { tempo: null }));
+  await waitFor(() => expect(state.saveSettings).toHaveBeenLastCalledWith('first', 'first-entry', { tempo: null }, 108));
   await within(row).findByRole('button', { name: '速度 未設定 BPM' });
   expect(state.saveSong).not.toHaveBeenCalled();
   expect(state.saveSetlist).not.toHaveBeenCalled();
@@ -429,7 +429,7 @@ it('refreshes access right away when an open BPM editor is denied before the nex
   fixture = { ...fixture, joinedSetlists: [], joinedProjects: [] };
   fireEvent.click(within(panel).getByRole('button', { name: '套用' }));
   await waitFor(() => expect(state.loadJoined).toHaveBeenCalled());
-  expect(state.saveSettings).toHaveBeenCalledWith('first', 'first-entry', { tempo: 108 });
+  expect(state.saveSettings).toHaveBeenCalledWith('first', 'first-entry', { tempo: 108 }, null);
   await waitFor(() => expect(loadNavigationLocation(navigationKey())).toMatchObject({ view: 'list', setlistId: null }));
   await waitFor(() => expect(screen.queryByRole('dialog', { name: '調整速度' })).toBeNull());
   expect(state.saveSetlist).not.toHaveBeenCalled();

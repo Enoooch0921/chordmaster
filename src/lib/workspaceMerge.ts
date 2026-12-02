@@ -1,5 +1,6 @@
 import type { Project, Setlist, StoredSong } from '../types';
 import { isLocalOnlySymbolTestSong } from './symbolTestSongs';
+import { historySignature } from './workspaceHistory';
 
 export interface WorkspaceData {
   songs: StoredSong[];
@@ -10,6 +11,32 @@ export interface WorkspaceData {
 // Values are the last observed remote revision, not the device's deletion time.
 // A remote edit newer than that revision must survive an offline deletion.
 export type WorkspaceDeletions = Record<keyof WorkspaceData, Record<string, number>>;
+
+export function editedSetlistRevisions(current: Setlist[], baseline: Setlist[]): Record<string, number> {
+  const originals = new Map(baseline.map(setlist => [setlist.id, setlist]));
+  const changed: [string, number][] = [];
+  for (const setlist of current) {
+    const original = originals.get(setlist.id);
+    originals.delete(setlist.id);
+    if (!original || historySignature(setlist) !== historySignature(original)) {
+      changed.push([setlist.id, setlist.aiRevision ?? original?.aiRevision ?? 0]);
+    }
+  }
+  for (const removed of originals.values()) changed.push([removed.id, removed.aiRevision ?? 0]);
+  return Object.fromEntries(changed);
+}
+
+export function conflictingAiSetlist(local: WorkspaceData & {
+  setlistRevisions?: Record<string, number>; deletions?: WorkspaceDeletions;
+}, remote: WorkspaceData) {
+  // Old queues did not distinguish edited rows from the full local snapshot.
+  const observed = local.setlistRevisions ?? Object.fromEntries([
+    ...local.setlists.map(setlist => [setlist.id, setlist.aiRevision ?? 0]),
+    ...Object.keys(local.deletions?.setlists ?? {}).map(id => [id, 0])
+  ]);
+  return remote.setlists.find(setlist => Object.hasOwn(observed, setlist.id)
+    && (setlist.aiRevision ?? 0) !== observed[setlist.id]);
+}
 
 export const collectWorkspaceDeletions = (
   current: WorkspaceData,
@@ -42,11 +69,13 @@ const mergeItems = <T extends { id: string; updatedAt: number }>(
 };
 
 export const mergeWorkspaceByUpdatedAt = (
-  local: WorkspaceData & { savedAt?: number; deletions?: WorkspaceDeletions },
+  local: WorkspaceData & { savedAt?: number; deletions?: WorkspaceDeletions; setlistRevisions?: Record<string, number> },
   remote: WorkspaceData
 ): WorkspaceData => ({
   songs: mergeItems(local.songs, remote.songs.filter((song) => !isLocalOnlySymbolTestSong(song)), local.deletions?.songs),
-  setlists: mergeItems(local.setlists, remote.setlists, local.deletions?.setlists),
+  setlists: mergeItems(local.setlistRevisions
+    ? local.setlists.filter(setlist => Object.hasOwn(local.setlistRevisions!, setlist.id))
+    : local.setlists, remote.setlists, local.deletions?.setlists),
   projects: mergeItems(local.projects, remote.projects, local.deletions?.projects)
 });
 

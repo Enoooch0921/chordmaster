@@ -9,7 +9,10 @@ vi.mock('../lib/auth', () => ({ NATIVE_AUTH_NEXT_PATH_STORAGE_KEY: 'native-next'
 vi.mock('../lib/supabase', () => ({ supabase: { auth: { exchangeCodeForSession: mocks.exchange, onAuthStateChange: mocks.subscribe } } }));
 vi.mock('../components/InvitationTransition', () => ({ useInvitationTransition: () => ({ resume: mocks.resume, fail: mocks.fail }) }));
 function Location() { const location = useLocation(); return <div>{location.pathname}</div>; }
-const view = () => render(<StrictMode><MemoryRouter initialEntries={['/auth/callback']}><Routes><Route path="/auth/callback" element={<AuthCallbackPage />} /><Route path="*" element={<Location />} /></Routes></MemoryRouter></StrictMode>);
+const view = (aiOnly = false) => {
+  const path = aiOnly ? '/ai/callback' : '/auth/callback';
+  return render(<StrictMode><MemoryRouter initialEntries={[path]}><Routes><Route path={path} element={<AuthCallbackPage aiOnly={aiOnly} />} /><Route path="*" element={<Location />} /></Routes></MemoryRouter></StrictMode>);
+};
 beforeEach(() => {
   vi.clearAllMocks(); sessionStorage.clear(); localStorage.clear();
   mocks.exchange.mockResolvedValue({ error: null }); mocks.session.mockResolvedValue({ access_token: 'test' });
@@ -37,5 +40,28 @@ it('exposes OAuth failure instead of leaving an unrecoverable cover', async () =
   window.history.replaceState(null, '', '/auth/callback?error=access_denied&next=%2Fshare%2Finvite');
   view(); await waitFor(() => expect(mocks.fail).toHaveBeenCalledWith('access_denied'));
   expect(screen.getByRole('button', { name: '返回並重試' })).toBeVisible();
+  expect(mocks.exchange).not.toHaveBeenCalled();
+});
+
+it('returns a neutral OAuth session to the requested AI proposal on the same origin', async () => {
+  const proposal = '/ai/review/35a215dd-cecb-4096-8d82-5d37de747cb4';
+  window.history.replaceState(null, '', '/ai/callback?code=test&next=' + encodeURIComponent(proposal));
+  view(true);
+  expect(await screen.findByText(proposal)).toBeVisible();
+  expect(mocks.exchange).toHaveBeenCalledExactlyOnceWith('test');
+  expect(mocks.resume).not.toHaveBeenCalled();
+});
+
+it.each(['//external.example', '/share/this-is-a-different-app-route', '/ai/review/../../settings'])('keeps a neutral OAuth return inside AI routes for %s', async target => {
+  window.history.replaceState(null, '', '/ai/callback?code=test&next=' + encodeURIComponent(target));
+  view(true);
+  expect(await screen.findByText('/ai')).toBeVisible();
+});
+
+it('keeps upstream OAuth error details off the neutral screen', async () => {
+  window.history.replaceState(null, '', '/ai/callback?error_description=private-upstream-details');
+  view(true);
+  expect(await screen.findByRole('alert')).toHaveTextContent('無法完成登入，請返回後重試。');
+  expect(screen.queryByText('private-upstream-details')).not.toBeInTheDocument();
   expect(mocks.exchange).not.toHaveBeenCalled();
 });

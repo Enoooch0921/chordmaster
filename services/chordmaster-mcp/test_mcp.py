@@ -1,0 +1,353 @@
+"""Real MCP HTTP and OAuth with isolated GoTrue/PostgREST boundaries."""
+import base64
+import hashlib
+import hmac
+import json
+import re
+import secrets
+import unittest
+from functools import wraps
+from urllib.parse import parse_qs, urlsplit
+from unittest.mock import patch
+from uuid import uuid4
+
+import httpx
+from key_value.aio.stores.memory import MemoryStore
+
+from auth import ARRANGE, PROJECT, SCORE, SCOPES, SCOPE, ChordMasterAuth
+from drafts import Score, import_format
+from server import build_server
+
+
+def challenge(value):
+    return base64.urlsafe_b64encode(hashlib.sha256(value.encode()).digest()).rstrip(b"=").decode()
+
+
+def params(url):
+    return {k: v[0] for k, v in parse_qs(urlsplit(url).query).items()}
+
+
+def running_server(fn):
+    @wraps(fn)
+    async def run(self):
+        async with self.lifespan:
+            await fn(self)
+    return run
+
+
+class ConnectionTest(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.origin = "http://localhost:3000"
+        self.cid_redirect = "http://localhost:9234/callback"
+        self.read_rows = []
+        self.connection_requests = []
+        self.proposals = []
+        self.pid = str(uuid4())
+        self.sid = str(uuid4())
+        self.actor = str(uuid4())
+        self.connection_key = secrets.token_bytes(32)
+        payload = base64.urlsafe_b64encode(json.dumps({"session_id": self.sid}).encode()).rstrip(b"=").decode()
+        self.upstream_session = "private-header." + payload + ".signature"
+        self.revoked = False
+        self.eligible = True
+        self.google_login = None
+        self.proposal_kind = "edit_setlist"
+        self.auth = ChordMasterAuth(origin=self.origin, backend="https://internal.invalid",
+            public_auth="https://account.example", public_key="public-key",
+            signing_key=secrets.token_urlsafe(48), connection_key=self.connection_key, client_storage=MemoryStore())
+        app = build_server(self.auth, "https://internal.invalid", "public-key",
+                           "https://music.example/chordmaster/").http_app(
+            path="/mcp", stateless_http=True, json_response=True)
+        factory = httpx.AsyncClient
+        self.lifespan = app.router.lifespan_context(app)
+        self.client = await self.enterAsyncContext(factory(transport=httpx.ASGITransport(app=app),base_url=self.origin))
+        self.enterContext(patch("httpx.AsyncClient",side_effect=lambda **kwargs:factory(
+            transport=httpx.MockTransport(self.upstream), **kwargs)))
+
+    async def upstream(self, request):
+        self.assertEqual(request.headers["apikey"], "public-key")
+        path = request.url.path
+        if path == "/auth/v1/token":
+            args = json.loads(request.content)
+            if request.url.params["grant_type"] == "pkce":
+                self.assertEqual(args["auth_code"], "upstream-code")
+                self.assertEqual(challenge(args["code_verifier"]), self.google_login["code_challenge"])
+            else:
+                self.assertEqual(args, {"refresh_token": "private-refresh-token"})
+            return httpx.Response(200, json={"access_token":self.upstream_session,"refresh_token":"private-refresh-token",
+                "expires_in":3600,"token_type":"bearer","provider_token":"unused-google-token"})
+        self.assertEqual(request.headers["Authorization"], "Bearer " + self.upstream_session)
+        if path == "/auth/v1/user":
+            return httpx.Response(200,json={"id":self.actor,"role":"authenticated"})
+        if path == "/rest/v1/rpc/mcp_check_connection":
+            payload = json.loads(request.content)
+            self.assertEqual(payload["p_connection_id"], self.sid)
+            self.assertEqual(payload["p_client_id"], self.cid)
+            self.assertEqual(payload["p_client_name"], "Test AI")
+            parts = ["chordmaster-connection-v1", self.actor, self.sid.encode().hex(), self.cid.encode().hex(),
+                     "Test AI".encode().hex(), ",".join(sorted(payload["p_scopes"])), str(payload["p_issued_at"])]
+            self.assertTrue(hmac.compare_digest(payload["p_mac"],
+                hmac.new(self.connection_key, ":".join(parts).encode(), hashlib.sha256).hexdigest()))
+            self.connection_requests.append(payload)
+            return httpx.Response(200, json={"write_enabled":self.eligible}) if not self.revoked else httpx.Response(200, content=b"null")
+        if path in ("/rest/v1/mcp_songs", "/rest/v1/mcp_library_song_refs"):
+            self.assertEqual(request.method, "GET")
+            self.read_rows.append(request.url.params)
+            return httpx.Response(200,json=[{"id":"copy","title":"主日","performance_key":"D"}])
+        if path == "/rest/v1/mcp_projects":
+            self.assertEqual(request.method, "GET")
+            self.read_rows.append(request.url.params)
+            return httpx.Response(200, json=[{"id":"project", "name":"主日專案", "library_id":"team"}])
+        if path == "/rest/v1/rpc/mcp_list_targets":
+            return httpx.Response(200, json={"libraries":[{"id":"personal","name":"個人","can_import_score":True}]})
+        if path == "/rest/v1/rpc/mcp_propose":
+            payload = json.loads(request.content)
+            self.proposals.append(payload)
+            self.proposal_kind = payload["p_kind"]
+        elif path != "/rest/v1/rpc/mcp_get_proposal":
+            self.fail(f"Unexpected upstream endpoint: {path}")
+        return httpx.Response(200,json={"id":self.pid, "kind":self.proposal_kind, "status":"pending",
+                                       "expires_at":"2026-11-14T00:00:00Z","preview":{}, "receipt":None})
+
+    async def rpc(self, method, args, token=None):
+        headers = {"accept":"application/json, text/event-stream"}
+        if token:
+            headers["authorization"] = "Bearer " + token
+        return await self.client.post("/mcp", headers=headers, json={
+            "jsonrpc":"2.0", "id":1, "method":method, "params":args})
+
+    async def grant(self, requested, selected=()):
+        verifier = secrets.token_urlsafe(48)
+        registration = await self.client.post("/register", json={"client_name":"Test AI",
+            "redirect_uris":[self.cid_redirect], "scope":" ".join(SCOPES),
+            "token_endpoint_auth_method":"none","grant_types":["authorization_code","refresh_token"],
+            "response_types":["code"]})
+        self.cid = registration.json()["client_id"]
+        args = {"response_type":"code","client_id":self.cid,"state":"client-state",
+            "resource":self.origin+"/mcp","redirect_uri":self.cid_redirect,
+            "code_challenge":challenge(verifier),"code_challenge_method":"S256"}
+        if requested:
+            args["scope"] = " ".join(requested)
+        authorize = await self.client.get("/authorize",params=args)
+        consent_url = authorize.headers["location"]
+        consent = await self.client.get(consent_url)
+        self.assertIn('允許此 AI 讀取', consent.text)
+        for scope in set(SCOPES) - {SCOPE}:
+            matches = re.findall(r'<input[^>]*name="grant_scope"[^>]*value="'+re.escape(scope)+r'"[^>]*>',consent.text)
+            self.assertEqual(len(matches), 1 if scope in requested else 0)
+            self.assertTrue(all("checked" not in box for box in matches))
+        form = dict(re.findall(r'name="(txn_id|csrf_token)" value="([^"]+)"',consent.text))
+        approved = await self.client.post(consent_url,data={**form,"action":"approve","grant_scope":list(selected)})
+        self.google_login = params(approved.headers["location"])
+        self.assertTrue(approved.headers["location"].startswith("https://account.example/auth/v1/authorize?"))
+        self.assertEqual(self.google_login["provider"],"google")
+        completed = await self.client.get(self.google_login["redirect_to"]+"&code=upstream-code")
+        grant = params(completed.headers["location"])
+        self.assertEqual(grant["state"],"client-state")
+        exchange = {"grant_type":"authorization_code","client_id":self.cid,"code":grant["code"],
+            "redirect_uri":self.cid_redirect,"code_verifier":verifier,"resource":self.origin+"/mcp"}
+        tokens = await self.client.post("/token",data=exchange)
+        self.assertEqual(tokens.status_code,200,tokens.text)
+        self.assertNotIn("private-",tokens.text)
+        self.assertNotIn("unused-google-token",tokens.text)
+        self.assertGreaterEqual((await self.client.post("/token",data=exchange)).status_code,400)
+        return tokens.json()
+
+    async def call(self, name, arguments, token):
+        return await self.rpc("tools/call", {"name":name,"arguments":arguments},token)
+
+    def assert_denied(self, response):
+        if response.status_code in (401,403):
+            return
+        body = response.json()
+        self.assertTrue("error" in body or body.get("result",{}).get("isError"),body)
+
+    @running_server
+    async def test_requested_all_unchecked_remains_read_only_and_revokes(self):
+        denied = await self.rpc("tools/list",{})
+        self.assertEqual(denied.status_code,401)
+        self.assertIn("oauth-protected-resource",denied.headers["www-authenticate"])
+        resource = (await self.client.get("/.well-known/oauth-protected-resource/mcp")).json()
+        self.assertEqual(resource["resource"],self.origin+"/mcp")
+        tokens = await self.grant(SCOPES)
+        self.assertEqual(tokens["scope"],SCOPE)
+        token = tokens["access_token"]
+        self.assertEqual((await self.rpc("tools/list",{},self.upstream_session)).status_code,401)
+        initialized = await self.rpc("initialize",{"protocolVersion":"2025-11-25","capabilities":{},
+            "clientInfo":{"name":"Test AI","version":"1"}},token)
+        self.assertIn("serverInfo",initialized.json()["result"])
+        tools = (await self.rpc("tools/list",{},token)).json()["result"]["tools"]
+        self.assertTrue({"list_setlists","get_setlist","search_songs","get_song","list_libraries",
+                         "get_score_import_format"}.issubset({t["name"] for t in tools}))
+        self.assertTrue(all(t["annotations"]["readOnlyHint"] for t in tools))
+        self.assert_denied(await self.call("preview_new_setlist", {"request_id":str(uuid4()),
+            "library_id":"l","name":"n","songs":[{"song_id":"s"}]},token))
+        self.assertEqual(self.proposals, [])
+        result = await self.call("search_songs",{"query":"主日","limit":1},token)
+        self.assertIn("主日",result.text)
+        self.assertEqual(self.read_rows[0]["title"],"ilike.%主日%")
+        self.assertEqual(self.read_rows[0]["limit"],"2")
+        self.assertEqual(self.connection_requests[-1]["p_scopes"],[SCOPE])
+        # SDK rotation cannot add a scope the user left unselected.
+        renew = {"grant_type":"refresh_token","client_id":self.cid,"refresh_token":tokens["refresh_token"]}
+        widened = await self.client.post("/token",data={**renew,"scope":SCOPE+" "+SCORE})
+        self.assertGreaterEqual(widened.status_code,400)
+        refreshed = await self.client.post("/token",data=renew)
+        self.assertEqual(refreshed.status_code,200)
+        self.assertEqual(refreshed.json()["scope"],SCOPE)
+        self.revoked = True
+        self.assertEqual((await self.call("search_songs",{},refreshed.json()["access_token"])).status_code,401)
+
+    @running_server
+    async def test_no_requested_scope_ignores_unrequested_checkbox(self):
+        tokens = await self.grant([], [SCORE])
+        self.assertEqual(tokens["scope"], SCOPE)
+
+    @running_server
+    async def test_role_downgrade_hides_writes_for_the_existing_token(self):
+        tokens = await self.grant(SCOPES, [SCORE, ARRANGE])
+        token = tokens["access_token"]
+        initial = (await self.rpc("tools/list", {}, token)).json()["result"]["tools"]
+        self.assertIn("preview_setlist_changes", {tool["name"] for tool in initial})
+        self.eligible = False
+        after = (await self.rpc("tools/list", {}, token)).json()["result"]["tools"]
+        self.assertIn("get_setlist", {tool["name"] for tool in after})
+        self.assertTrue(all(tool["annotations"]["readOnlyHint"] for tool in after))
+        self.assert_denied(await self.call("preview_setlist_changes", {"request_id":str(uuid4()),
+            "setlist_id":"a","operations":[{"op":"set_key","entry_id":"one","key":"C"}]},token))
+        self.assertEqual(self.proposals, [])
+
+    @running_server
+    async def test_refresh_can_narrow_the_original_grant(self):
+        tokens = await self.grant(SCOPES, [ARRANGE])
+        renewed = await self.client.post("/token", data={"grant_type":"refresh_token","client_id":self.cid,
+            "refresh_token":tokens["refresh_token"],"scope":SCOPE})
+        self.assertEqual(renewed.status_code, 200, renewed.text)
+        self.assertEqual(renewed.json()["scope"], SCOPE)
+        tools = (await self.rpc("tools/list", {}, renewed.json()["access_token"])).json()["result"]["tools"]
+        self.assertTrue(all(tool["annotations"]["readOnlyHint"] for tool in tools))
+
+    @running_server
+    async def test_score_only_and_validation(self):
+        tokens = await self.grant(SCOPES, [SCORE])
+        token = tokens["access_token"]
+        self.assertEqual(set(tokens["scope"].split()), {SCOPE,SCORE})
+        tools = (await self.rpc("tools/list",{},token)).json()["result"]["tools"]
+        names = {t["name"] for t in tools}
+        self.assertIn("submit_score_draft",names)
+        self.assertNotIn("preview_setlist_changes",names)
+        score = import_format()["example"]
+        args = {"request_id":str(uuid4()),"format_version":1,"library_id":"personal","score":score,
+                "questions":["第 2 頁副歌第 3 小節的低音是 F# 嗎？"]}
+        bad = await self.call("submit_score_draft", {**args, "score":{**score, "id":"existing-song"}},token)
+        self.assert_denied(bad)
+        self.assertEqual(self.proposals, [])
+        result = await self.call("submit_score_draft", args, token)
+        self.assertIn(f"https://music.example/chordmaster/ai/review/{self.pid}",result.text)
+        self.assertEqual(self.proposals[0], {"p_request_id":args["request_id"],"p_kind":"import_score",
+            "p_payload":{"library_id":"personal","score":score,"questions":args["questions"]}})
+        self.assertIn("pending",(await self.call("get_proposal_status",{"proposal_id":self.pid},token)).text)
+        self.proposal_kind = "edit_setlist"
+        self.assert_denied(await self.call("get_proposal_status",{"proposal_id":self.pid},token))
+
+    @running_server
+    async def test_audio_and_youtube_draft_sources(self):
+        token = (await self.grant(SCOPES, [SCORE]))["access_token"]
+        score = import_format()["example"]
+        params = {"request_id": str(uuid4()), "format_version": 1, "library_id": "team", "score": score,
+                  "questions": ["01:35 副歌的低音是 F# 嗎？"]}
+        for source in (
+            {"kind": "paper", "start_seconds": 20},
+            {"kind": "audio", "start_seconds": 90, "end_seconds": 30},
+            {"kind": "youtube", "youtube_video_id": "https://youtu.be/A1B2C3D4E5F"},
+        ):
+            self.assert_denied(await self.call("submit_score_draft", {**params, "source": source}, token))
+        self.assertEqual(self.proposals, [])
+        for source in (
+            {"kind": "audio", "start_seconds": 12, "end_seconds": 203},
+            {"kind": "youtube", "youtube_video_id": "A1B2C3D4E5F", "start_seconds": 90},
+        ):
+            args = {**params, "request_id": str(uuid4()), "source": source}
+            result = await self.call("submit_score_draft", args, token)
+            self.assertIn("pending", result.text)
+            self.assertEqual(self.proposals[-1]["p_payload"], {
+                "library_id": "team", "score": score, "questions": params["questions"], "source": source,
+            })
+
+    @running_server
+    async def test_arrange_add_create_and_lookups(self):
+        token = (await self.grant(SCOPES, [ARRANGE]))["access_token"]
+        tools = (await self.rpc("tools/list",{},token)).json()["result"]["tools"]
+        names = {t["name"] for t in tools}
+        self.assertNotIn("submit_score_draft",names)
+        self.assertNotIn("preview_project_changes",names)
+        self.assertNotIn("preview_new_project",names)
+        self.assertFalse({"mcp_confirm","mcp_cancel","apply_changes"} & names)
+        targets = await self.call("list_libraries",{}, token)
+        self.assertIn("can_import_score",targets.text)
+        await self.call("search_songs",{"library_id":"personal","query":"主日"},token)
+        self.assertEqual(self.read_rows[0]["library_id"], "eq.personal")
+        ops = [{"op":"move","entry_id":"one","before_entry_id":None},
+               {"op":"set_key","entry_id":"two","key":None},
+               {"op":"add","song_id":"source","before_entry_id":"one"}]
+        edit = await self.call("preview_setlist_changes", {"request_id":str(uuid4()),"setlist_id":"a",
+            "operations":ops},token)
+        self.assertIn("pending",edit.text)
+        self.assertEqual(self.proposals[0]["p_payload"]["operations"],ops)
+        result = await self.call("preview_new_setlist", {"request_id":str(uuid4()),"library_id":"a",
+            "name":"早堂","songs":[{"song_id":"s","key":"G"}]}, token)
+        self.assertIn("pending",result.text)
+        self.assertEqual(self.proposals[1]["p_kind"],"create_setlist")
+
+    @running_server
+    async def test_project_and_performance_settings(self):
+        token = (await self.grant(SCOPES, [ARRANGE, PROJECT]))["access_token"]
+        projects = await self.call("list_projects", {"query":"主日", "library_id":"team"}, token)
+        self.assertIn("主日專案", projects.text)
+        self.assertEqual(self.read_rows[-1]["library_id"], "eq.team")
+        self.assertEqual(self.read_rows[-1]["archived"], "eq.false")
+        actions = [
+            ("preview_new_project", "create_project", {"library_id":"team", "name":"新專案"}),
+            ("preview_project_changes", "edit_project", {"project_id":"project", "settings":{"archived":False}}),
+            ("preview_new_setlist", "create_setlist", {"library_id":"team", "name":"新歌單", "project_id":"project"}),
+            ("preview_setlist_changes", "edit_setlist", {"setlist_id":"list", "settings":{"project_id":None},
+             "operations":[{"op":"set_bpm", "entry_id":"two", "bpm":108},
+                           {"op":"remove", "entry_id":"one"}]}),
+        ]
+        for tool, kind, arguments in actions:
+            result = await self.call(tool, {**arguments, "request_id":str(uuid4())}, token)
+            self.assertIn("pending", result.text)
+            self.assertEqual(self.proposals[-1]["p_kind"], kind)
+            self.assertEqual(self.proposals[-1]["p_payload"],
+                             {**arguments, **({"songs":[]} if kind == "create_setlist" else {})})
+        for invalid in (401, "100", 98.5):
+            response = await self.call("preview_setlist_changes", {"request_id":str(uuid4()), "setlist_id":"list",
+                "operations":[{"op":"set_bpm", "entry_id":"two", "bpm":invalid}]}, token)
+            self.assert_denied(response)
+        self.assertEqual(len(self.proposals), len(actions))
+
+    @running_server
+    async def test_project_consent_is_independent_of_setlist_consent(self):
+        tokens = await self.grant(SCOPES, [PROJECT])
+        self.assertEqual(set(tokens["scope"].split()), {SCOPE, PROJECT})
+        token = tokens["access_token"]
+        tools = (await self.rpc("tools/list", {}, token)).json()["result"]["tools"]
+        names = {tool["name"] for tool in tools}
+        self.assertIn("preview_new_project", names)
+        self.assertNotIn("preview_setlist_changes", names)
+        self.assert_denied(await self.call("preview_new_setlist", {"request_id": str(uuid4()), "library_id": "team",
+            "name": "新歌單"}, token))
+        self.assertIn("pending", (await self.call("preview_new_project", {"request_id": str(uuid4()), "library_id": "team",
+            "name": "新專案"}, token)).text)
+        self.assertIn("pending", (await self.call("get_proposal_status", {"proposal_id": self.pid}, token)).text)
+        self.proposal_kind = "create_setlist"
+        self.assert_denied(await self.call("get_proposal_status", {"proposal_id": self.pid}, token))
+
+
+class DraftTest(unittest.TestCase):
+    def test_cross_page_unknown_timing_and_missing_measure_boundaries(self):
+        score = {"title":"合唱","originalKey":"C","currentKey":"C","originalKeyUnspecified":True,
+                 "timeSignature":"4/4","timeSignatureUnspecified":True,"sections":[
+                    {"title":"主歌","bars":[{"chords":["C", "G/B"], "chordTimingUnspecified":True}]},
+                    {"title":"副歌","bars":[{"chords":[],"unmeteredChordLines":[["C","Am"],["F","G"]]}]}]}
+        self.assertEqual(Score.model_validate(score).payload(),score)

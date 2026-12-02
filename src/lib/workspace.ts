@@ -85,6 +85,7 @@ const VALID_SETLIST_DISPLAY_MODES = new Set<SetlistDisplayMode>([
 
 export interface PendingSyncPayload {
   deletions?: WorkspaceDeletions;
+  setlistRevisions?: Record<string, number>;
   userId?: string;
   libraryId?: string;
   songs: StoredSong[];
@@ -412,6 +413,8 @@ export const normalizeStoredSetlist = (
 
   return {
     id: setlistId,
+    ...(typeof setlist.aiRevision === 'number' && Number.isSafeInteger(setlist.aiRevision) && setlist.aiRevision >= 0
+      ? { aiRevision: setlist.aiRevision } : {}),
     name: normalizeText(setlist.name, `Setlist ${index + 1}`),
     displayMode: normalizeSetlistDisplayMode(setlist.displayMode),
     createdBy: normalizeOptionalText(setlist.createdBy),
@@ -455,7 +458,7 @@ export const serializeSongLibrary = (library: StoredSong[]) =>
 
 export const serializeSetlists = (setlists: Setlist[]) =>
   JSON.stringify(
-    setlists.map(({ assignedToCurrentUser: _assignment, ...setlist }) => ({
+    setlists.map(({ assignedToCurrentUser: _assignment, aiRevision: _revision, ...setlist }) => ({
       ...setlist,
       songs: reindexSetlistSongs(setlist.songs).map(({ personalCapoOverride, sourceArchivedAt, sourceBaseline, ...song }) => song)
     }))
@@ -889,6 +892,9 @@ export const loadPendingSync = (scope?: PendingSyncScope): PendingSyncPayload | 
       projects,
       savedAt: parsed.savedAt,
       deletions: parseWorkspaceDeletions(parsed.deletions),
+      setlistRevisions: parsed.setlistRevisions && typeof parsed.setlistRevisions === 'object'
+        && !Array.isArray(parsed.setlistRevisions) && Object.values(parsed.setlistRevisions).every(revision => Number.isSafeInteger(revision) && revision >= 0)
+        ? parsed.setlistRevisions : undefined,
       userId: typeof parsed.userId === 'string' ? parsed.userId : undefined,
       libraryId: typeof parsed.libraryId === 'string' ? parsed.libraryId : undefined
     };

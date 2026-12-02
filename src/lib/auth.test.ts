@@ -3,7 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const auth = vi.hoisted(() => ({
   signInWithOAuth: vi.fn(),
   isNativePlatform: vi.fn(),
-  open: vi.fn()
+  open: vi.fn(),
+  gateway: false,
 }));
 
 vi.mock('./supabase', () => ({
@@ -12,12 +13,14 @@ vi.mock('./supabase', () => ({
 }));
 vi.mock('@capacitor/core', () => ({ Capacitor: { isNativePlatform: auth.isNativePlatform } }));
 vi.mock('@capacitor/browser', () => ({ Browser: { open: auth.open } }));
+vi.mock('./aiNavigation', async load => ({ ...await load<typeof import('./aiNavigation')>(), get isAiReviewGateway() { return auth.gateway; } }));
 
 import { takeInvitationAuthReturn, rememberInvitationAuthReturn } from './invitationJourney';
 import { NATIVE_AUTH_NEXT_PATH_STORAGE_KEY, signInWithGoogleRedirect } from './auth';
 
 beforeEach(() => {
   vi.clearAllMocks();
+  auth.gateway = false;
   localStorage.clear();
   auth.isNativePlatform.mockReturnValue(false);
   auth.signInWithOAuth.mockResolvedValue({ data: { url: 'https://accounts.google.com/example' }, error: null });
@@ -56,6 +59,17 @@ describe('Google account selection', () => {
     });
     expect(localStorage.getItem(NATIVE_AUTH_NEXT_PATH_STORAGE_KEY)).toBe('/team/invite/example');
     expect(auth.open).toHaveBeenCalledWith({ url: 'https://accounts.google.com/example' });
+  });
+
+  it('uses the neutral browser callback and retains the proposal when sign-in is initiated there', async () => {
+    auth.gateway = true;
+    const proposal = '/ai/review/35a215dd-cecb-4096-8d82-5d37de747cb4';
+    await signInWithGoogleRedirect(proposal);
+    const callback = new URL(auth.signInWithOAuth.mock.lastCall![0].options.redirectTo);
+    expect(callback.origin).toBe(window.location.origin);
+    expect(callback.pathname).toBe('/ai/callback');
+    expect(callback.searchParams.get('next')).toBe(proposal);
+    expect(auth.open).not.toHaveBeenCalled();
   });
 
   it('propagates a failed sign-in without opening a browser', async () => {

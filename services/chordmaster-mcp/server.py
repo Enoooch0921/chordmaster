@@ -1,0 +1,266 @@
+import base64
+import json
+import os
+from typing import Annotated, Literal
+from urllib.parse import urlsplit
+from uuid import UUID
+
+import httpx
+import uvicorn
+from fastmcp import FastMCP
+from fastmcp.exceptions import ToolError
+from fastmcp.server.auth import require_scopes
+from fastmcp.server.dependencies import get_access_token
+from fastmcp.server.middleware.rate_limiting import RateLimitingMiddleware
+from pydantic import Field
+
+from auth import ARRANGE, PROJECT, SCORE, ChordMasterAuth
+from drafts import (
+    AddSong, Identifier, NewEntry, Note, Operation, ProjectSettings, Score, ScoreSource,
+    SetlistSettings, Title, import_format, payload_bytes,
+)
+
+Query = Annotated[str, Field(max_length=120)]
+Offset = Annotated[int, Field(ge=0, le=1_000_000)]
+Limit = Annotated[int, Field(ge=1, le=50)]
+READ = {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False}
+PROPOSE = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
+SUMMARY = "kind,id,title,original_key,performance_key,key_mode,bpm,time_signature,setlist_id,setlist_name,order_index"
+LIST = "id,name,project,project_id,archived,updated_at"
+PROJECT_FIELDS = "id,name,library_id,archived,updated_at"
+
+
+def pattern(query):
+    # PostgREST translates * to SQL %. Escape literal wildcard characters.
+    if "*" in query:
+        raise ToolError("搜尋字詞不支援星號，請使用歌名或專案名稱。")
+    term = query.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"ilike.%{term}%"
+
+
+def build_server(auth, backend, public_key, app_base_url):
+    review_base = app_url(app_base_url)
+    mcp = FastMCP("ChordMaster · 歌單與歌譜", auth=auth, mask_error_details=True,
+                  instructions="歌單請用指定那一次的 entry。performance_key 是演出調。草稿和歌單預覽需本人開啟連結確認；pending 並未儲存到曲庫或歌單。")
+    mcp.add_middleware(RateLimitingMiddleware(max_requests_per_second=2, burst_capacity=12,
+                                              get_client_id=lambda _: get_access_token().subject))
+
+    async def request(method, path, **kwargs):
+        session = get_access_token()
+        if not session or not session.subject:
+            raise ToolError("請重新連接 ChordMaster。")
+        try:
+            async with httpx.AsyncClient(timeout=12) as client:
+                result = await client.request(method, f"{backend}/rest/v1/{path}", **kwargs,
+                    headers={"apikey": public_key, "Authorization": f"Bearer {session.token}"})
+        except httpx.HTTPError:
+            raise ToolError("目前無法連上 ChordMaster。重試同一提案時，請沿用 request_id。") from None
+        if result.status_code in (401, 403):
+            raise ToolError("沒有存取權限，請確認帳號、試用資格及資料範圍。")
+        if result.status_code in (400, 404, 409, 422):
+            raise ToolError("無法完成請求。請重新查詢目標，核對試用資格、權限、版本和輸入內容。")
+        if not result.is_success:
+            raise ToolError("ChordMaster 暫時無法處理，請稍後重試並沿用原 request_id。")
+        return result.json()
+
+    async def rows(view, select, **filters):
+        return await request("GET", view, params={"select": select, **filters})
+
+    async def rpc(name, **args):
+        return await request("POST", "rpc/" + name, json=args)
+
+    def review(proposal):
+        return {**proposal, "review_url": f"{review_base}/ai/review/{UUID(str(proposal['id']))}"}
+
+    async def propose(kind, payload, request_id):
+        if payload_bytes(payload) > 256 * 1024:
+            raise ToolError("單筆草稿最多 256 KiB。")
+        proposal = await rpc("mcp_propose", p_kind=kind, p_payload=payload, p_request_id=str(request_id))
+        return review(proposal)
+
+    async def page(view, select, offset, limit, **filters):
+        result = await rows(view, select, offset=offset, limit=limit+1, **filters)
+        return {"items": result[:limit], "next_offset": offset+limit if len(result) > limit else None}
+
+    @mcp.tool(annotations=READ)
+    async def list_projects(query: Query = "", include_archived: bool = False, library_id: Identifier | None = None,
+                            offset: Offset = 0, limit: Limit = 20) -> dict:
+        """列出可查看的專案及其 ID。可依名稱或可查看的曲庫篩選。"""
+        filters = {} if include_archived else {"archived": "eq.false"}
+        if query.strip():
+            filters["name"] = pattern(query)
+        if library_id:
+            filters["library_id"] = f"eq.{library_id}"
+        return await page("mcp_projects", PROJECT_FIELDS, offset, limit, order="updated_at.desc,id", **filters)
+
+    @mcp.tool(annotations=READ)
+    async def list_setlists(query: Query = "", project: Query = "", include_archived: bool = False,
+                           offset: Offset = 0, limit: Limit = 20, project_id: Identifier | None = None) -> dict:
+        """列出可查看的歌單，可依歌單或專案名稱搜尋。"""
+        filters = {} if include_archived else {"archived": "eq.false"}
+        if query.strip():
+            filters["name"] = pattern(query)
+        if project.strip():
+            filters["project"] = pattern(project)
+        if project_id:
+            filters["project_id"] = f"eq.{project_id}"
+        return await page("mcp_setlists", LIST, offset, limit, order="updated_at.desc,id", **filters)
+
+    @mcp.tool(annotations=READ)
+    async def get_setlist(setlist_id: Identifier, offset: Offset = 0, limit: Limit = 50) -> dict:
+        """讀取歌單與目前歌序、演出 Key 和 BPM。offset 是從 0 開始的歌曲位置。"""
+        lists = await rows("mcp_setlists", LIST, id=f"eq.{setlist_id}", limit=1)
+        if not lists:
+            raise ToolError("找不到可查看的歌單。")
+        songs = await page("mcp_songs", SUMMARY, offset, limit, setlist_id=f"eq.{setlist_id}",
+                           kind="eq.entry", order="order_index,id")
+        return {"setlist": lists[0], "songs": songs}
+
+    @mcp.tool(annotations=READ)
+    async def search_songs(query: Query = "", setlist_id: Identifier | None = None,
+                           include_archived: bool = False, offset: Offset = 0, limit: Limit = 20,
+                           library_id: Identifier | None = None) -> dict:
+        """按歌名搜尋。指定 setlist_id 取得演出版本；指定 library_id 找該曲庫可加入歌單的原曲 ID。"""
+        if library_id and setlist_id:
+            raise ToolError("請擇一指定歌單或曲庫。")
+        filters = {} if include_archived else {"archived": "eq.false"}
+        if query.strip():
+            filters["title"] = pattern(query)
+        if library_id:
+            return await page("mcp_library_song_refs", "id,library_id,title,archived", offset, limit,
+                              library_id=f"eq.{library_id}", order="title,id", **filters)
+        if setlist_id:
+            filters["setlist_id"] = f"eq.{setlist_id}"
+        return await page("mcp_songs", SUMMARY, offset, limit, order="title,kind,id", **filters)
+
+    @mcp.tool(annotations=READ)
+    async def get_song(kind: Literal["entry", "library"], id: Identifier) -> dict:
+        """用查詢結果的 kind 和 id 讀歌曲資料、詞曲作者和段落順序（含重複）。"""
+        matches = await rows("mcp_songs", SUMMARY+",composer,lyricist,sections",
+                             kind=f"eq.{kind}", id=f"eq.{id}", limit=1)
+        if not matches:
+            raise ToolError("找不到可查看的歌曲。")
+        return matches[0]
+
+    @mcp.tool(annotations=READ)
+    async def list_libraries() -> dict:
+        """列出帳號可使用的曲庫與各曲庫可執行的操作。can_import_score 標記可匯入的曲庫。"""
+        return await rpc("mcp_list_targets")
+
+    @mcp.tool(annotations=READ)
+    async def get_score_import_format() -> dict:
+        """取得單首譜面草稿 v1 的 JSON 格式、紙本／音訊／YouTube 來源說明與範例。"""
+        return import_format()
+
+    @mcp.tool(annotations=PROPOSE, auth=require_scopes(SCORE))
+    async def submit_score_draft(request_id: UUID, library_id: Identifier, format_version: Literal[1],
+                                 score: Score, questions: Annotated[list[Note], Field(max_length=64)] | None = None,
+                                 source: ScoreSource | None = None) -> dict:
+        """提交一首以紙本或實際可分析的錄音轉出的草稿，由本人在 review_url 確認指定個人或團隊曲庫。疑問請附頁碼或時間碼。"""
+        payload = {"library_id": library_id, "score": score.payload(), "questions": questions or []}
+        if source is not None:
+            payload["source"] = source.payload()
+        return await propose("import_score", payload, request_id)
+
+    @mcp.tool(annotations=PROPOSE, auth=require_scopes(ARRANGE))
+    async def preview_setlist_changes(request_id: UUID, setlist_id: Identifier,
+            operations: Annotated[list[Operation], Field(max_length=100)] | None = None,
+            settings: SetlistSettings | None = None) -> dict:
+        """預覽調序、演出 Key／BPM、加歌或移出歌曲，以及改名、歸檔、還原或變更專案。before_entry_id=null 指末尾。set_key 用 null 沿用譜面調，set_bpm 用 null 清除這次演出的 BPM，project_id 用 null 移至未分類。"""
+        ops = [operation.model_dump(mode="json", exclude={"key"} if isinstance(operation, AddSong) and operation.key is None else set())
+               for operation in operations or []]
+        if not ops and settings is None:
+            raise ToolError("請指定歌單變更。")
+        payload = {"setlist_id": setlist_id, "operations": ops}
+        if settings is not None:
+            payload["settings"] = settings.model_dump(mode="json", exclude_unset=True)
+        return await propose("edit_setlist", payload, request_id)
+
+    @mcp.tool(annotations=PROPOSE, auth=require_scopes(ARRANGE))
+    async def preview_new_setlist(request_id: UUID, library_id: Identifier, name: Title,
+                                  songs: Annotated[list[NewEntry], Field(max_length=100)] | None = None,
+                                  project_id: Identifier | None = None) -> dict:
+        """預覽新歌單，可在同一曲庫選專案。依順序傳原曲 ID，或留空建立空白歌單。"""
+        payload = {"library_id": library_id, "name": name, "songs": [song.payload() for song in songs or []]}
+        if project_id is not None:
+            payload["project_id"] = project_id
+        return await propose("create_setlist", payload, request_id)
+
+    @mcp.tool(annotations=PROPOSE, auth=require_scopes(PROJECT))
+    async def preview_new_project(request_id: UUID, library_id: Identifier, name: Title) -> dict:
+        """在有權管理的曲庫預覽一個新專案。請使用者開啟 review_url 確認。"""
+        return await propose("create_project", {"library_id": library_id, "name": name}, request_id)
+
+    @mcp.tool(annotations=PROPOSE, auth=require_scopes(PROJECT))
+    async def preview_project_changes(request_id: UUID, project_id: Identifier, settings: ProjectSettings) -> dict:
+        """預覽改名、歸檔或還原專案。請使用者開啟 review_url 確認。"""
+        return await propose("edit_project", {"project_id": project_id, "settings": settings.payload()}, request_id)
+
+    @mcp.tool(annotations=READ)
+    async def get_proposal_status(proposal_id: UUID) -> dict:
+        """查詢本人的草稿是否待確認、已儲存、已捨棄或到期。只回傳相應授權範圍內的收據。"""
+        scopes = get_access_token().scopes
+        if not {SCORE, ARRANGE, PROJECT}.intersection(scopes):
+            raise ToolError("請重新連線並同意對應的操作授權。")
+        proposal = await rpc("mcp_get_proposal", p_id=str(proposal_id))
+        required = {"edit_setlist": ARRANGE, "create_setlist": ARRANGE,
+                    "create_project": PROJECT, "edit_project": PROJECT, "import_score": SCORE}
+        if required.get(proposal.get("kind")) not in scopes:
+            raise ToolError("無法查看此提案。")
+        return review({k: proposal[k] for k in ("id","kind","status","expires_at","receipt") if k in proposal})
+
+    return mcp
+
+
+def origin_setting(name, default=None, private_origin=None):
+    value = (os.environ.get(name) or default or "").rstrip("/")
+    parsed = urlsplit(value)
+    if not parsed.hostname or parsed.username or parsed.password or parsed.path or parsed.query or parsed.fragment:
+        raise ValueError(f"{name} must be an origin.")
+    if value != private_origin and parsed.scheme != "https" and not (parsed.scheme == "http" and parsed.hostname in ("localhost","127.0.0.1")):
+        raise ValueError(f"{name} requires HTTPS or loopback.")
+    return value
+
+
+def app_url(value):
+    value = value.rstrip("/")
+    parsed = urlsplit(value)
+    if (not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment
+            or parsed.scheme != "https" and (parsed.scheme != "http" or parsed.hostname not in ("localhost", "127.0.0.1"))
+            or any(part in (".", "..") for part in parsed.path.split("/"))):
+        raise ValueError("APP_PUBLIC_BASE_URL requires an absolute HTTPS app URL or loopback HTTP.")
+    return value
+
+
+def public_api_key():
+    key = os.environ["SUPABASE_ANON_KEY"]
+    if key.startswith("sb_publishable_"):
+        return key
+    try:
+        _, payload, _ = key.split(".")
+        role = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))["role"]
+    except (ValueError, KeyError, TypeError):
+        role = None
+    if role != "anon":
+        raise ValueError("Configure a Supabase publishable or legacy anon key.")
+    return key
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    origin = origin_setting("MCP_ORIGIN", "http://localhost:3000")
+    backend = origin_setting("SUPABASE_URL", private_origin="http://mcp-ingress:8081")
+    auth_backend = origin_setting("MCP_INTERNAL_AUTH_URL", private_origin="http://chordmaster-auth:9999") if os.getenv("MCP_INTERNAL_AUTH_URL") else None
+    # Public deployments must explicitly choose the browser-facing Auth URL.
+    public_auth = origin_setting("AUTH_PUBLIC_ORIGIN", backend if urlsplit(origin).hostname == "localhost" else None)
+    key = public_api_key()
+    signing = os.environ["MCP_SIGNING_KEY"]
+    if len(signing) < 32:
+        raise ValueError("MCP_SIGNING_KEY must contain at least 32 random characters.")
+    connection_key = bytes.fromhex(os.environ["MCP_CONNECTION_KEY"])
+    auth = ChordMasterAuth(origin=origin, backend=backend, public_auth=public_auth, public_key=key,
+                           signing_key=signing, connection_key=connection_key, auth_backend=auth_backend)
+    mcp = build_server(auth, backend, key, os.environ["APP_PUBLIC_BASE_URL"])
+    app = mcp.http_app(path="/mcp", stateless_http=True, json_response=True,
+                       allowed_hosts=[urlsplit(origin).netloc])
+    uvicorn.run(app, host=os.getenv("BIND_HOST", "127.0.0.1"), port=int(os.getenv("PORT", "3000")), access_log=False)

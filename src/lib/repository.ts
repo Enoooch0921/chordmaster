@@ -81,12 +81,14 @@ interface SongRow {
 const SONG_SELECT = 'id, library_id, title, content_json, client_legacy_id, archived_at, archived_by, created_by, updated_by, created_at, updated_at';
 
 interface LibraryRowIdentity {
+  ai_revision?: number | null;
   id: string;
   library_id: string;
   created_by: string;
 }
 
 interface SetlistRow {
+  ai_revision?: number | null;
   id: string;
   library_id: string;
   name: string;
@@ -329,7 +331,7 @@ export interface WorkspaceRepository {
   saveSetlist(setlist: Setlist, previousSetlist?: Setlist, options?: SetlistSaveOptions): Promise<void>;
   saveProject(project: Project, beforeWrite?: () => void): Promise<void>;
   deleteSong(id: string, beforeWrite?: () => void): Promise<void>;
-  deleteSetlist(id: string, beforeWrite?: () => void): Promise<void>;
+  deleteSetlist(id: string, beforeWrite?: () => void, revision?: number): Promise<void>;
   deleteProject(id: string, beforeWrite?: () => void): Promise<void>;
   trashWorkspaceResource(type: 'project' | 'setlist' | 'entry', id: string, expected: Record<string, unknown>): Promise<string>;
   trashWorkspaceResources(resources: Array<{ type: HistoryTrashResource['type']; id: string; expected: Record<string, unknown> }>): Promise<HistoryTrashResource[]>;
@@ -351,8 +353,8 @@ export interface WorkspaceRepository {
   setSetlistMemberRole(setlistId: string, userId: string, role: SharedMemberRole): Promise<void>;
   setProjectMemberRole(projectId: string, userId: string, role: SharedMemberRole): Promise<void>;
   removeSharedMember(resourceType: ShareResourceType, resourceId: string, userId: string): Promise<void>;
-  setProjectSetlistSongKey(setlistSongId: string, key: string | null): Promise<void>;
-  saveSharedSetlistSongSettings(setlistId: string, entryId: string, settings: SharedSetlistSongSettings): Promise<Song>;
+  setProjectSetlistSongKey(setlistSongId: string, key: string | null, expectedKey?: string | null): Promise<void>;
+  saveSharedSetlistSongSettings(setlistId: string, entryId: string, settings: SharedSetlistSongSettings, expectedTempo?: number | null): Promise<Song>;
   reorderProjectSetlist(setlistId: string, songIds: string[]): Promise<void>;
   saveCapoOverride(setlistSongId: string, capo: number | null): Promise<void>;
   getShareContacts(): Promise<ShareContact[]>;
@@ -400,7 +402,7 @@ const getWritableLibraryRow = async (table: WritableLibraryTable, id: string, li
 
   const { data, error } = await supabase
     .from(table)
-    .select('id, library_id, created_by')
+    .select(table === 'setlists' ? '*' : 'id, library_id, created_by')
     .eq('id', id)
     .maybeSingle<LibraryRowIdentity>();
 
@@ -466,6 +468,7 @@ const mapSetlistRows = (
 
     const normalizedSetlist = normalizeStoredSetlist({
       id: row.id,
+      aiRevision: row.ai_revision ?? undefined,
       name: row.name,
       displayMode: row.display_mode,
       archived: row.archived ?? false,
@@ -1132,7 +1135,7 @@ const getLibraryWorkspace = async (
       .returns<SongRow[]>(),
     supabase
       .from('setlists')
-      .select('id, library_id, name, display_mode, show_lyrics, archived, project_id, client_legacy_id, created_by, updated_by, created_at, updated_at')
+      .select('*')
       .eq('library_id', libraryId)
       .limit(250)
       .abortSignal(requestSignal)
@@ -1379,7 +1382,7 @@ const getJoinedSetlistsUnsafe = async (userId: string): Promise<JoinedSetlist[]>
   ] = await Promise.all([
     supabase
       .from('setlists')
-      .select('id, library_id, name, display_mode, show_lyrics, archived, project_id, created_by, updated_by, created_at, updated_at')
+      .select('*')
       .in('id', joinedSetlistIds)
       .returns<SetlistRow[]>(),
     supabase
@@ -1483,22 +1486,19 @@ const prepareEntryTrashExpected = async (libraryId: string, id: string, expected
   return { ...guarded, songData: score };
 };
 
-const persistSetlistSongs = async (setlist: Setlist, previousSetlist?: Setlist, options?: SetlistSaveOptions) => {
+const readSetlistEntryIds = async (setlistId: string): Promise<string[]> => {
   if (!supabase) {
     throw new Error('Supabase is not configured.');
   }
+  const { data, error } = await supabase.from('setlist_songs')
+    .select('id').eq('setlist_id', setlistId).returns<Array<{ id: string }>>();
+  if (error) throw error;
+  return (data ?? []).map(entry => entry.id);
+};
 
-  // Keep existing song rows alive: delete-all briefly publishes an empty list
-  // to viewers and cascades deletion of everyone's personal Capo preferences.
-  let previousIds = previousSetlist?.songs.map((song) => song.id);
-  if (!previousIds) {
-    const { data, error } = await supabase.from('setlist_songs')
-      .select('id').eq('setlist_id', setlist.id).returns<Array<{ id: string }>>();
-    if (error) throw error;
-    previousIds = (data ?? []).map((song) => song.id);
-  }
-
-  const rows = reindexSetlistSongs(setlist.songs).map((song, index) => ({
+const setlistEntryChanges = (setlist: Setlist, previousSetlist?: Setlist, options?: SetlistSaveOptions) => {
+  const normalized = reindexSetlistSongs(setlist.songs);
+  const rows = normalized.map((song, index) => ({
     id: song.id,
     setlist_id: setlist.id,
     song_id: song.songId,
@@ -1520,9 +1520,15 @@ const persistSetlistSongs = async (setlist: Setlist, previousSetlist?: Setlist, 
   });
   const previousRows = new Map(reindexSetlistSongs(previousSetlist?.songs ?? [])
     .map((song, index) => [song.id, comparable(song, index)]));
-  const normalized = reindexSetlistSongs(setlist.songs);
   const changedRows = rows.filter((row, index) => previousRows.get(row.id) !== comparable(normalized[index], index));
+  return { rows, changedRows };
+};
 
+const persistSetlistSongs = async (setlist: Setlist, previousSetlist?: Setlist, options?: SetlistSaveOptions) => {
+  if (!supabase) throw new Error('Supabase is not configured.');
+  // Keep existing row IDs to preserve viewers' personal Capo settings.
+  const previousIds = previousSetlist?.songs.map(entry => entry.id) ?? await readSetlistEntryIds(setlist.id);
+  const { rows, changedRows } = setlistEntryChanges(setlist, previousSetlist, options);
   if (changedRows.length > 0) {
     options?.beforeWrite?.();
     const { error } = await supabase.from('setlist_songs').upsert(changedRows, { onConflict: 'id' });
@@ -1678,6 +1684,28 @@ export const createCloudRepository = (params: {
     // archive, move-to-project) into a single round-trip instead of three.
     const songsUnchanged = previousSetlist
       && setlistSongsSignature(setlist.songs) === setlistSongsSignature(previousSetlist.songs);
+
+    if (previousSetlist || existingSetlist) {
+      const { rows, changedRows } = setlistEntryChanges(setlist, previousSetlist, options);
+      const retained = new Set(rows.map(row => row.id));
+      const previousIds = previousSetlist?.songs.map(entry => entry.id) ?? await readSetlistEntryIds(setlist.id);
+      options?.beforeWrite?.();
+      const { data, error } = await supabase.rpc('save_setlist_checked', {
+        p_library_id: libraryId,
+        p_id: setlist.id,
+        p_revision: setlist.aiRevision ?? previousSetlist?.aiRevision ?? 0,
+        p_header: payload,
+        p_changes: changedRows,
+        p_removed: previousIds.filter(id => !retained.has(id)),
+        p_team_role: options?.teamRole ?? null
+      });
+      if (!error) {
+        if (data === true) return;
+        throw new Error('The setlist save was not confirmed.');
+      }
+      if (existingSetlist?.ai_revision !== undefined || setlist.aiRevision !== undefined || previousSetlist?.aiRevision !== undefined
+        || (error.code !== 'PGRST202' && error.code !== '42883')) throw error;
+    }
 
     options?.beforeWrite?.();
     await persistLibraryRow('setlists', payload, existingSetlist);
@@ -2343,17 +2371,19 @@ export const createCloudRepository = (params: {
       }
     },
 
-    async deleteSetlist(id, beforeWrite) {
+    async deleteSetlist(id, beforeWrite, revision) {
       if (!supabase) {
         throw new Error('Supabase is not configured.');
       }
 
       const libraryId = await ensureLibraryId();
       beforeWrite?.();
-      await supabase
-        .from('setlist_songs')
-        .delete()
-        .eq('setlist_id', id);
+      const checked = await supabase.rpc('delete_setlist_checked', { p_library_id: libraryId, p_id: id, p_revision: revision ?? 0 });
+      if (!checked.error) {
+        if (checked.data === true) return;
+        throw new Error('The setlist deletion was not confirmed.');
+      }
+      if (revision !== undefined || (checked.error.code !== 'PGRST202' && checked.error.code !== '42883')) throw checked.error;
 
       beforeWrite?.();
       const { error } = await supabase
@@ -2488,7 +2518,8 @@ export const createCloudRepository = (params: {
             .filter((song): song is SetlistSong => Boolean(song)))
         };
 
-        await saveSetlistToLibrary(normalizedSetlist, libraryId);
+        const previousSetlist = existingMatches.length === 1 ? existingMatches[0] : undefined;
+        await saveSetlistToLibrary({ ...normalizedSetlist, aiRevision: previousSetlist?.aiRevision }, libraryId, previousSetlist);
       }
 
       const [workspace, joined] = await Promise.all([
@@ -2607,8 +2638,15 @@ export const createCloudRepository = (params: {
       if (error) throw error;
     },
 
-    async setProjectSetlistSongKey(setlistSongId, key) {
+    async setProjectSetlistSongKey(setlistSongId, key, expectedKey) {
       if (!supabase) throw new Error('Supabase is not configured.');
+      if (expectedKey !== undefined) {
+        const { error } = await supabase.rpc('set_shared_entry_key_checked', {
+          p_entry_id: setlistSongId, p_expected: expectedKey, p_key: key
+        });
+        if (!error) return;
+        if (error.code !== 'PGRST202' && error.code !== '42883') throw new Error(error.message);
+      }
       const { error } = await supabase.rpc('set_project_setlist_song_key', {
         p_setlist_song_id: setlistSongId,
         p_key: key
@@ -2616,8 +2654,15 @@ export const createCloudRepository = (params: {
       if (error) throw error;
     },
 
-    async saveSharedSetlistSongSettings(setlistId, entryId, settings) {
+    async saveSharedSetlistSongSettings(setlistId, entryId, settings, expectedTempo) {
       if (!supabase) throw new Error('Supabase is not configured.');
+      if (expectedTempo !== undefined) {
+        const { data, error } = await supabase.rpc('save_shared_setlist_song_settings_checked', {
+          p_setlist_id: setlistId, p_entry_id: entryId, p_settings: settings, p_expected_tempo: expectedTempo
+        });
+        if (!error) return normalizeSongBars(data as Song);
+        if (error.code !== 'PGRST202' && error.code !== '42883') throw error;
+      }
       const { data, error } = await supabase.rpc('save_shared_setlist_song_settings', {
         p_setlist_id: setlistId, p_entry_id: entryId, p_settings: settings
       });

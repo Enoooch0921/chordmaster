@@ -1,7 +1,8 @@
 import { createClient } from '@supabase/supabase-js';
 import { createAuthFetch } from './authRefreshFetch';
+import { isAiReviewGateway } from './aiNavigation';
 
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL?.trim();
+const supabaseUrl = isAiReviewGateway ? window.location.origin : import.meta.env.VITE_SUPABASE_URL?.trim();
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim();
 
 export const hasSupabaseConfig = Boolean(supabaseUrl && supabaseAnonKey);
