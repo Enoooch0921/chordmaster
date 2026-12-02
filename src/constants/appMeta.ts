@@ -95,6 +95,15 @@ const localizedMeta: Record<AppLanguage, {
       {
         version: APP_VERSION,
         date: '2026-12-02',
+        title: 'Modulation labels and single-line pagination',
+        bullets: [
+          'Chart headers show Cm to Eb correctly and preserve the key labels when transposing or using a capo.',
+          'Single-line charts fit music and blank staves above the footer in preview and print.'
+        ]
+      },
+      {
+        version: '0.12.84',
+        date: '2026-12-02',
         title: 'Mobile entry and pickup slurs',
         bullets: [
           'On phones, audition and key menus open inside the input keyboard, keeping the score in view.',
@@ -1538,6 +1547,15 @@ const localizedMeta: Record<AppLanguage, {
     changelogEntries: [
       {
         version: APP_VERSION,
+        date: '2026-12-02',
+        title: '轉調標示與單行譜分頁',
+        bullets: [
+          '譜頭正確顯示 Cm 轉 Eb，整首移調或使用 Capo 時也會保留各段調名。',
+          '單行譜依小節高度與行距分頁，讓最後一行和空白譜線都留在頁尾上方。'
+        ]
+      },
+      {
+        version: '0.12.84',
         date: '2026-12-02',
         title: '手機輸入與弱起連接線',
         bullets: [

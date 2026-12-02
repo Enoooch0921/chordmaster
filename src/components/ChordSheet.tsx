@@ -7,7 +7,7 @@ import PickupPreview from './PickupPreview';
 import { getPickupDisplay, PICKUP_EDITOR_SECTION_ID } from '../utils/pickupUtils';
 import { getSongTempoStates, hasTempoEvent } from '../utils/tempoEvents';
 import { practiceKey, practiceTempo, type PracticeTuning } from '../lib/practiceTuning';
-import { currentKeyMode } from '../utils/keyMode';
+import { currentKeyMode, formatKeyName } from '../utils/keyMode';
 import type { TonalMode } from '../types';
 import { hasUnmeteredChords } from '../utils/unmeteredChords';
 import { isClosedBar } from '../utils/closedBar';
@@ -42,6 +42,7 @@ import {
   createSongMeterIndex,
   getSongKeyStates,
   getSongDisplayKeyStates,
+  type SongKeyStates,
   isBarCompletelyEmpty
 } from '../lib/songEditing';
 import { getNashvilleFontFamily } from '../constants/nashvilleFonts';
@@ -671,31 +672,38 @@ const FormattedChord = React.memo(function FormattedChord({
   );
 });
 
-const getConsecutiveKeySequence = (keys: Key[]) => (
-  keys.reduce<Key[]>((sequence, key) => {
-    if (sequence[sequence.length - 1] !== key) {
-      sequence.push(key);
-    }
-    return sequence;
-  }, [])
-);
-
-const areKeySequencesEqual = (left: Key[], right: Key[]) => (
-  left.length === right.length && left.every((key, index) => key === right[index])
-);
+function getChartKeyNames(sections: Section[], states: SongKeyStates, baseKey: Key, baseMode: TonalMode, capo = 0) {
+  const names: string[] = [];
+  let mode = baseMode;
+  const append = (key: Key) => {
+    const name = formatKeyName(capo ? getPlayKey(key, capo) : key, mode);
+    if (names.at(-1) !== name) names.push(name);
+  };
+  const hasBars = sections.some(section => section.bars.length > 0);
+  sections.forEach((section, sectionIndex) => {
+    // Explicit destinations are bare keys as entered in the modulation picker.
+    if (section.keyChangeTo) mode = 'major';
+    if (!hasBars) append(states.sectionActiveKeys[sectionIndex]);
+    section.bars.forEach((bar, barIndex) => {
+      if (bar.keyChangeTo) mode = 'major';
+      append(states.barActiveKeys[sectionIndex][barIndex]);
+    });
+  });
+  if (!names.length) append(baseKey);
+  return names;
+}
 
 const FormattedKeySequence: React.FC<{
-  keys: Key[];
-  mode?: TonalMode;
+  keys: string[];
   nashvilleFontFamily?: string;
   chordFontFamily?: string;
-}> = ({ keys, mode = 'major', nashvilleFontFamily, chordFontFamily }) => (
+}> = ({ keys, nashvilleFontFamily, chordFontFamily }) => (
   <span className="inline-flex items-baseline whitespace-nowrap">
     {keys.map((key, index) => (
       <React.Fragment key={`${key}-${index}`}>
         {index > 0 && <span className="mx-1 text-gray-900 font-bold">-</span>}
         <FormattedChord
-          chordString={`${key}${mode === 'minor' ? 'm' : ''}`}
+          chordString={key}
           nashvilleFontFamily={nashvilleFontFamily}
           chordFontFamily={chordFontFamily}
         />
@@ -1943,16 +1951,10 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
     ? getSongDisplayKeyStates(song, displayedCurrentKey)
     : songKeyStates;
   const sectionStartKeys = songKeyStates.sectionActiveKeys;
-  const chartWrittenKeySequence = songKeyStates.barActiveKeys.flat().length > 0
-    ? songKeyStates.barActiveKeys.flat()
-    : (sectionStartKeys.length > 0 ? sectionStartKeys : [baseWrittenKey]);
-  const displayedChartKeySequence = getConsecutiveKeySequence(
-    displayKeyStates.barActiveKeys.flat().length > 0
-      ? displayKeyStates.barActiveKeys.flat()
-      : displayKeyStates.sectionActiveKeys.length > 0
-        ? displayKeyStates.sectionActiveKeys
-        : [displayedCurrentKey]
-  );
+  const modulationSections = transposeFromOriginal ? song.sections : [];
+  const writtenMode = song.originalKeyMode ?? 'major';
+  const displayMode = currentKeyMode(song);
+  const displayedChartKeySequence = getChartKeyNames(modulationSections, displayKeyStates, displayedCurrentKey, displayMode);
   const tempoStates = getSongTempoStates(song);
   const displayTempo = (bpm: number | undefined) => practiceTuning ? practiceTempo(bpm, practiceTuning.tempoRatio) : bpm;
   const baseTempo = displayTempo(song.tempo);
@@ -1961,14 +1963,14 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
     return bpm === undefined ? (language === 'zh' ? '回到全曲速度' : 'Restore song tempo') : `♩ = ${bpm}`;
   };
   const metadataKeySequence = showWrittenKeyInMetadata
-    ? getConsecutiveKeySequence(chartWrittenKeySequence)
+    ? getChartKeyNames(modulationSections, songKeyStates, baseWrittenKey, writtenMode)
     : displayedChartKeySequence;
-  const metadataPlayKeySequence = showWrittenKeyInMetadata && (!areKeySequencesEqual(metadataKeySequence, displayedChartKeySequence) || currentKeyMode(song) !== (song.originalKeyMode ?? 'major'))
+  const metadataPlayKeySequence = showWrittenKeyInMetadata && (displayMode !== writtenMode || metadataKeySequence.join('-') !== displayedChartKeySequence.join('-'))
     ? displayedChartKeySequence
     : null;
-  const displayedPlayKeySequence = getConsecutiveKeySequence(
-    displayedChartKeySequence.map((key) => getPlayKey(key, capo))
-  );
+  const displayedPlayKeySequence = capo > 0
+    ? getChartKeyNames(modulationSections, displayKeyStates, displayedCurrentKey, displayMode, capo)
+    : [];
 
   const getFlashColor = (accent: string) => {
     switch (accent) {
@@ -1988,8 +1990,8 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
   const mapSteps = React.useMemo(() => getSongMap(song), [song.songMap, song.sections]);
   const inlineMap = mapSteps.length <= 6;
   const showSongMap = shouldShowSongMap(song);
-  const ROWS_PER_PAGE_FIRST = barRowCount === 3 ? 8 : barRowCount === 1 ? 18 : 10;
-  const ROWS_PER_PAGE_OTHER = barRowCount === 3 ? 9 : barRowCount === 1 ? 21 : 10;
+  const ROWS_PER_PAGE_FIRST = barRowCount === 3 ? 8 : 10;
+  const ROWS_PER_PAGE_OTHER = barRowCount === 3 ? 9 : 10;
   const allowAddBar = Boolean(onAddBarClick);
   const allowAddSectionAfter = Boolean(onAddSectionAfterClick);
   // Older drafts can contain orphaned sections left behind by a cancelled
@@ -2138,17 +2140,38 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
   const previewBottomLaneClass = 'h-[18px] flex items-center overflow-visible';
   const notationLaneHitClass = 'before:absolute before:left-0 before:right-0 before:-top-2 before:-bottom-2 before:content-[""]';
 
+  const singleLineBlankHeight = 34;
   const getNotationRowHeight = (row: PreviewSheetRow) => Math.max(
     row.bars.some(bar => bar?.chordTimingUnspecified) ? row.hasThreeNotationRows ? 120 : row.hasLowerNotationRows ? 90 : 50 : 0,
-    row.hasThreeNotationRows ? 94 : barRowCount === 1 ? row.hasLowerNotationRows ? 58 : 34 : 68
+    row.hasThreeNotationRows ? 94 : barRowCount === 1 ? row.hasLowerNotationRows ? 58 : singleLineBlankHeight : 68
   ) + (row.extraRhythmRows ?? 0) * 22 + (row.extraJianpuRows ?? 0) * 24 + (row.extraChordPassRows ?? 0) * 36;
   // A4 at 794 × 1123: reserve padding, header and footer before fitting rows.
-  // Two-line charts may tighten only the space BETWEEN rows, down to 20px.
-  // Keep explicit one-/three-line density and unmetered layouts unchanged.
+  // A single-line row and its gap must both fit, including on continuation pages.
   const getPageMusicHeight = (pageIndex: number) => pageIndex === 0 ? 900 : 940;
+  const singleLineMinGap = 16;
+  const getSingleLineRowHeight = (row: PreviewSheetRow) => {
+    if (row.kind === 'closed-filler') return 0;
+    if (!row.unmetered) return getNotationRowHeight(row);
+    const block = row.bars[0];
+    const sectionStart = row.startBIdx === 0 ? song.sections[row.sIdx] : undefined;
+    const labels = [
+      hasTempoEvent(block) || (sectionStart && hasTempoEvent(sectionStart)),
+      block.chordKeyUnspecified,
+      block.keyChangeTo || sectionStart?.keyChangeTo
+    ].filter(Boolean).length;
+    // 16px block padding, a 15px heading, and an 8px gap before each line or label.
+    return 31 + (block.unmeteredChordLines?.length ?? 0) * 36 + labels * 23 + (block.annotation ? 15 : 0);
+  };
+  const getSingleLineRowsHeight = (rows: PreviewSheetRow[]) => rows.reduce((height, row) => height + getSingleLineRowHeight(row), 0);
+  const singleLineSpaceLeft = (rows: PreviewSheetRow[], pageIndex: number) => getPageMusicHeight(pageIndex)
+    - getSingleLineRowsHeight(rows) - Math.max(0, rows.length - 1) * singleLineMinGap;
+  const singleLineBlankRows = (rows: PreviewSheetRow[], pageIndex: number) =>
+    Math.floor(singleLineSpaceLeft(rows, pageIndex) / (singleLineBlankHeight + singleLineMinGap));
   const canFitTwoLineRows = (rows: PreviewSheetRow[]) => barRowCount === 2
     && rows.every(row => row.kind !== 'closed-filler' && !row.unmetered && !row.bars.some(bar => bar.chordTimingUnspecified));
-  const fitsPage = (rows: PreviewSheetRow[], pageIndex: number) => canFitTwoLineRows(rows)
+  const fitsPage = (rows: PreviewSheetRow[], pageIndex: number) => barRowCount === 1
+    ? singleLineSpaceLeft(rows, pageIndex) >= 0
+    : canFitTwoLineRows(rows)
     ? rows.length <= 10 && rows.reduce((sum, row) => sum + getNotationRowHeight(row), 0) + Math.max(0, rows.length - 1) * 20 <= getPageMusicHeight(pageIndex)
     : rows.reduce((sum, row) => sum + row.layoutWeight, 0) <= (pageIndex === 0 ? ROWS_PER_PAGE_FIRST : ROWS_PER_PAGE_OTHER);
   const getPageRowGap = (rows: PreviewSheetRow[], pageIndex: number) => canFitTwoLineRows(rows) && rows.length > 1
@@ -2171,7 +2194,9 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
       && activePageRows.length > 0
       && !fitsPage([...activePageRows, row, nextRow], pages.length);
     if (wouldOrphanSectionStart) {
-      const remainingPageWeight = activePageCapacity - activePageWeight;
+      const remainingPageWeight = barRowCount === 1
+        ? singleLineBlankRows(activePageRows, pages.length)
+        : activePageCapacity - activePageWeight;
       if (remainingPageWeight > 0) {
         const previousRow = activePageRows.at(-1);
         activePageRows.push({
@@ -2259,7 +2284,14 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
         const currentSectionRow = pageRows.find((row) => row.sectionTitle) ?? pageRows[0] ?? null;
         const currentSectionIndex = currentSectionRow ? currentSectionRow.sIdx + 1 : 0;
         const currentSectionTitle = currentSectionRow?.sectionTitle ?? song.sections[currentSectionRow?.sIdx ?? 0]?.title ?? '';
+        const blankRows = excerpt || pIdx !== pages.length - 1 ? 0 : Math.max(0, Math.floor(barRowCount === 1
+          ? singleLineBlankRows(pageRows, pIdx)
+          : (pIdx === 0 ? ROWS_PER_PAGE_FIRST : ROWS_PER_PAGE_OTHER) - pageRows.reduce((sum, row) => sum + row.layoutWeight, 0)));
+        const gapCount = pageRows.length + blankRows - 1;
         const pageRowGap = getPageRowGap(pageRows, pIdx);
+        const rowGap = barRowCount === 1 && !excerpt && gapCount > 0
+          ? `clamp(0px, calc((100% - ${getSingleLineRowsHeight(pageRows) + blankRows * singleLineBlankHeight}px) / ${gapCount}), var(--sheet-row-gap))`
+          : pageRowGap === null ? undefined : `min(var(--sheet-row-gap), ${pageRowGap}px)`;
 
         const credits = (hasCredits || onMetaClick) && (
           <span {...getMetaAnchorProps('credits')} title={creditLine || undefined}
@@ -2344,7 +2376,6 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                         >
                           <FormattedKeySequence
                             keys={metadataPlayKeySequence}
-                            mode={currentKeyMode(song)}
                             nashvilleFontFamily={nashvilleFontFamily}
                             chordFontFamily={chordFontFamily}
                           />
@@ -2362,7 +2393,6 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                         >
                           <FormattedKeySequence
                             keys={metadataKeySequence}
-                            mode={showWrittenKeyInMetadata ? song.originalKeyMode ?? 'major' : currentKeyMode(song)}
                             nashvilleFontFamily={nashvilleFontFamily}
                             chordFontFamily={chordFontFamily}
                           />
@@ -2383,7 +2413,7 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                           className={`flex items-center gap-1.5 shrink-0 ${onMetaClick ? 'cursor-pointer rounded-sm transition-shadow hover:shadow-[0_0_0_2px_rgba(99,102,241,0.28)]' : ''}`}
                         >
                           <span className="text-indigo-600 font-semibold">Capo {capo}</span>
-                          <span className="text-gray-400 font-medium">(<FormattedKeySequence keys={displayedPlayKeySequence} mode={currentKeyMode(song)} nashvilleFontFamily={nashvilleFontFamily} chordFontFamily={chordFontFamily} />)</span>
+                          <span className="text-gray-400 font-medium">(<FormattedKeySequence keys={displayedPlayKeySequence} nashvilleFontFamily={nashvilleFontFamily} chordFontFamily={chordFontFamily} />)</span>
                         </div>
                       </>
                     )}
@@ -2451,8 +2481,8 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
           {/* Content Area */}
           <div
             data-sheet-content-area
-            className={`flex-1 flex flex-col min-h-0 w-full [--sheet-row-gap:24px] sm:[--sheet-row-gap:32px] ${barRowCount === 1 ? 'gap-y-4 sm:gap-y-5' : 'gap-y-6 sm:gap-y-8'}`}
-            style={pageRowGap !== null ? { rowGap: `min(var(--sheet-row-gap), ${pageRowGap}px)` } : undefined}
+            className={`flex-1 flex flex-col min-h-0 w-full ${barRowCount === 1 ? 'gap-y-4 sm:gap-y-5 [--sheet-row-gap:16px] sm:[--sheet-row-gap:20px]' : 'gap-y-6 sm:gap-y-8 [--sheet-row-gap:24px] sm:[--sheet-row-gap:32px]'}`}
+            style={{ rowGap }}
           >
             {pageRows.map((row, rIdx) => {
               const section = song.sections[row.sIdx];
@@ -4157,7 +4187,7 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
           })}
 
             {/* Keep the remaining page as writable ruled chart space. */}
-            {!excerpt && pIdx === pages.length - 1 && Array.from({ length: Math.max(0, Math.floor((pIdx === 0 ? ROWS_PER_PAGE_FIRST : ROWS_PER_PAGE_OTHER) - pageRows.reduce((sum, row) => sum + row.layoutWeight, 0))) }).map((_, i) => (
+            {Array.from({ length: blankRows }).map((_, i) => (
               <div key={`empty-${i}`} className="flex-1 flex w-full min-h-0">
                 <div data-preview-bar-gutter className="w-16 sm:w-20 [--bar-gutter-width:64px] sm:[--bar-gutter-width:80px] shrink-0"
                   style={{ width: 'var(--pickup-gutter-width, var(--bar-gutter-width))' }} />

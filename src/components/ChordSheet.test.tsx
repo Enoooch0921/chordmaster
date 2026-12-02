@@ -407,6 +407,37 @@ describe('ChordSheet preview input caret', () => {
     expect(caret?.closest('[data-preview-slot-index="1"]')).not.toBeNull();
   });
 
+  it.each(['section', 'bar'] as const)('shows Cm to Eb for a major %s modulation, including transposed and capo keys', (level) => {
+    const source: Song = {
+      ...song, originalKeyMode: 'minor', capo: 2,
+      sections: [
+        ...song.sections,
+        {
+          id: 'chorus', title: 'Chorus', ...(level === 'section' && { keyChangeTo: 'Eb' }),
+          bars: [
+            { id: 'c1', chords: ['Eb'], ...(level === 'bar' && { keyChangeTo: 'Eb' }) },
+            { id: 'c2', chords: ['Bb'] }
+          ]
+        }
+      ]
+    };
+    const props = { song: source, language: 'en', previewIdentity: 'modulation', onMetaClick: vi.fn(), showWrittenKeyInMetadata: true } as const;
+    const { container, rerender } = render(<ChordSheet {...props} currentKey="C" />);
+    const keyText = (selector: string) => container.querySelector(selector)?.textContent?.replace(/\s/g, '');
+    expect(keyText('[data-preview-edit-hit="modulation|meta|key"]')).toBe('Key-Cm-Eb');
+    rerender(<ChordSheet {...props} currentKey="D" />);
+    expect(keyText('[data-preview-edit-hit="modulation|meta|performanceKey"]')).toBe('PlayKey-Dm-F');
+    expect(keyText('[data-sheet-capo]')).toBe('Capo2(Cm-Eb)');
+  });
+
+  it('uses the explicit destination when the first bar already changes key', () => {
+    const source: Song = { ...song, originalKeyMode: 'minor', sections: [
+      { ...song.sections[0], bars: [{ chords: ['Eb'], keyChangeTo: 'Eb' }] }
+    ] };
+    const { container } = render(<ChordSheet song={source} currentKey="C" language="en" previewIdentity="first" onMetaClick={vi.fn()} />);
+    expect(container.querySelector('[data-preview-edit-hit="first|meta|key"]')).toHaveTextContent(/^Key - Eb$/);
+  });
+
   it('shows key-change tags for per-bar key changes', () => {
     const barKeySong: Song = {
       ...song,
@@ -1793,6 +1824,37 @@ describe('ChordSheet preview input caret', () => {
     expect(container.querySelectorAll('[data-print-page]')).toHaveLength(1);
     expect(container.querySelectorAll('[data-preview-clipboard-bar]')).toHaveLength(32);
     expect(container.querySelector('[data-preview-add-choice-row]')).toBeNull();
+  });
+
+  it('fits one-line music, add controls and writable rows above the footer on both pages', () => {
+    let number = 0;
+    const source: Song = { ...song, barRowCount: 1, sections: [10, 28, 14, 8, 28, 14, 8, 14, 4].map((count, index) => ({
+      id: `s${index}`, title: `Section ${index + 1}`,
+      bars: Array.from({ length: count }, () => ({ id: `b${++number}`, chords: ['Cm9'] }))
+    })) };
+    const { container } = render(<ChordSheet song={source} language="zh" currentKey="C" onAddBarClick={vi.fn()} />);
+    const areas = [...container.querySelectorAll<HTMLElement>('[data-sheet-content-area]')];
+    expect(areas).toHaveLength(2);
+    expect(areas[0].querySelectorAll('[data-preview-clipboard-bar]')).toHaveLength(68);
+    expect(areas[1].querySelector('[data-preview-add-choice-row]')).toBeInTheDocument();
+    // All 18 first-page rows share 17 gaps. On the last page the add control
+    // and writable lines also consume height and gaps.
+    for (const [pageIndex, area] of areas.entries()) {
+      const count = area.children.length;
+      expect(count * 34 + (count - 1) * 16).toBeLessThanOrEqual(pageIndex === 0 ? 900 : 940);
+      expect(area.style.rowGap).toContain('100%');
+    }
+    expect([...container.querySelectorAll('[data-preview-clipboard-bar]')].map(bar => bar.getAttribute('data-preview-clipboard-bar')))
+      .toEqual(source.sections.flatMap(section => section.bars.map(bar => bar.id)));
+  });
+
+  it('moves one-line music to the following page when a continuation page is full', () => {
+    const bars = Array.from({ length: 152 }, (_, i) => ({ id: `b${i + 1}`, chords: ['C'] }));
+    const source: Song = { ...song, barRowCount: 1, sections: [{ ...song.sections[0], bars }] };
+    const { container } = render(<ChordSheet song={source} currentKey="C" language="zh" />);
+    const pages = [...container.querySelectorAll('[data-print-page]')];
+    expect(pages.map(page => page.querySelectorAll('[data-rhythm-measure-row]').length)).toEqual([18, 19, 1]);
+    expect(pages[2].querySelector('[data-preview-clipboard-bar]')).toHaveAttribute('data-preview-clipboard-bar', 'b149');
   });
 
   it('uses one-line bar height for chord-only rows without reserving an empty lower lane', () => {
