@@ -144,6 +144,28 @@
   line-height: 1.55;
   overflow-wrap: anywhere;
 }
+.ai-setlist-guide summary { scroll-margin-block-start: 1rem; touch-action: manipulation; }
+.ai-setlist-guide-content h3 { margin-block: 1rem .25rem; font-size: .9375rem; font-weight: 700; }
+.ai-setlist-guide-content h3:first-child { margin-block-start: .5rem; }
+.ai-setlist-guide-content p + p { margin-block-start: .5rem; }
+.ai-setlist-guide-content blockquote {
+  margin-block: .625rem;
+  padding: .5rem .75rem;
+  border-inline-start: 2px solid var(--guide-accent);
+  background-color: var(--guide-track);
+  color: var(--ink);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.ai-setup .ai-setlist-guide-content ul { margin-block-start: .35rem; padding-inline-start: 1.25rem; list-style: disc; color: var(--muted); }
+.ai-setlist-guide-content ul > li + li { margin-block-start: .25rem; border-top: 0; }
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-ui-input="pointer"] .ai-setlist-guide[open] > .ai-setlist-guide-content {
+    animation: ai-setlist-guide-reveal var(--ui-release-duration, 160ms) var(--ease-ui-out, cubic-bezier(.23, 1, .32, 1));
+  }
+}
+@keyframes ai-setlist-guide-reveal { from { opacity: .85; } to { opacity: 1; } }
 
 .ai-usage-list > li { padding-block: .7rem; }
 .ai-usage-list h3 { margin: 0; font-size: .9375rem; font-weight: 700; }

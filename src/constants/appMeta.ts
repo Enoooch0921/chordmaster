@@ -95,6 +95,15 @@ const localizedMeta: Record<AppLanguage, {
       {
         version: APP_VERSION,
         date: '2026-12-03',
+        title: 'Setlists in AI project search',
+        bullets: [
+          'Project listings include session setlists, unassigned setlists and active setlist counts.',
+          'The AI guide walks through performance keys, tempos, song order and confirming changes.'
+        ]
+      },
+      {
+        version: '0.12.88',
+        date: '2026-12-03',
         title: 'Project overviews and chart destinations',
         bullets: [
           'AI project overviews show projects, session setlists and unassigned setlists by personal or team library.',
@@ -1577,6 +1586,15 @@ const localizedMeta: Record<AppLanguage, {
     changelogEntries: [
       {
         version: APP_VERSION,
+        date: '2026-12-03',
+        title: 'AI 搜尋專案與歌單',
+        bullets: [
+          '列出專案時，AI 也能取得各專案的場次歌單、未歸入專案的歌單，以及使用中歌單的數量。',
+          '「我的 AI 連線與草稿」新增歌單編排教學，包含演出 Key、BPM、歌序與確認儲存步驟。'
+        ]
+      },
+      {
+        version: '0.12.88',
         date: '2026-12-03',
         title: '專案總覽與掃譜目的地',
         bullets: [
