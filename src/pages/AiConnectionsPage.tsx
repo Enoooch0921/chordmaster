@@ -8,6 +8,7 @@ import { useThemeMode } from '../hooks/useThemeMode';
 import { useAiLanguage } from '../hooks/useAiLanguage';
 import { AppDialogProvider, useAppDialog } from '../components/ui/AppDialogProvider';
 import { AiAccountControls, AiWorkspaceLink } from '../components/AiAccountControls';
+import AiSetupGuide from '../components/AiSetupGuide';
 import { aiMcpEndpoint as endpoint, isAiReviewGateway } from '../lib/aiNavigation';
 import '../styles/ai-connections.css';
 
@@ -16,6 +17,16 @@ interface Connection {
   name: string;
   scopes: string[];
   last_used_at: string;
+}
+
+type LibraryKind = 'personal' | 'team';
+interface UsageTarget {
+  id: string;
+  name: string;
+  kind: LibraryKind;
+  can_create_project?: boolean;
+  can_create_setlist?: boolean;
+  can_import_score?: boolean;
 }
 
 const statusNames = {
@@ -31,7 +42,8 @@ const scopes: Record<string, [string, string]> = {
 
 function AccountActivity({ zh }: { zh: boolean }) {
   const appDialog = useAppDialog();
-  const [activity, setActivity] = useState<{ connections: Connection[]; proposals: AiProposalSummary[]; writeEnabled: boolean }>();
+  const [activity, setActivity] = useState<{ connections: Connection[]; proposals: AiProposalSummary[]; usage?: UsageTarget[] }>();
+  const [chosenLibraryId, setChosenLibraryId] = useState<string | null>();
   const [attempt, setAttempt] = useState(0), [readFailed, setReadFailed] = useState(false);
   const [actionError, setActionError] = useState(false);
   const [revoking, setRevoking] = useState(''), [disconnected, setDisconnected] = useState('');
@@ -51,11 +63,24 @@ function AccountActivity({ zh }: { zh: boolean }) {
       if (!supabase || revokeLock.current) return;
       const request = ++generation.current;
       setReadFailed(false);
+      setActivity(value => value?.usage ? { ...value, usage: undefined } : value);
       try {
         const [result, proposals] = await Promise.all([supabase.rpc('mcp_list_connections'), listAiProposals()]);
         if (result.error) throw result.error;
+        if (request !== generation.current) return;
+        let usage: UsageTarget[] | undefined;
+        if (endpoint && result.data.write_enabled === true) {
+          const targets = await supabase.rpc('mcp_list_targets').then(response => response.error ? null : response.data, () => null);
+          if (Array.isArray(targets?.libraries)) {
+            const libraries: UsageTarget[] = targets.libraries;
+            usage = libraries.filter(library => (library?.kind === 'personal' || library?.kind === 'team')
+              && typeof library.id === 'string' && Boolean(library.id.trim()) && typeof library.name === 'string'
+              && (library.can_create_project === true || library.can_create_setlist === true || library.can_import_score === true));
+          }
+        } else usage = [];
         if (request === generation.current) {
-          setActivity({ connections: result.data.connections, writeEnabled: result.data.write_enabled, proposals });
+          setChosenLibraryId(id => id && usage && !usage.some(library => library.id === id) ? null : id);
+          setActivity({ connections: result.data.connections, proposals, usage });
         }
       } catch { if (request === generation.current) setReadFailed(true); }
     }
@@ -81,7 +106,7 @@ function AccountActivity({ zh }: { zh: boolean }) {
       const { error } = await supabase.rpc('mcp_revoke_connection', { p_id: item.id });
       if (error) throw error;
       if (mounted.current) {
-        setActivity(value => value && { ...value, connections: value.connections.filter(row => row.id !== item.id) });
+        setActivity(value => value && { ...value, usage: undefined, connections: value.connections.filter(row => row.id !== item.id) });
         setDisconnected(item.name);
         setAttempt(n => n + 1);
         heading.current?.focus();
@@ -90,10 +115,63 @@ function AccountActivity({ zh }: { zh: boolean }) {
     finally { revokeLock.current = false; if (mounted.current) setRevoking(''); }
   }
 
+  const libraries = activity?.usage ?? [];
+  const selected = chosenLibraryId !== undefined
+    ? libraries.find(library => library.id === chosenLibraryId)
+    : libraries.length === 1 ? libraries[0] : undefined;
+  const chooseDestination = libraries.length > 1 || (libraries.length === 1 && !selected);
+  const multipleTeams = libraries.filter(library => library.kind === 'team').length > 1;
+  const multiplePersonal = libraries.filter(library => library.kind === 'personal').length > 1;
+
+  function libraryName(library: UsageTarget) {
+    if (library.name) return library.name;
+    if (library.kind === 'team') return zh ? '未命名團隊' : 'Unnamed team';
+    return zh ? '個人歌曲庫' : 'Personal library';
+  }
+
+  function hasDuplicateName(library: UsageTarget) {
+    return libraries.some(other => other.id !== library.id && other.kind === library.kind && other.name === library.name);
+  }
+
+  const destinationId = selected && hasDuplicateName(selected) ? (zh ? `（曲庫 ID ${selected.id}）` : ` (library ID ${selected.id})`) : '';
+  const destination = selected?.kind === 'team'
+    ? (zh ? `『${libraryName(selected)}』團隊曲庫` : `the team library ‘${libraryName(selected)}’`) + destinationId
+    : selected && multiplePersonal
+      ? (zh ? `『${libraryName(selected)}』個人曲庫` : `my personal library ‘${libraryName(selected)}’`) + destinationId
+      : (zh ? '我的個人曲庫' : 'my personal library');
+
   return <>
     {readFailed && <div className="ai-hub-error" role="alert"><p>{zh ? '無法讀取 AI 連線與草稿。請確認網路後重試。' : 'Could not load your connections and drafts. Check your connection and try again.'}</p>
       <button type="button" onClick={() => setAttempt(n => n + 1)}>{zh ? '重新讀取' : 'Reload'}</button></div>}
     {!activity && !readFailed && <p role="status">{zh ? '正在讀取帳號資料…' : 'Loading your account…'}</p>}
+    <section className="ai-usage" aria-labelledby="ai-usage-title">
+      <h2 id="ai-usage-title">{zh ? '在 AI 裡可以這樣問' : 'What to Ask Your AI'}</h2>
+      <ul className="ai-usage-list">
+        <li><h3>{zh ? '查詢歌單' : 'Look Up Setlists'}</h3>
+          <p>{zh ? '「我能查看哪些歌單？早堂第三首的 Key 和 BPM 是多少？」' : '“Which setlists can I see? What key and BPM are we using for the third song in the morning service?”'}</p></li>
+      </ul>
+      {chooseDestination && <div className="ai-usage-destination">
+        <label htmlFor="ai-example-library">{zh ? '選擇範例曲庫' : 'Library for Examples'}</label>
+        <select id="ai-example-library" name="example-library" autoComplete="off" value={selected?.id ?? ''}
+          onChange={event => setChosenLibraryId(event.target.value)} aria-describedby={multipleTeams ? 'ai-team-destination-note' : undefined}>
+          <option value="" disabled>{zh ? '選擇曲庫…' : 'Choose a library…'}</option>
+          {libraries.map(library => <option key={library.id} value={library.id}>
+            {library.kind === 'personal' ? (zh ? '個人｜' : 'Personal • ') : (zh ? '團隊｜' : 'Team • ')}{libraryName(library)}{hasDuplicateName(library) && ` (${library.id})`}
+          </option>)}
+        </select>
+      </div>}
+      {multipleTeams && <p className="ai-usage-note" id="ai-team-destination-note">{zh ? '有多個團隊時，請在指令中指定完整團隊名稱。同名時也加上曲庫 ID。' : 'With multiple teams, specify the exact team name. If names match, include the library ID.'}</p>}
+      {selected && <ul className="ai-usage-list">
+        {selected.can_create_project === true && <li><h3>{zh ? '管理專案' : 'Manage Projects'}</h3>
+          <p>{zh ? `「在${destination}建立『聖誕排練』專案。」` : `“Create a Christmas Rehearsal project in ${destination}.”`}</p></li>}
+        {selected.can_create_setlist === true && <li><h3>{zh ? '編排歌單' : 'Arrange Setlists'}</h3>
+          <p>{zh ? `「在${destination}的排練歌單裡，〈恩典〉第二次出現時改用 G 調、96 BPM。」` : `“In the rehearsal setlist in ${destination}, set the second appearance of Grace to G and 96 BPM.”`}</p></li>}
+        {selected.can_import_score === true && <li><h3>{zh ? '把譜存進歌曲庫' : 'Save a Chart to a Library'}</h3>
+          <p>{zh ? `「把這份譜整理成可編輯的和弦譜，存到${destination}。」` : `“Turn this into an editable chord chart for ${destination}.”`}</p>
+          <p className="ai-usage-note">{zh ? '把照片、PDF 或錄音交給能讀取它的 AI，也可使用它能分析的 YouTube 片段。' : 'Give your AI a photo, PDF, recording, or YouTube excerpt it can read or listen to.'}</p></li>}
+      </ul>}
+      {libraries.length > 0 && <p className="ai-usage-note">{zh ? '連線時勾選需要的權限。打開 AI 給你的連結，在 ChordMaster 核對曲庫與變更，確認後儲存。' : 'Allow the permissions you need when you connect. Open the link from your AI, check the destination, then review and confirm the changes in ChordMaster.'}</p>}
+    </section>
     {activity && <>
       <section aria-labelledby="ai-requests">
         <h2 id="ai-requests">{zh ? '草稿與變更' : 'Drafts and changes'}</h2>
@@ -105,8 +183,7 @@ function AccountActivity({ zh }: { zh: boolean }) {
               item.kind === 'create_setlist' ? (zh ? '建立歌單' : 'New setlist') : (zh ? '歌單變更' : 'Setlist changes')}</small></span>
             <span className="ai-hub-status">{statusNames[language][item.status]}</span><ArrowRight aria-hidden />
           </Link>
-        </li>)}</ul> : <p>{activity.writeEnabled ? (zh ? '請已連線的 AI 轉譜、管理專案或調整歌單，再到這裡核對變更。' : 'Send a chart to your connected AI or ask it to rearrange a setlist. Review its suggestions here.') :
-          (zh ? '你可以查詢獲授權的歌單。團隊擁有者與總管理員可在自己管理的團隊提交變更。' : 'You can use AI to look up setlists. Team owners and administrators can propose changes in the teams they manage.')} </p>}
+        </li>)}</ul> : <p>{zh ? '目前沒有草稿或變更。' : 'No drafts or changes yet.'}</p>}
       </section>
       <section aria-labelledby="ai-clients"><h2 id="ai-clients" tabIndex={-1} ref={heading}>{zh ? '已連接的 AI' : 'Connected AI assistants'}</h2>
         <span role="status" className="ai-hub-feedback">{disconnected ? (zh ? `已中斷「${disconnected}」的連線。` : `Disconnected “${disconnected}”.`) : ''}</span>
@@ -149,8 +226,8 @@ export default function AiConnectionsPage() {
         <button type="button" className="ai-hub-language" lang={zh ? 'en' : 'zh-Hant'} onClick={switchLanguage}>{zh ? 'English' : '繁體中文'}</button>
       </nav>
       <h1 id="ai-hub-title" tabIndex={-1}>{zh ? '連接自己的 AI' : 'Connect your AI'}</h1>
-      <p>{zh ? '把連線網址貼到 AI 助手的自訂 MCP 連線，以平常的 ChordMaster 帳號登入，再問它「主日歌單第三首是什麼調？」' :
-        'Add the URL below as a custom MCP connection in your AI assistant. Sign in with your ChordMaster account, then ask “What key is the third song in Sunday’s setlist?”'}</p>
+      <p>{zh ? '在你常用的 AI 裡查歌單、看演出調和 BPM。有曲庫管理權限時，也能請 AI 準備草稿。' :
+        'Look up setlists, performance keys and tempos in your AI. If you manage a library, you can also ask it to prepare changes for review.'}</p>
       {endpoint ? <div className="ai-hub-field"><label htmlFor="ai-mcp-url">{zh ? '連線網址' : 'Connection URL'}</label>
         <div><input ref={field} id="ai-mcp-url" name="endpoint" type="url" autoComplete="off" readOnly value={endpoint} dir="ltr" spellCheck={false} />
           <button type="button" onClick={() => void copy()}>{feedback === 'copied' ? <Check size={16} aria-hidden /> : <Copy size={16} aria-hidden />}{zh ? '複製' : 'Copy'}</button></div>
@@ -158,6 +235,7 @@ export default function AiConnectionsPage() {
       <span className="ai-hub-feedback" role="status">{feedback === 'copied' ? (zh ? '已複製連線網址。' : 'Connection URL copied.') :
         feedback === 'selected' ? (zh ? '已選取網址，請複製後貼到你的 AI。' : 'URL selected. Copy it and paste it in your AI assistant.') :
         feedback === 'signInFailed' ? (zh ? '無法開始登入，請重試。' : 'Could not start sign-in. Please try again.') : ''}</span>
+      {endpoint && <AiSetupGuide zh={zh} />}
       {status === 'authenticated' && user ? <>
         {isAiReviewGateway && <AiAccountControls key={'account:' + user.id} email={user.email} zh={zh} signOut={signOut} />}
         <AccountActivity key={user.id} zh={zh} />

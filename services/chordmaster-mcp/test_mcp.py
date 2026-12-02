@@ -42,6 +42,21 @@ class ConnectionTest(unittest.IsolatedAsyncioTestCase):
         self.read_rows = []
         self.connection_requests = []
         self.proposals = []
+        self.proposal_requests = []
+        self.proposal_error = None
+        team = {"library_id": "team", "library_name": "第一團隊", "library_kind": "team"}
+        other = {"library_id": "team-b", "library_name": "第二團隊", "library_kind": "team"}
+        self.catalog = {
+            "/rest/v1/mcp_setlists": [
+                {"id": "list-a", "name": "主日歌單", "project_id": "project", **team},
+                {"id": "list-b", "name": "主日歌單", "project_id": "project-b", **other},
+                {"id": "shared", "name": "受邀歌單", "library_id": None, "library_name": None, "library_kind": None},
+            ],
+            "/rest/v1/mcp_projects": [
+                {"id": "project", "name": "主日專案", **team},
+                {"id": "project-b", "name": "主日專案", **other},
+            ],
+        }
         self.pid = str(uuid4())
         self.sid = str(uuid4())
         self.actor = str(uuid4())
@@ -93,15 +108,21 @@ class ConnectionTest(unittest.IsolatedAsyncioTestCase):
         if path in ("/rest/v1/mcp_songs", "/rest/v1/mcp_library_song_refs"):
             self.assertEqual(request.method, "GET")
             self.read_rows.append(request.url.params)
-            return httpx.Response(200,json=[{"id":"copy","title":"主日","performance_key":"D"}])
-        if path == "/rest/v1/mcp_projects":
+            entry = {"eq.list-a": "entry-a", "eq.list-b": "entry-b"}.get(request.url.params.get("setlist_id"), "copy")
+            return httpx.Response(200,json=[{"id":entry,"title":"主日","performance_key":"D"}])
+        if path in self.catalog:
             self.assertEqual(request.method, "GET")
-            self.read_rows.append(request.url.params)
-            return httpx.Response(200, json=[{"id":"project", "name":"主日專案", "library_id":"team"}])
+            filters = request.url.params
+            self.read_rows.append(filters)
+            return httpx.Response(200, json=[item for item in self.catalog[path]
+                if all(field not in filters or filters[field] == f"eq.{item[field]}" for field in ("id", "library_id"))])
         if path == "/rest/v1/rpc/mcp_list_targets":
             return httpx.Response(200, json={"libraries":[{"id":"personal","name":"個人","can_import_score":True}]})
         if path == "/rest/v1/rpc/mcp_propose":
             payload = json.loads(request.content)
+            self.proposal_requests.append(payload)
+            if self.proposal_error:
+                return httpx.Response(400, json={"message": self.proposal_error})
             self.proposals.append(payload)
             self.proposal_kind = payload["p_kind"]
         elif path != "/rest/v1/rpc/mcp_get_proposal":
@@ -325,6 +346,65 @@ class ConnectionTest(unittest.IsolatedAsyncioTestCase):
                 "operations":[{"op":"set_bpm", "entry_id":"two", "bpm":invalid}]}, token)
             self.assert_denied(response)
         self.assertEqual(len(self.proposals), len(actions))
+
+    @running_server
+    async def test_team_library_disambiguates_same_named_setlists_and_projects(self):
+        token = (await self.grant(SCOPES))["access_token"]
+        both = await self.call("list_setlists", {"query": "主日歌單"}, token)
+        matches = [item for item in both.json()["result"]["structuredContent"]["items"] if item["name"] == "主日歌單"]
+        self.assertEqual([(row["id"], row["library_id"], row["library_name"], row["library_kind"]) for row in matches],
+                         [("list-a", "team", "第一團隊", "team"), ("list-b", "team-b", "第二團隊", "team")])
+        scoped = await self.call("list_setlists", {"query": "主日歌單", "library_id": "team-b"}, token)
+        self.assertEqual(scoped.json()["result"]["structuredContent"]["items"], [matches[1]])
+        self.assertEqual(self.read_rows[-1]["library_id"], "eq.team-b")
+        detail = await self.call("get_setlist", {"setlist_id": "list-b", "library_id": "team-b"}, token)
+        self.assertEqual(detail.json()["result"]["structuredContent"]["setlist"], matches[1])
+        self.assertEqual(detail.json()["result"]["structuredContent"]["songs"]["items"][0]["id"], "entry-b")
+        self.assert_denied(await self.call("get_setlist", {"setlist_id": "list-b", "library_id": "team"}, token))
+        projects = await self.call("list_projects", {"query": "主日專案", "library_id": "team-b"}, token)
+        self.assertEqual([(row["id"], row["library_name"], row["library_kind"])
+                          for row in projects.json()["result"]["structuredContent"]["items"]],
+                         [("project-b", "第二團隊", "team")])
+        shared = await self.call("get_setlist", {"setlist_id": "shared"}, token)
+        self.assertEqual(shared.json()["result"]["structuredContent"]["setlist"]["id"], "shared")
+        self.assertIsNone(shared.json()["result"]["structuredContent"]["setlist"]["library_id"])
+
+    @running_server
+    async def test_edit_preserves_exact_library_assertion_and_rejects_mismatches(self):
+        token = (await self.grant(SCOPES, [ARRANGE, PROJECT]))["access_token"]
+        edit = {"request_id": str(uuid4()), "setlist_id": "list-a",
+                "operations": [{"op": "set_bpm", "entry_id": "entry-a", "bpm": 104}]}
+        project = {"request_id": str(uuid4()), "project_id": "project-b", "settings": {"name": "新名稱"}}
+        for tool, args in (("preview_setlist_changes", {**edit, "library_id": "team-b"}),
+                           ("preview_project_changes", {**project, "library_id": "team"})):
+            denied = await self.call(tool, args, token)
+            self.assert_denied(denied)
+            self.assertIn("不屬於指定的可查看曲庫", denied.text)
+        self.assertEqual(self.proposal_requests, [])
+
+        self.proposal_error = "Proposal library required"
+        missing = await self.call("preview_setlist_changes", edit, token)
+        self.assert_denied(missing)
+        self.assertIn("請讓使用者指定團隊", missing.text)
+        self.assertNotIn("library_id", self.proposal_requests[-1]["p_payload"])
+        self.proposal_error = "Setlist entry not found"
+        wrong_ops = {**edit, "library_id": "team",
+                     "operations": [{"op": "set_bpm", "entry_id": "entry-b", "bpm": 104}]}
+        self.assert_denied(await self.call("preview_setlist_changes", wrong_ops, token))
+        self.assertEqual(self.proposal_requests[-1]["p_payload"]["operations"], wrong_ops["operations"])
+        self.assertEqual(self.proposals, [])
+
+        self.proposal_error = None
+        scoped = {**edit, "library_id": "team"}
+        initial = await self.call("preview_setlist_changes", scoped, token)
+        replay = await self.call("preview_setlist_changes", scoped, token)
+        self.assertIn("pending", initial.text)
+        self.assertEqual(initial.json(), replay.json())
+        self.assertEqual(self.proposals[-2], self.proposals[-1])
+        self.assertEqual(self.proposals[-1]["p_payload"]["library_id"], "team")
+        result = await self.call("preview_project_changes", {**project, "library_id": "team-b"}, token)
+        self.assertIn("pending", result.text)
+        self.assertEqual(self.proposals[-1]["p_payload"]["library_id"], "team-b")
 
     @running_server
     async def test_project_consent_is_independent_of_setlist_consent(self):

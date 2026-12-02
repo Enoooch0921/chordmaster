@@ -117,6 +117,11 @@
 .ai-review-properties:empty { display: none; }
 .ai-review-properties dt { color: var(--color-text-muted); }
 .ai-review-properties dd { margin: 0; overflow-wrap: anywhere; }
+.ai-review-target { border-inline-start: 3px solid var(--color-indigo-600); padding: .4rem .875rem; margin-block: 1rem; overflow-wrap: anywhere; }
+.ai-review-target p, .ai-review-target summary { color: var(--color-text-muted); font-size: .875rem; }
+.ai-review-target summary { cursor: pointer; min-height: 44px; padding-block: .65rem; }
+.ai-review-target code { user-select: all; }
+.ai-review-action-row > button span { overflow-wrap: anywhere; }
 .ai-review-original audio { width: 100%; margin-block: .5rem; }
 .ai-review-setlist td { white-space: normal; overflow-wrap: anywhere; }
 @media (prefers-reduced-motion: no-preference) {

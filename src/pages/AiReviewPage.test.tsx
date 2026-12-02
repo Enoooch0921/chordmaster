@@ -87,6 +87,20 @@ describe('AI proposal review', () => {
     expect(mocks.rpc).toHaveBeenLastCalledWith('mcp_confirm',{p_id:id,p_score:revised!});
   });
 
+  it('names the resolved team on the final action when two teams could use the same setlist name', async () => {
+    const teamSetlist = { ...setlist, preview: { ...setlist.preview,
+      library_name: '晚堂團隊', library_kind: 'team', library_id: 'evening-team' } };
+    mocks.rpc.mockResolvedValueOnce({ data: teamSetlist })
+      .mockResolvedValueOnce({ data: { ...teamSetlist, status: 'confirmed', preview: null } });
+    view();
+    expect(await screen.findByText('團隊歌曲庫')).toBeVisible();
+    fireEvent.click(screen.getByText('查看曲庫識別碼'));
+    expect(screen.getByText('evening-team')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '套用歌單變更 · 晚堂團隊' }));
+    await screen.findByText('歌單已儲存。');
+    expect(mocks.rpc).toHaveBeenLastCalledWith('mcp_confirm', { p_id: id });
+  });
+
   it('explains a stale preview without claiming success and allows a fresh read', async () => {
     mocks.rpc.mockResolvedValueOnce({data:setlist}).mockResolvedValueOnce({error:{message:'Proposal conflict: setlist changed'}})
       .mockResolvedValueOnce({data:{...setlist,status:'expired',preview:null}});

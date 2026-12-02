@@ -31,7 +31,7 @@ function ChangedValue({ from, to, zh }: { from?: string | number; to: string | n
 function ResourceChanges({ preview, zh }: { preview: AiResourcePreview; zh: boolean }) {
   const archiveLabel = (value: boolean) => value ? (zh ? '已歸檔' : 'Archived') : (zh ? '使用中' : 'Active');
   return <dl className="ai-review-properties">
-    {preview.library_name && <><dt>{zh ? '歌曲庫' : 'Library'}</dt><dd>{preview.library_name}</dd></>}
+    {preview.library_name && !preview.library_id && <><dt>{zh ? '歌曲庫' : 'Library'}</dt><dd>{preview.library_name}</dd></>}
     {preview.before_name != null && preview.before_name !== preview.name && <><dt>{zh ? '名稱' : 'Name'}</dt>
       <dd><ChangedValue from={preview.before_name} to={preview.name} zh={zh} /></dd></>}
     {preview.archived !== undefined && preview.before_archived !== preview.archived && <><dt>{zh ? '狀態' : 'Status'}</dt>
@@ -149,10 +149,17 @@ function ProposalReview({ id, language }: { id: string; language: AppLanguage })
   }
   const active = proposal.status === 'pending' && !expired ? proposal : null;
   const teamImport = active?.kind === 'import_score' && active.preview.library_kind === 'team';
+  const target = active?.preview;
+  const namedTeam = target?.library_kind === 'team' && target.library_id ? target.library_name : undefined;
   const actionLabel = isProject ? (proposal.kind === 'create_project' ? (zh ? '建立專案' : 'Create project') : (zh ? '套用專案變更' : 'Apply project changes')) : teamImport ? (zh ? '新增至團隊曲庫' : 'Add to team library') : isScore ? (zh ? '新增至個人曲庫' : 'Add to personal library') : isNew ? (zh ? '建立歌單' : 'Create setlist') : (zh ? '套用歌單變更' : 'Apply setlist changes');
   return <>
     <header className="ai-review-title"><p>{isProject ? (zh ? '專案提案' : 'Project proposal') : isScore ? (zh ? '轉譜草稿' : 'Chart draft') : isNew ? (zh ? '新歌單' : 'New setlist') : (zh ? '歌單變更' : 'Setlist changes')}</p>
       <h1>{proposal.title}</h1></header>
+    {target?.library_id && target.library_name && <div className="ai-review-target">
+      <p>{target.library_kind === 'team' ? (zh ? '團隊歌曲庫' : 'Team library') : (zh ? '個人歌曲庫' : 'Personal library')}</p>
+      <strong>{target.library_name}</strong>
+      {namedTeam && <details><summary>{zh ? '查看曲庫識別碼' : 'Show library ID'}</summary><code dir="ltr">{target.library_id}</code></details>}
+    </div>}
     {!pending && <p role="status" className="ai-review-status">{status === 'confirmed'
       ? (isProject ? (zh ? '專案已儲存。' : 'Project saved.') : isScore ? (zh ? '已新增至曲庫。' : 'Added to the library.') : (zh ? '歌單已儲存。' : 'Setlist saved.'))
       : status === 'cancelled' ? (zh ? '這份提案已捨棄。' : 'This proposal was discarded.') : (zh ? '這份提案已到期。請回到 AI 對話重新產生。' : 'This proposal expired. Ask your AI for a new one.')}</p>}
@@ -176,7 +183,8 @@ function ProposalReview({ id, language }: { id: string; language: AppLanguage })
           });
           if (confirmed) void act('cancel');
         })()} disabled={busy}>{zh ? '捨棄提案' : 'Discard proposal'}</button>
-        <button type="button" className="ai-review-primary" onClick={() => void act('confirm')} disabled={busy}><Check size={17} aria-hidden />{actionLabel}</button>
+        <button type="button" className="ai-review-primary" onClick={() => void act('confirm')} disabled={busy}><Check size={17} aria-hidden />
+          <span>{actionLabel}{namedTeam && <> · {namedTeam}</>}</span></button>
       </div>
     </footer>}
     {!pending && <footer><AiWorkspaceLink className="ai-review-secondary" to={receipt ? '/?' + destination.toString() : '/'}>

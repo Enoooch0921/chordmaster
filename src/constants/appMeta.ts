@@ -94,6 +94,15 @@ const localizedMeta: Record<AppLanguage, {
     changelogEntries: [
       {
         version: APP_VERSION,
+        date: '2026-12-03',
+        title: 'My AI prompts and connection steps',
+        bullets: [
+          'My AI includes ChatGPT web and Codex setup steps and example requests for your selected personal or team library.',
+          'Personal library owners can propose charts, setlists and projects. Multi-team administrators specify the team for edits and see the destination before confirming.'
+        ]
+      },
+      {
+        version: '0.12.86',
         date: '2026-12-02',
         title: 'AI review for projects, setlists and charts',
         bullets: [
@@ -1558,6 +1567,15 @@ const localizedMeta: Record<AppLanguage, {
     changelogEntries: [
       {
         version: APP_VERSION,
+        date: '2026-12-03',
+        title: '我的 AI 提示詞與連線步驟',
+        bullets: [
+          '「我的 AI」可切換 ChatGPT 網頁版或 Codex 的連線步驟，並依選定的個人或團隊歌曲庫顯示提問範例。',
+          '個人區擁有者可提交轉譜、專案與歌單提案。管理多個團隊時，變更既有歌單或專案要指定團隊，確認頁會顯示目的地。'
+        ]
+      },
+      {
+        version: '0.12.86',
         date: '2026-12-02',
         title: 'AI 專案、歌單與轉譜',
         bullets: [

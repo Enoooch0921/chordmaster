@@ -9,10 +9,12 @@ read_setting() {
     END { if (count!=1 || value !~ /^[!-~]+$/ || value ~ /^["\047]/) exit 1; print value }' "$1"
 }
 
-migrations='20261113095204_chordmaster_mcp_read
+baseline_migrations='20261113095204_chordmaster_mcp_read
 20261113154859_mcp_connections
 20261113154906_guarded_setlist_save
 20261113155016_mcp_reviewed_changes'
+owner_migration=20261202163453_mcp_personal_library_permissions
+migrations="$baseline_migrations $owner_migration"
 
 mode=${MCP_DB_MODE:-preflight}
 case "$mode" in preflight|apply) ;; *) fail 'MCP_DB_MODE must be preflight or apply.' ;; esac
@@ -84,7 +86,7 @@ do $$begin
   then raise exception 'MCP migration history does not match this release'; end if;
 end $$;
 SQL
-for migration in $migrations; do
+for migration in $baseline_migrations; do
   hash=$(sha256sum "/deploy/migrations/$migration.sql" | cut -d ' ' -f1)
   cat >> "$sql" <<SQL
 do \$\$begin
@@ -104,7 +106,7 @@ do $$begin
     then raise exception 'Partial MCP schema detected. Review recorded versions before deploying'; end if;
 end $$;
 SQL
-for migration in $migrations; do
+for migration in $baseline_migrations; do
   path="/deploy/migrations/$migration.sql"
   printf '\\i %s\n' "$path" >> "$sql"
   content=$(base64 < "$path" | tr -d '\r\n')
@@ -118,6 +120,27 @@ do $$declare extension_schema text; begin
 end $$;
 \else
 do $$begin raise exception 'Some MCP migrations are already recorded. Review the deployment before continuing'; end $$;
+\endif
+SQL
+
+# An existing deployment can upgrade after the four original migrations pass
+# their checksums. A repeat verifies the exact SQL recorded on the NAS.
+path="/deploy/migrations/$owner_migration.sql"
+version=${owner_migration%%_*}
+hash=$(sha256sum "$path" | cut -d ' ' -f1)
+content=$(base64 < "$path" | tr -d '\r\n')
+cat >> "$sql" <<SQL
+select exists(select from supabase_migrations.schema_migrations where version='$version') as owner_installed \gset
+\if :owner_installed
+do \$\$begin
+  if (select encode(sha256(convert_to(statements[1],'UTF8')),'hex')
+      from supabase_migrations.schema_migrations where version='$version') is distinct from '$hash'
+  then raise exception 'Recorded personal permissions migration differs from the release'; end if;
+end \$\$;
+\else
+\i $path
+insert into supabase_migrations.schema_migrations(version,name,statements)
+values('$version','${owner_migration#*_}',array[convert_from(decode('$content','base64'),'UTF8')]);
 \endif
 SQL
 

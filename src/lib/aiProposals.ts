@@ -19,12 +19,17 @@ export interface AiProposalSummary {
   receipt: null | { resource_type: 'song' | 'setlist' | 'project'; resource_id: string; library_id: string | null };
 }
 
-export interface AiResourcePreview {
+interface AiDestination {
+  library_id?: string;
+  library_kind?: 'team' | 'personal';
+  library_name?: string;
+}
+
+export interface AiResourcePreview extends AiDestination {
   name: string;
   before_name?: string | null;
   before_archived?: boolean | null;
   archived?: boolean;
-  library_name?: string;
 }
 
 export interface AiProjectProposal extends AiProposalSummary {
@@ -42,7 +47,7 @@ export interface AiSetlistProposal extends AiProposalSummary {
 export interface AiScoreProposal extends AiProposalSummary {
   status: 'pending';
   kind: 'import_score';
-  preview: { library_name: string; library_kind?: 'team' | 'personal';
+  preview: AiDestination & { library_name: string;
     source?: { kind: 'paper' | 'audio' | 'youtube'; youtube_video_id?: string; start_seconds?: number; end_seconds?: number };
     title: string; score: Song; questions: string[]; duplicates: { id: string; title: string }[] };
 }

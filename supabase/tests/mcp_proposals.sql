@@ -108,6 +108,8 @@ select pg_temp.denied($q$select public.mcp_confirm(pg_temp.case_id('guest'))$q$,
 select pg_temp.check_ok(public.mcp_cancel(pg_temp.case_id('guest'))->>'status'='cancelled','cancel stale proposal');
 select pg_temp.sign_in('81000000-0000-4000-8000-000000000002','guest-ai');
 insert into cases values ('fresh-guest',pg_temp.propose('edit_setlist','{"setlist_id":"service","operations":[{"op":"set_key","entry_id":"first","key":"F"},{"op":"move","entry_id":"first","before_entry_id":"repeat"}]}'),null);
+select pg_temp.check_ok(not (public.mcp_get_proposal(pg_temp.case_id('fresh-guest'))->'preview'
+  ?| array['library_id','library_kind','library_name']), 'direct guest preview hides unrelated library metadata');
 select pg_temp.sign_in('81000000-0000-4000-8000-000000000002','guest-web');
 select pg_temp.check_ok(public.mcp_confirm(pg_temp.case_id('fresh-guest'))->>'status'='confirmed','shared manager can arrange');
 select pg_temp.check_ok(public.mcp_get_proposal(pg_temp.case_id('fresh-guest'))#>'{receipt,library_id}'='null'::jsonb,

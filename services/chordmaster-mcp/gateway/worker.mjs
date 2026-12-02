@@ -20,9 +20,12 @@ const reviewRoutes = new Set([
   'mcp_cancel', 'mcp_revise_score', 'mcp_confirm', 'mcp_list_targets',
 ]);
 const requestHeaders = [
-  'accept', 'accept-language', 'authorization', 'content-type', 'cookie', 'last-event-id',
-  'mcp-protocol-version', 'mcp-session-id', 'origin', 'user-agent', 'x-client-info', 'x-supabase-api-version',
+  'accept', 'accept-language', 'authorization', 'content-type', 'cookie',
+  'origin', 'user-agent', 'x-client-info', 'x-supabase-api-version',
   'access-control-request-method', 'access-control-request-headers',
+];
+const mcpRequestHeaders = [
+  ...requestHeaders, 'last-event-id', 'mcp-protocol-version', 'mcp-session-id', 'mcp-method', 'mcp-name',
 ];
 const responseHeaders = [
   'allow', 'content-type', 'mcp-protocol-version', 'mcp-session-id', 'retry-after', 'vary', 'www-authenticate',
@@ -212,7 +215,7 @@ export function createGateway(fetchUpstream = fetch) {
         if (route.kind === 'auth' && !validAuthQuery(url, publicUrl)) return errorResponse(400, 'invalid_request');
 
         const upstream = config[route.kind];
-        const headers = copyHeaders(request.headers, requestHeaders);
+        const headers = copyHeaders(request.headers, url.pathname === '/mcp' ? mcpRequestHeaders : requestHeaders);
         headers.set('X-ChordMaster-Origin-Key', env.ORIGIN_VERIFICATION_KEY);
         headers.set('X-Forwarded-Host', publicUrl.host);
         headers.set('X-Forwarded-Proto', 'https');

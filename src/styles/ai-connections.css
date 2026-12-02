@@ -41,3 +41,146 @@
 .ai-hub .ai-hub-end { max-width:40%; }
 .ai-hub .ai-hub-end:not(:disabled):hover { border-color:var(--color-danger); color:var(--color-danger); background:var(--color-danger-soft); }
 .ai-hub [tabindex="-1"]:focus-visible { outline:2px solid var(--color-indigo-500); outline-offset:3px; }
+
+.ai-setup {
+  --guide-accent: #216344;
+  --guide-focus: #267b52;
+  --guide-track: #edf4ef;
+}
+.dark .ai-setup {
+  --guide-accent: #a8ddbd;
+  --guide-focus: #77c89a;
+  --guide-track: #222e28;
+}
+.ai-client-picker {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  box-sizing: border-box;
+  max-inline-size: 24rem;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: .75rem;
+  background: var(--guide-track);
+}
+.ai-client-picker > .ui-sliding-selection {
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: .5rem;
+  background: var(--paper);
+  box-shadow: 0 1px 2px rgb(0 0 0 / .13);
+  transition: transform var(--ui-release-duration, 160ms) var(--ease-ui-out, cubic-bezier(.23, 1, .32, 1));
+}
+.ai-client-picker > label {
+  position: relative;
+  display: grid;
+  min-inline-size: 0;
+  text-align: center;
+  cursor: pointer;
+  color: var(--muted);
+}
+.ai-client-picker input {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+  touch-action: manipulation;
+}
+.ai-client-picker label > span {
+  display: grid;
+  place-items: center;
+  min-block-size: 44px;
+  padding: .375rem .5rem;
+  border-radius: .5rem;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.ai-client-picker input:checked + span { color: var(--ink); }
+.ai-client-picker input:focus-visible + span,
+[data-ui-input="keyboard"] .ai-client-picker input:focus + span,
+.ai-setup summary:focus-visible {
+  outline: 2px solid var(--guide-focus);
+  outline-offset: 1px;
+}
+.ai-client-picker:has(input:focus-visible) > .ui-sliding-selection,
+[data-ui-input="keyboard"] .ai-client-picker > .ui-sliding-selection { transition: none; }
+
+.ai-setup ol {
+  list-style: decimal;
+  margin-block: 1rem;
+  padding-inline-start: 1.5rem;
+  color: var(--muted);
+  line-height: 1.65;
+}
+.ai-setup ol > li { padding-inline-start: .25rem; overflow-wrap: anywhere; }
+.ai-setup ol > li + li { margin-block-start: .5rem; border-top: 0; }
+.ai-setup li::marker { color: var(--guide-accent); font-weight: 700; }
+.ai-setup a { color: var(--guide-accent); text-decoration: underline; text-underline-offset: .15em; }
+.ai-setup details { border-top: 1px solid var(--line); }
+.ai-setup summary {
+  box-sizing: border-box;
+  min-block-size: 44px;
+  padding-block: .625rem;
+  font-size: .925rem;
+  font-weight: 650;
+  line-height: 1.55;
+  cursor: pointer;
+}
+.ai-setup details[open] { padding-block-end: .75rem; }
+.ai-setup details > p + p { margin-block-start: .5rem; }
+.ai-setup details > code {
+  display: block;
+  margin-block-start: .5rem;
+  padding: .625rem .75rem;
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+  background: var(--guide-track);
+  font-size: .8125rem;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.ai-usage-list > li { padding-block: .7rem; }
+.ai-usage-list h3 { margin: 0; font-size: .9375rem; font-weight: 700; }
+.ai-usage .ai-usage-list p:not(.ai-usage-note) {
+  margin-block-start: .3rem;
+  padding-inline-start: .75rem;
+  border-inline-start: 2px solid var(--line);
+  color: var(--ink);
+}
+.ai-usage .ai-usage-note { margin-block-start: .5rem; font-size: .875rem; }
+.ai-usage-destination { display: grid; gap: .25rem; margin-block-start: .75rem; }
+.ai-usage-destination select {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 44px;
+  padding: .5rem .625rem;
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+  background-color: var(--paper);
+  color: var(--ink);
+  font: inherit;
+}
+.ai-usage-destination select:focus-visible { outline: 3px solid #389a69; outline-offset: 3px; }
+
+@media (hover: hover) and (pointer: fine) {
+  .ai-client-picker label:hover > span { color: var(--guide-accent); }
+  .ai-setup summary:hover { color: var(--guide-accent); }
+  .ai-setup a:hover { text-decoration-thickness: .13em; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ai-client-picker > .ui-sliding-selection { transition: none; }
+}
+@media (forced-colors: active) {
+  .ai-setup { --guide-focus: Highlight; }
+  .ai-client-picker input:checked + span { outline: 1px solid Highlight; outline-offset: -2px; }
+  .ai-client-picker input:focus-visible + span,
+  .ai-setup summary:focus-visible { outline: 2px solid Highlight; outline-offset: 1px; }
+  .ai-usage-destination select:focus-visible { outline-color: Highlight; }
+}

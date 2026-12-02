@@ -26,8 +26,9 @@ Limit = Annotated[int, Field(ge=1, le=50)]
 READ = {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False}
 PROPOSE = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
 SUMMARY = "kind,id,title,original_key,performance_key,key_mode,bpm,time_signature,setlist_id,setlist_name,order_index"
-LIST = "id,name,project,project_id,archived,updated_at"
-PROJECT_FIELDS = "id,name,library_id,archived,updated_at"
+LIBRARY_FIELDS = "library_id,library_name,library_kind"
+LIST = f"id,name,project,project_id,archived,updated_at,{LIBRARY_FIELDS}"
+PROJECT_FIELDS = f"id,name,archived,updated_at,{LIBRARY_FIELDS}"
 
 
 def pattern(query):
@@ -40,8 +41,14 @@ def pattern(query):
 
 def build_server(auth, backend, public_key, app_base_url):
     review_base = app_url(app_base_url)
-    mcp = FastMCP("ChordMaster · 歌單與歌譜", auth=auth, mask_error_details=True,
-                  instructions="歌單請用指定那一次的 entry。performance_key 是演出調。草稿和歌單預覽需本人開啟連結確認；pending 並未儲存到曲庫或歌單。")
+    mcp = FastMCP("ChordMaster · 歌單與歌譜", auth=auth, mask_error_details=True, instructions=(
+        "先在 list_libraries 找出使用者指定的個人或團隊曲庫，再用曲庫的 id 作為 library_id 搜尋專案、歌單或原曲。"
+        "列出專案或歌單時，依 library_kind 和 library_id 分組，標出個人或團隊與實際曲庫名稱。"
+        "同名曲庫顯示各自的 ID；沒有可見曲庫時另列「共享給我（曲庫未公開）」，不要猜測歸屬。"
+        "若同名或目的曲庫不明，列出可辨識的選項並請使用者選擇。編輯既有歌單或專案時附上已確認的 library_id。"
+        "請從選定的歌單取得指定那次出現的 entry。performance_key 是演出調。"
+        "每筆草稿或變更都由本人開啟 review_url 確認，pending 表示待確認。"
+    ))
     mcp.add_middleware(RateLimitingMiddleware(max_requests_per_second=2, burst_capacity=12,
                                               get_client_id=lambda _: get_access_token().subject))
 
@@ -58,6 +65,13 @@ def build_server(auth, backend, public_key, app_base_url):
         if result.status_code in (401, 403):
             raise ToolError("沒有存取權限，請確認帳號、試用資格及資料範圍。")
         if result.status_code in (400, 404, 409, 422):
+            if path == "rpc/mcp_propose":
+                try:
+                    error = result.json()
+                except ValueError:
+                    error = None
+                if isinstance(error, dict) and error.get("message") == "Proposal library required":
+                    raise ToolError("這個帳號可管理多個團隊。請讓使用者指定團隊，再以 list_libraries 找出 library_id。")
             raise ToolError("無法完成請求。請重新查詢目標，核對試用資格、權限、版本和輸入內容。")
         if not result.is_success:
             raise ToolError("ChordMaster 暫時無法處理，請稍後重試並沿用原 request_id。")
@@ -82,10 +96,15 @@ def build_server(auth, backend, public_key, app_base_url):
         result = await rows(view, select, offset=offset, limit=limit+1, **filters)
         return {"items": result[:limit], "next_offset": offset+limit if len(result) > limit else None}
 
+    async def verify_target_library(view, target_id, library_id):
+        target = await rows(view, "library_id", id=f"eq.{target_id}", limit=1)
+        if not target or target[0].get("library_id") != library_id:
+            raise ToolError("這個目標不屬於指定的可查看曲庫。請用 library_id 重新查找正確的目標。")
+
     @mcp.tool(annotations=READ)
     async def list_projects(query: Query = "", include_archived: bool = False, library_id: Identifier | None = None,
                             offset: Offset = 0, limit: Limit = 20) -> dict:
-        """列出可查看的專案及其 ID。可依名稱或可查看的曲庫篩選。"""
+        """列出可查看的專案。回答時分成「個人歌曲庫」及各個「團隊歌曲庫」，列出庫名和專案名。已知曲庫可傳 library_id 篩選。"""
         filters = {} if include_archived else {"archived": "eq.false"}
         if query.strip():
             filters["name"] = pattern(query)
@@ -95,8 +114,9 @@ def build_server(auth, backend, public_key, app_base_url):
 
     @mcp.tool(annotations=READ)
     async def list_setlists(query: Query = "", project: Query = "", include_archived: bool = False,
-                           offset: Offset = 0, limit: Limit = 20, project_id: Identifier | None = None) -> dict:
-        """列出可查看的歌單，可依歌單或專案名稱搜尋。"""
+                           offset: Offset = 0, limit: Limit = 20, project_id: Identifier | None = None,
+                           library_id: Identifier | None = None) -> dict:
+        """列出可查看的歌單，回傳其專案與可查看的曲庫。已知個人或團隊曲庫時請傳 library_id。歌單同名時，請依曲庫和專案請使用者選擇。"""
         filters = {} if include_archived else {"archived": "eq.false"}
         if query.strip():
             filters["name"] = pattern(query)
@@ -104,12 +124,16 @@ def build_server(auth, backend, public_key, app_base_url):
             filters["project"] = pattern(project)
         if project_id:
             filters["project_id"] = f"eq.{project_id}"
+        if library_id:
+            filters["library_id"] = f"eq.{library_id}"
         return await page("mcp_setlists", LIST, offset, limit, order="updated_at.desc,id", **filters)
 
     @mcp.tool(annotations=READ)
-    async def get_setlist(setlist_id: Identifier, offset: Offset = 0, limit: Limit = 50) -> dict:
-        """讀取歌單與目前歌序、演出 Key 和 BPM。offset 是從 0 開始的歌曲位置。"""
-        lists = await rows("mcp_setlists", LIST, id=f"eq.{setlist_id}", limit=1)
+    async def get_setlist(setlist_id: Identifier, offset: Offset = 0, limit: Limit = 50,
+                          library_id: Identifier | None = None) -> dict:
+        """讀取歌單及所屬可查看曲庫、目前歌序、演出 Key 和 BPM。已知曲庫時可傳 library_id 查核歸屬。offset 自 0 起算。"""
+        filters = {"library_id": f"eq.{library_id}"} if library_id is not None else {}
+        lists = await rows("mcp_setlists", LIST, id=f"eq.{setlist_id}", limit=1, **filters)
         if not lists:
             raise ToolError("找不到可查看的歌單。")
         songs = await page("mcp_songs", SUMMARY, offset, limit, setlist_id=f"eq.{setlist_id}",
@@ -120,7 +144,7 @@ def build_server(auth, backend, public_key, app_base_url):
     async def search_songs(query: Query = "", setlist_id: Identifier | None = None,
                            include_archived: bool = False, offset: Offset = 0, limit: Limit = 20,
                            library_id: Identifier | None = None) -> dict:
-        """按歌名搜尋。指定 setlist_id 取得演出版本；指定 library_id 找該曲庫可加入歌單的原曲 ID。"""
+        """按歌名搜尋。指定 setlist_id 取得演出版本，或以 list_libraries 找出 library_id 搜尋指定曲庫的原曲。同名歌曲請先確認版本。"""
         if library_id and setlist_id:
             raise ToolError("請擇一指定歌單或曲庫。")
         filters = {} if include_archived else {"archived": "eq.false"}
@@ -144,7 +168,7 @@ def build_server(auth, backend, public_key, app_base_url):
 
     @mcp.tool(annotations=READ)
     async def list_libraries() -> dict:
-        """列出帳號可使用的曲庫與各曲庫可執行的操作。can_import_score 標記可匯入的曲庫。"""
+        """列出可存取的個人及團隊曲庫、名稱、種類及允許的操作。使用選定曲庫的 id 作為 library_id。同名或目的不明時先請使用者選擇。"""
         return await rpc("mcp_list_targets")
 
     @mcp.tool(annotations=READ)
@@ -156,7 +180,7 @@ def build_server(auth, backend, public_key, app_base_url):
     async def submit_score_draft(request_id: UUID, library_id: Identifier, format_version: Literal[1],
                                  score: Score, questions: Annotated[list[Note], Field(max_length=64)] | None = None,
                                  source: ScoreSource | None = None) -> dict:
-        """提交一首以紙本或實際可分析的錄音轉出的草稿，由本人在 review_url 確認指定個人或團隊曲庫。疑問請附頁碼或時間碼。"""
+        """提交一首從紙本、錄音或可分析的 YouTube 片段轉出的譜面草稿。先用 list_libraries 找到使用者指定且 can_import_score 為真的曲庫。目的不明時請使用者選擇。疑問附頁碼或時間碼，請本人開啟 review_url 確認。"""
         payload = {"library_id": library_id, "score": score.payload(), "questions": questions or []}
         if source is not None:
             payload["source"] = source.payload()
@@ -165,8 +189,8 @@ def build_server(auth, backend, public_key, app_base_url):
     @mcp.tool(annotations=PROPOSE, auth=require_scopes(ARRANGE))
     async def preview_setlist_changes(request_id: UUID, setlist_id: Identifier,
             operations: Annotated[list[Operation], Field(max_length=100)] | None = None,
-            settings: SetlistSettings | None = None) -> dict:
-        """預覽調序、演出 Key／BPM、加歌或移出歌曲，以及改名、歸檔、還原或變更專案。before_entry_id=null 指末尾。set_key 用 null 沿用譜面調，set_bpm 用 null 清除這次演出的 BPM，project_id 用 null 移至未分類。"""
+            settings: SetlistSettings | None = None, library_id: Identifier | None = None) -> dict:
+        """預覽調序、Key／BPM、加歌、移出、改名、歸檔或移動歌單。附上已確認的 library_id，管理多個團隊時必須指定目標團隊。用 get_setlist 取得這份歌單的 entry。before_entry_id=null 指末尾。set_key=null 沿用譜面調，set_bpm=null 清除演出 BPM，project_id=null 移至未分類。"""
         ops = [operation.model_dump(mode="json", exclude={"key"} if isinstance(operation, AddSong) and operation.key is None else set())
                for operation in operations or []]
         if not ops and settings is None:
@@ -174,13 +198,16 @@ def build_server(auth, backend, public_key, app_base_url):
         payload = {"setlist_id": setlist_id, "operations": ops}
         if settings is not None:
             payload["settings"] = settings.model_dump(mode="json", exclude_unset=True)
+        if library_id is not None:
+            await verify_target_library("mcp_setlists", setlist_id, library_id)
+            payload["library_id"] = library_id
         return await propose("edit_setlist", payload, request_id)
 
     @mcp.tool(annotations=PROPOSE, auth=require_scopes(ARRANGE))
     async def preview_new_setlist(request_id: UUID, library_id: Identifier, name: Title,
                                   songs: Annotated[list[NewEntry], Field(max_length=100)] | None = None,
                                   project_id: Identifier | None = None) -> dict:
-        """預覽新歌單，可在同一曲庫選專案。依順序傳原曲 ID，或留空建立空白歌單。"""
+        """在使用者選定的 library_id 預覽新歌單。新歌單、專案和原曲須屬同一曲庫。依順序傳原曲 ID，或留空建立空白歌單。"""
         payload = {"library_id": library_id, "name": name, "songs": [song.payload() for song in songs or []]}
         if project_id is not None:
             payload["project_id"] = project_id
@@ -188,13 +215,18 @@ def build_server(auth, backend, public_key, app_base_url):
 
     @mcp.tool(annotations=PROPOSE, auth=require_scopes(PROJECT))
     async def preview_new_project(request_id: UUID, library_id: Identifier, name: Title) -> dict:
-        """在有權管理的曲庫預覽一個新專案。請使用者開啟 review_url 確認。"""
+        """以 list_libraries 找到使用者選定且可建立專案的 library_id，預覽新專案。請使用者開啟 review_url 確認。"""
         return await propose("create_project", {"library_id": library_id, "name": name}, request_id)
 
     @mcp.tool(annotations=PROPOSE, auth=require_scopes(PROJECT))
-    async def preview_project_changes(request_id: UUID, project_id: Identifier, settings: ProjectSettings) -> dict:
-        """預覽改名、歸檔或還原專案。請使用者開啟 review_url 確認。"""
-        return await propose("edit_project", {"project_id": project_id, "settings": settings.payload()}, request_id)
+    async def preview_project_changes(request_id: UUID, project_id: Identifier, settings: ProjectSettings,
+                                      library_id: Identifier | None = None) -> dict:
+        """預覽改名、歸檔或還原專案。使用者選定後傳 project_id 與 library_id。管理多個團隊時必須指定目標團隊。請開啟 review_url 確認。"""
+        payload = {"project_id": project_id, "settings": settings.payload()}
+        if library_id is not None:
+            await verify_target_library("mcp_projects", project_id, library_id)
+            payload["library_id"] = library_id
+        return await propose("edit_project", payload, request_id)
 
     @mcp.tool(annotations=READ)
     async def get_proposal_status(proposal_id: UUID) -> dict:

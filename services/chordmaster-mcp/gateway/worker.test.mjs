@@ -98,6 +98,8 @@ test('neutral review serves its SPA routes and uses private bindings for Auth an
     if (url.pathname === '/auth/v1/token') {
       assert.equal(url.origin, env.AUTH_UPSTREAM_ORIGIN);
       assert.equal(options.headers.get('authorization'), 'Bearer ' + env.SUPABASE_PUBLISHABLE_KEY);
+      assert.equal(options.headers.get('mcp-method'), null);
+      assert.equal(options.headers.get('mcp-protocol-version'), null);
       return Response.json({ access_token: 'review-jwt', provider_token: 'private-provider', provider_refresh_token: 'private-refresh' });
     }
     assert.equal(url.pathname, '/auth/v1/callback');
@@ -115,7 +117,8 @@ test('neutral review serves its SPA routes and uses private bindings for Auth an
   assert.equal((await gateway.fetch(request('/auth/v1/callback?code=code&state=state'), settings)).headers.get('location'),
     publicOrigin + '/ai/callback?flow_id=flow&code=review-code');
   assert.deepEqual(await (await gateway.fetch(request('/auth/v1/token?grant_type=pkce', {
-    method: 'POST', headers: { authorization: 'Bearer sb_publishable_chordmaster_gateway' }, body: '{"auth_code":"code"}',
+    method: 'POST', headers: { authorization: 'Bearer sb_publishable_chordmaster_gateway',
+      'Mcp-Method': 'tools/list', 'Mcp-Protocol-Version': '2026-07-28' }, body: '{"auth_code":"code"}',
   }), settings)).json(), { access_token: 'review-jwt' });
   assert.deepEqual(await (await gateway.fetch(request('/rest/v1/rpc/mcp_confirm', {
     method: 'POST', headers: { apikey: 'browser-override', authorization: 'Bearer user-jwt', 'x-backend': 'spoofed',
@@ -146,6 +149,46 @@ test('denies unsupported routes and unsafe OAuth requests before contacting an u
     assert.equal((await gateway.fetch(request(path, options), env)).status, status, path);
   }
   assert.equal(calls, 0);
+});
+
+test('preserves MCP 2.0 routing headers and the matching JSON-RPC request body', async () => {
+  const version = '2026-07-28';
+  const meta = {
+    'io.modelcontextprotocol/protocolVersion': version,
+    'io.modelcontextprotocol/clientCapabilities': {},
+  };
+  const operations = [
+    ['server/discover', {}],
+    ['tools/list', {}],
+    ['tools/call', { name: 'list_setlists', arguments: { limit: 1 } }],
+  ];
+
+  for (const [method, params] of operations) {
+    const body = { jsonrpc: '2.0', id: 1, method, params: { ...params, _meta: meta } };
+    const gateway = createGateway(async (url, options) => {
+      assert.equal(url.origin, env.MCP_UPSTREAM_ORIGIN);
+      assert.equal(url.pathname, '/mcp');
+      assert.equal(options.method, 'POST');
+      assert.equal(options.headers.get('authorization'), 'Bearer test-client-token');
+      assert.equal(options.headers.get('mcp-protocol-version'), version);
+      assert.equal(options.headers.get('mcp-method'), method);
+      assert.equal(options.headers.get('mcp-name'), params.name ?? null);
+      assert.equal(options.headers.get('mcp-unknown'), null);
+      assert.deepEqual(await new Response(options.body).json(), body);
+      return Response.json({ jsonrpc: '2.0', id: 1, result: {} });
+    });
+    const headers = new Headers({
+      Authorization: 'Bearer test-client-token',
+      'Content-Type': 'application/json',
+      'Mcp-Protocol-Version': version,
+      'Mcp-Method': method,
+      'Mcp-Unknown': 'ignore',
+    });
+    if (params.name) headers.set('Mcp-Name', params.name);
+    const response = await gateway.fetch(request('/mcp', { method: 'POST', headers, body: JSON.stringify(body) }), env);
+    assert.equal(response.status, 200, method);
+    assert.deepEqual(await response.json(), { jsonrpc: '2.0', id: 1, result: {} });
+  }
 });
 
 test('passes SSE without buffering and preserves the bearer challenge', { timeout: 2500 }, async () => {

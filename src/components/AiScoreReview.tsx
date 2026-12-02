@@ -162,7 +162,7 @@ export function AiScoreReview({ proposal, language, editable, busy, editing, set
   // The renderer needs stable editing IDs; the reviewed import payload omits them.
   const chart = useMemo(() => ensureSongEditingIds(score), [score]);
   return <>
-    <p className="ai-review-destination">{zh ? '新增至' : 'Add to'} <strong>{library_name}</strong></p>
+    {!proposal.preview.library_id && <p className="ai-review-destination">{zh ? '新增至' : 'Add to'} <strong>{library_name}</strong></p>}
     {duplicates.length > 0 && <p className="ai-review-notice">{zh ?
       `曲庫有 ${duplicates.length} 首同名歌曲。確認後會另外新增一首。` :
       `${duplicates.length} existing song(s) share this title. Confirming adds a separate song.`}</p>}
