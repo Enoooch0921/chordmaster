@@ -90,6 +90,7 @@ const PreviewSectionTitleEditor: React.FC<PreviewSectionTitleEditorProps> = ({
   const [activeSuggestionIndex, setActiveSuggestionIndex] = React.useState(0);
   const shellRef = React.useRef<HTMLDivElement>(null);
   const finishedRef = React.useRef(false);
+  const composing = React.useRef(false);
   const suggestionListId = React.useId();
 
   const suggestions = React.useMemo(() => {
@@ -190,13 +191,24 @@ const PreviewSectionTitleEditor: React.FC<PreviewSectionTitleEditorProps> = ({
         aria-label={language === 'zh' ? '段落名稱' : 'Section title'}
         placeholder={language === 'zh' ? '輸入段落名稱' : 'Section title'}
         className="min-w-0 flex-1 resize-none overflow-hidden rounded-sm border-0 bg-transparent px-1 py-1 text-center text-[11px] font-black leading-tight text-slate-900 outline-none"
+        onCompositionStart={() => { composing.current = true; setSuggestionsOpen(false); }}
+        onCompositionEnd={event => {
+          composing.current = false;
+          setDraft(event.currentTarget.value);
+          onChange(event.currentTarget.value);
+        }}
         onChange={(event) => {
           setDraft(event.target.value);
+          if (composing.current) return;
           setSuggestionsOpen(true);
           setActiveSuggestionIndex(0);
           onChange(event.target.value);
         }}
         onKeyDown={(event) => {
+          if (composing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) {
+            event.stopPropagation();
+            return;
+          }
           if (event.key === 'Escape') {
             event.preventDefault();
             cancel();
@@ -222,7 +234,7 @@ const PreviewSectionTitleEditor: React.FC<PreviewSectionTitleEditorProps> = ({
             }
             return;
           }
-          if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+          if (event.key === 'Enter' && !event.shiftKey) {
             event.preventDefault();
             const suggestion = showSuggestions ? suggestions[activeSuggestionIndex] : null;
             if (suggestion) chooseSuggestion(suggestion); else finish();

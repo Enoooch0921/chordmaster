@@ -62,6 +62,25 @@ describe('PreviewSectionTitleEditor', () => {
     expect(onCancel).toHaveBeenCalledTimes(1);
   });
 
+  it('leaves candidate selection and escape to the IME and applies the final text once', () => {
+    const { onCancel, onDone, onChange } = renderEditor();
+    const input = screen.getByRole('textbox', { name: '段落名稱' });
+    fireEvent.compositionStart(input);
+    fireEvent.change(input, { target: { value: 'ㄓ' } });
+    for (const key of ['ArrowDown', 'Enter', 'Escape']) {
+      expect(fireEvent.keyDown(input, { key, keyCode: 229 })).toBe(true);
+    }
+    expect(onChange).not.toHaveBeenCalled();
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(onDone).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: '主歌' } });
+    fireEvent.compositionEnd(input);
+    expect(onChange).toHaveBeenCalledWith('主歌');
+    expect(onChange).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onDone).toHaveBeenCalledWith('主歌');
+  });
+
   it('submits when focus leaves the in-place editor', () => {
     const { onDone } = renderEditor();
     const input = screen.getByRole('textbox', { name: '段落名稱' });

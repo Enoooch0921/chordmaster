@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import ChordSheet from './ChordSheet';
 import SongEditor from './SongEditor';
 import type { Song } from '../types';
@@ -68,6 +68,41 @@ describe('pickup workflow', () => {
     expect(barGrid).toHaveClass('grid-cols-4');
     fireEvent.click(screen.getByRole('button', { name: '編輯弱起簡譜' }));
     expect(onElementClick.mock.calls.at(-1)?.slice(0, 3)).toEqual([0, -1, 'riff']);
+  });
+
+  it.each([
+    ['slur', '(', ')'],
+    ['phrase', '[', ']']
+  ])('draws a pickup %s to the gutter edge and the rest in the first full bar', (mark, start, end) => {
+    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.closest('[data-preview-pickup]') ? 48 : 160;
+    });
+    onTestFinished(() => width.mockRestore());
+    const view = (targetRiff: string) => {
+      const voices = (riff: string) => [{ id: 'alto', label: 'Alto', riff }, { id: 'free', label: 'Free', riff: '7' }];
+      return <ChordSheet song={{ ...song,
+        pickup: { timeSignature: '1/4', riff: start + '5', riffVoices: voices(start + '5') },
+        sections: [{ id: 's', title: 'Verse', bars: [{ id: 'b', chords: ['C'], riff: targetRiff, riffVoices: voices(targetRiff) }] }]
+      }} language="zh" currentKey="C" onElementClick={vi.fn()} />;
+    };
+    const { container, rerender } = render(view(`3 | 5${end} | 6 | 7`));
+    const paths = (where: string, direction: string) => [...container.querySelectorAll(
+      `${where} [data-jianpu-${mark}="${direction}"]`
+    )].map(path => path.getAttribute('d'));
+    const pickup = '[data-preview-pickup]';
+    const bar = '[data-preview-clipboard-bar="b"]';
+    const outgoing = paths(pickup, 'outgoing');
+    const incoming = paths(bar, 'incoming');
+
+    expect(outgoing).toHaveLength(2);
+    expect(incoming).toHaveLength(2);
+    expect(container.querySelector(`[data-jianpu-voice="free"] [data-jianpu-${mark}]`)).toBeNull();
+
+    rerender(view(`3 | 4 | 5${end} | 7`));
+    expect(paths(pickup, 'outgoing')).toEqual(outgoing);
+    const laterIncoming = paths(bar, 'incoming');
+    expect(laterIncoming).toHaveLength(2);
+    for (const [index, path] of laterIncoming.entries()) expect(path).not.toBe(incoming[index]);
   });
 
   it('shows the insertion arrow at the current subdivision and at the pickup end', () => {

@@ -62,10 +62,15 @@ export function useAnchoredPortalPanel({
     // Wait for measurable geometry instead of treating a not-yet-laid-out trigger as dismissed.
     if (triggerRect.width === 0 && triggerRect.height === 0) return;
     const viewport = window.visualViewport;
-    const viewportLeft = viewport?.offsetLeft ?? 0;
-    const viewportTop = viewport?.offsetTop ?? 0;
-    const viewportWidth = viewport?.width ?? window.innerWidth;
-    const viewportHeight = viewport?.height ?? window.innerHeight;
+    const dock = trigger.closest('[data-phone-note-dock]')?.getBoundingClientRect();
+    const visualLeft = viewport?.offsetLeft ?? 0;
+    const visualTop = viewport?.offsetTop ?? 0;
+    const visualRight = visualLeft + (viewport?.width ?? window.innerWidth);
+    const visualBottom = visualTop + (viewport?.height ?? window.innerHeight);
+    const viewportLeft = Math.max(visualLeft, dock?.left ?? visualLeft);
+    const viewportTop = Math.max(visualTop, dock?.top ?? visualTop);
+    const viewportWidth = Math.min(visualRight, dock?.right ?? visualRight) - viewportLeft;
+    const viewportHeight = Math.min(visualBottom, dock?.bottom ?? visualBottom) - viewportTop;
     const maxHeight = Math.max(0, viewportHeight - viewportPadding * 2);
     const maxWidth = Math.max(0, viewportWidth - viewportPadding * 2);
     const panelHeight = Math.min(panelRect.height, maxHeight);
@@ -166,6 +171,8 @@ export function useAnchoredPortalPanel({
 
       if (triggerRef.current) {
         resizeObserver.observe(triggerRef.current);
+        const dock = triggerRef.current.closest('[data-phone-note-dock]');
+        if (dock) resizeObserver.observe(dock);
       }
       if (panelRef.current) {
         resizeObserver.observe(panelRef.current);

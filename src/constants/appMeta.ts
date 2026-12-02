@@ -95,6 +95,15 @@ const localizedMeta: Record<AppLanguage, {
       {
         version: APP_VERSION,
         date: '2026-12-02',
+        title: 'Mobile entry and pickup slurs',
+        bullets: [
+          'On phones, audition and key menus open inside the input keyboard, keeping the score in view.',
+          'A jianpu slur from a pickup into the first full bar meets at the barline. Section titles update after Chinese input composition finishes.'
+        ]
+      },
+      {
+        version: '0.12.83',
+        date: '2026-12-02',
         title: 'New song names',
         bullets: [
           'New songs use the first available name in the sequence New Song, New Song 2 and so on. The size of the library and older numbered titles do not affect that sequence.'
@@ -1529,6 +1538,15 @@ const localizedMeta: Record<AppLanguage, {
     changelogEntries: [
       {
         version: APP_VERSION,
+        date: '2026-12-02',
+        title: '手機輸入與弱起連接線',
+        bullets: [
+          '手機上的試聽設定與轉調選單在輸入鍵盤內開啟，保留上方譜面。',
+          '簡譜從弱起連到第一小節時，兩段弧線各畫到小節交界。中文輸入法選字時，段落名稱會等選字完成才更新。'
+        ]
+      },
+      {
+        version: '0.12.83',
         date: '2026-12-02',
         title: '新歌命名',
         bullets: [

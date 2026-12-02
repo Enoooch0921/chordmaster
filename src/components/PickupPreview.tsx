@@ -79,6 +79,7 @@ export default function PickupPreview({ pickup, readerAudition, meter, language,
       aria-label={zh ? '編輯弱起簡譜' : 'Edit pickup jianpu'} onClick={event => selectLane(event, 'riff')}
       onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.currentTarget.click(); } }}>
       <div className="relative w-full min-w-0">
+      {/* The pickup gutter and the wider first bar each draw their half of a continuing arc. */}
       <JianpuVoiceStack voices={voices} primaryLabel={zh ? '主聲部' : 'Main'} showPrimary={hasPrimary || Boolean(jianpuCursor && !jianpuCursor.voiceId)}
         activeVoiceId={jianpuCursor?.voiceId}
         notation={convert(display.riff)} timeSignature={display.timeSignature} literalDurations compact scale={scale}
@@ -93,7 +94,7 @@ export default function PickupPreview({ pickup, readerAudition, meter, language,
         onVoiceTokenClick={onSelect ? (voiceId, beatIndex, unitIndex, event) => { if (event) selectLane(event, 'riff', { kind: 'jianpu', beatIndex, unitIndex, noteIndex: null, voiceId }); } : undefined}
         onNoteClick={onSelect ? (beatIndex, noteIndex, event) => { if (event) selectLane(event, 'riff', { kind: 'jianpu', beatIndex, unitIndex: 0, noteIndex }); } : undefined}
         onTokenClick={onSelect ? (beatIndex, slotIndex, event) => { if (event) selectLane(event, 'riff', { kind: 'jianpu', beatIndex, unitIndex: slotIndex, noteIndex: null }); } : undefined}
-        nextNotationForCrossBar={nextRiff ? convert(nextRiff) : undefined} className="w-full min-w-0" />
+        className="w-full min-w-0" />
       </div>
     </div>}
     </div>
