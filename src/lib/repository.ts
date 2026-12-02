@@ -216,24 +216,34 @@ interface JoinedSetlistRpcRow {
   songs?: unknown;
 }
 
+const getLibraryMembershipRole = async (libraryId: string, userId: string) => {
+  if (!supabase) {
+    throw new Error('Supabase is not configured.');
+  }
+
+  const { data, error } = await supabase.from('library_members')
+    .select('role').eq('library_id', libraryId).eq('user_id', userId).maybeSingle();
+  if (error) throw error;
+  return data?.role;
+};
+
 const ensureLibraryMembership = async (libraryId: string, userId: string) => {
   if (!supabase) {
     throw new Error('Supabase is not configured.');
   }
 
+  // A new owner can insert their membership before it is visible to SELECT.
   const { error: membershipError } = await supabase
     .from('library_members')
-    .upsert({
+    .insert({
       library_id: libraryId,
       user_id: userId,
       role: 'owner'
-    }, {
-      onConflict: 'library_id,user_id'
     });
 
-  if (membershipError) {
-    throw membershipError;
-  }
+  if (!membershipError) return;
+  if (membershipError.code === '23505' && await getLibraryMembershipRole(libraryId, userId) === 'owner') return;
+  throw membershipError;
 };
 
 const getExistingPersonalLibrary = async (userId: string) => {
@@ -1085,10 +1095,8 @@ const ensureProfileAndLibrary = async (userId: string, email: string, name: stri
       }
     };
     const restoreMembership = async () => {
-      const { data, error } = await client.from('library_members')
-        .select('role').eq('library_id', existingLibrary.id).eq('user_id', userId).maybeSingle();
-      if (error) throw error;
-      if (data?.role !== 'owner') await ensureLibraryMembership(existingLibrary.id, userId);
+      const role = await getLibraryMembershipRole(existingLibrary.id, userId);
+      if (role !== 'owner') await ensureLibraryMembership(existingLibrary.id, userId);
     };
     const maintenanceResults = await Promise.allSettled([refreshProfile(), restoreMembership()]);
     maintenanceResults.forEach((result) => {

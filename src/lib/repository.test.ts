@@ -92,7 +92,7 @@ describe('cloud repository personal workspace imports', () => {
     expect(library.maybeSingle).toHaveBeenCalledOnce();
     expect(library.insert).not.toHaveBeenCalled();
     expect(profile.upsert).not.toHaveBeenCalled();
-    expect(membership.upsert).not.toHaveBeenCalled();
+    expect(membership.insert).not.toHaveBeenCalled();
   });
 
   it('uses the same primary key on concurrent first logins and a distinct key for another account', async () => {
@@ -108,7 +108,15 @@ describe('cloud repository personal workspace imports', () => {
     }));
     const libraryQueries: ReturnType<typeof makeBuilder>[] = [];
     const profile = makeBuilder();
-    const membership = makeBuilder();
+    const savedMemberships = new Set<string>();
+    const memberInsert = vi.fn(async (row: { library_id: string; user_id: string; role: string }) => {
+      const key = `${row.library_id}:${row.user_id}`;
+      if (savedMemberships.has(key)) return { error: { code: '23505' } };
+      savedMemberships.add(key);
+      return { error: null };
+    });
+    const confirmedMembership = vi.fn().mockResolvedValue({ data: { role: 'owner' }, error: null });
+    const membership = makeBuilder({ insert: memberInsert, maybeSingle: confirmedMembership });
     mocks.from.mockImplementation((table: string) => {
       if (table === 'profiles') return profile;
       if (table === 'library_members') return membership;
@@ -140,13 +148,25 @@ describe('cloud repository personal workspace imports', () => {
       ['created_at', { ascending: true }],
       ['id', { ascending: true }],
     ]);
-    expect(membership.upsert.mock.calls.filter(([row]) => row.user_id === 'user-1')).toEqual([
-      [{ library_id: first, user_id: 'user-1', role: 'owner' }, { onConflict: 'library_id,user_id' }],
-      [{ library_id: first, user_id: 'user-1', role: 'owner' }, { onConflict: 'library_id,user_id' }],
+    expect(memberInsert.mock.calls.filter(([row]) => row.user_id === 'user-1')).toEqual([
+      [{ library_id: first, user_id: 'user-1', role: 'owner' }],
+      [{ library_id: first, user_id: 'user-1', role: 'owner' }],
     ]);
-    expect(membership.upsert).toHaveBeenCalledWith(
-      { library_id: other, user_id: 'user-2', role: 'owner' }, { onConflict: 'library_id,user_id' },
-    );
+    expect(memberInsert).toHaveBeenCalledWith({ library_id: other, user_id: 'user-2', role: 'owner' });
+    expect(savedMemberships.size).toBe(2);
+    expect(confirmedMembership).toHaveBeenCalledOnce();
+    expect(membership.eq.mock.calls).toEqual([['library_id', first], ['user_id', 'user-1']]);
+  });
+
+  it('does not treat a conflicting non-owner membership as successful provisioning', async () => {
+    const error = { code: '23505', message: 'Membership already exists' };
+    const membership = makeBuilder({ insert: vi.fn().mockResolvedValue({ error }),
+      maybeSingle: vi.fn().mockResolvedValue({ data: { role: 'viewer' }, error: null }) });
+    const tables = { libraries: makeBuilder(), profiles: makeBuilder(), library_members: membership };
+    mocks.from.mockImplementation((table: keyof typeof tables) => tables[table]);
+
+    await expect(createRepository().getPersonalLibraryId()).rejects.toBe(error);
+    expect(membership.upsert).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -166,7 +186,7 @@ describe('cloud repository personal workspace imports', () => {
 
     await expect(createRepository().getPersonalLibraryId()).rejects.toBe(error);
     expect(lookup).toHaveBeenCalledTimes(lookups);
-    expect(membership.upsert).not.toHaveBeenCalled();
+    expect(membership.insert).not.toHaveBeenCalled();
   });
 
   it('refreshes joined data without reloading or persisting the owned workspace', async () => {
