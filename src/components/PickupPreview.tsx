@@ -52,6 +52,7 @@ export default function PickupPreview({ pickup, readerAudition, meter, language,
   }));
   const hasPrimary = Boolean(pickup.riff?.trim());
   const { beatUnits, barUnits, beats } = parseTimeSignature(display.timeSignature);
+  const rhythmCursor = active && cursor?.kind === 'rhythm' ? cursor : null;
   const jianpuCursor = active && cursor?.kind === 'jianpu' ? cursor : null;
   const cursorUnit = jianpuCursor ? Math.min(barUnits, jianpuCursor.beatIndex * beatUnits + jianpuCursor.unitIndex) : null;
   const laneClass = `relative block w-full rounded-sm bg-gray-300/70 px-1 text-left ${active ? 'ring-1 ring-emerald-300' : ''}`;
@@ -66,12 +67,12 @@ export default function PickupPreview({ pickup, readerAudition, meter, language,
     className={`${notationTop === undefined ? 'relative mt-auto self-end' : 'absolute right-0'} flex w-full min-w-0 items-start gap-1 py-1`} style={notationTop === undefined ? undefined : { top: notationTop - 4 }}>
     {leadingLabel && <div data-preview-pickup-label className="max-w-12 shrink-0" style={{ paddingTop: 3 + (labelLane === 'riff' && pickup.rhythm?.trim() ? (rhythmLaneHeight ?? 18) + 6 : 0) }}>{leadingLabel}</div>}
     <div className={`flex min-w-0 flex-1 flex-col ${notationTop === undefined ? 'gap-0.5' : 'gap-1.5'}`}>
-    {(pickup.rhythm?.trim() || active && cursor?.kind === 'rhythm') && <div role={onSelect ? 'button' : undefined} tabIndex={onSelect ? 0 : undefined} className={laneClass} style={rhythmLaneHeight ? { minHeight: rhythmLaneHeight } : undefined}
+    {(pickup.rhythm?.trim() || rhythmCursor) && <div role={onSelect ? 'button' : undefined} tabIndex={onSelect ? 0 : undefined} className={laneClass} style={rhythmLaneHeight ? { minHeight: rhythmLaneHeight } : undefined}
       data-preview-edit-anchor={anchor('rhythm')}
       aria-label={zh ? '編輯弱起節奏' : 'Edit pickup rhythm'} onClick={event => selectLane(event, 'rhythm')}
       onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.currentTarget.click(); } }}>
       <RhythmNotation notation={display.rhythm ?? ''} timeSignature={display.rhythmTimeSignature} compact
-        selectionMode="insert" selectedInsertIndex={active && cursor?.kind === 'rhythm' ? cursor.cursorUnit : null}
+        selectionMode="insert" selectedInsertIndex={rhythmCursor?.cursorUnit ?? null} showInsertCursor={Boolean(rhythmCursor)}
         onInsertSelect={onSelect ? (unit, event) => { if (event) selectLane(event, 'rhythm', { kind: 'rhythm', cursorUnit: unit }); } : undefined}
         nextNotationForCrossBar={nextRhythm} nextTimeSignatureForCrossBar={nextTimeSignature} />
     </div>}

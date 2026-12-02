@@ -14,4 +14,5 @@ export function normalizeRhythmVoices(value: unknown): RhythmVoice[] | undefined
   });
   return voices.length ? voices : undefined;
 }
-export const visibleRhythmVoices = (voices?: RhythmVoice[]) => voices?.filter(v => v.rhythm.trim()) ?? [];
+export const visibleRhythmVoices = (voices?: RhythmVoice[], activeId?: string) =>
+  voices?.filter(voice => voice.rhythm.trim() || voice.id === activeId) ?? [];

@@ -47,6 +47,30 @@ describe('independent rhythm voices', () => {
   expect(container.querySelector('[data-rhythm-tie]')).toBeNull();
  });
 
+ it.each([1, 2, 3] as const)('keeps one input pointer in the selected rhythm voice on a %s-row sheet', barRowCount => {
+   const source: Song = { ...song, barRowCount, sections: [{ ...song.sections[0], bars: [{
+     id: 'b', chords: barRowCount === 1 ? [] : ['C'], riff: barRowCount === 3 ? '1' : undefined,
+     rhythmVoices: [...voices, { id: 'new', label: 'New', rhythm: '' }]
+   }] }] };
+   const view = (voiceId?: string, editing = true) => <ChordSheet song={source} language="zh" currentKey="C" previewIdentity="test"
+     onElementClick={editing ? vi.fn() : undefined} activePreviewNotationTarget={editing ? {
+       sectionId: 's', barId: 'b', notationMode: 'rhythm', cursor: { kind: 'rhythm', cursorUnit: 0, voiceId }
+     } : undefined} />;
+   const { container, rerender } = render(view('kick'));
+   const checkLane = (id: string) => {
+     const pointers = container.querySelectorAll('[data-preview-notation-cursor-caret]');
+     expect(pointers).toHaveLength(1);
+     expect(pointers[0].closest('[data-rhythm-voice]')).toHaveAttribute('data-rhythm-voice', id);
+   };
+   checkLane('kick');
+   rerender(view('new'));
+   checkLane('new');
+   rerender(view());
+   checkLane('primary');
+   rerender(view(undefined, false));
+   expect(container.querySelector('[data-preview-notation-cursor-caret]')).toBeNull();
+   expect(container.querySelector('[data-rhythm-voice="new"]')).toBeNull();
+ });
  it('renders an additional voice even when primary rhythm and chords are empty', () => {
   const { container } = render(<ChordSheet song={{ ...song, sections: [{ ...song.sections[0], bars: [{ chords: [], rhythmVoices: voices }] }] }} language="zh" currentKey="C" />);
   expect(container.querySelectorAll('[data-rhythm-voice="kick"]')).toHaveLength(1);

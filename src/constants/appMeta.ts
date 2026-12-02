@@ -95,6 +95,14 @@ const localizedMeta: Record<AppLanguage, {
       {
         version: APP_VERSION,
         date: '2026-12-02',
+        title: 'Rhythm entry pointer',
+        bullets: [
+          'The rhythm entry pointer aligns with the selected notehead or rest. Empty positions mark where the next note will be inserted, including in pickups and the active rhythm voice.'
+        ]
+      },
+      {
+        version: '0.12.80',
+        date: '2026-12-02',
         title: 'Score entry keyboards',
         bullets: [
           'Chord, rhythm and jianpu keyboards share their editing controls. Keep the score in view on a phone while entering notes, moving the cursor, copying, pasting or deleting.',
@@ -1505,6 +1513,14 @@ const localizedMeta: Record<AppLanguage, {
     changelogEntries: [
       {
         version: APP_VERSION,
+        date: '2026-12-02',
+        title: '節奏輸入游標',
+        bullets: [
+          '節奏輸入的三角形對準選取的音符頭或休止符，選到空位時則標示插入位置。弱起拍和多聲部也會在編輯中的聲部顯示游標。'
+        ]
+      },
+      {
+        version: '0.12.80',
         date: '2026-12-02',
         title: '和弦、簡譜與節奏鍵盤',
         bullets: [

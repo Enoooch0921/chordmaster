@@ -232,12 +232,12 @@ describe('RhythmNotation', () => {
     expect(container.querySelector('[data-rhythm-glyph][data-rhythm-base="e"] [data-rhythm-formal-symbol]')).not.toBeNull();
     expect(container.querySelector('[data-rhythm-flag]')).toBeNull();
   });
-  it('frames the active beat and keeps the subdivision arrow inside it across note lengths', () => {
+  it('frames the starting beat while pointing to the printed head of a long note', () => {
     const onInsertSelect = vi.fn();
     const props = { notation: 'h e s s q', timeSignature: '4/4', compact: true, showInsertCursor: true, onInsertSelect };
     const { container, rerender, getByRole } = render(<RhythmNotation {...props} selectedInsertIndex={0} />);
     const caret = () => container.querySelector<HTMLElement>('[data-rhythm-cursor-unit]')!;
-    expect(caret().style.left).toBe('12.5%');
+    expect(caret().style.left).toBe('25%');
     expect(container.querySelector('[data-preview-notation-cursor-beat]')).toHaveStyle({ left: '0%', width: '25%' });
     expect(caret()).toHaveClass('notation-note-pointer');
     expect(container.querySelector('[data-rhythm-selected-note-highlight]')).toBeNull();
@@ -259,6 +259,33 @@ describe('RhythmNotation', () => {
     expect(caret().style.left).toBe('100%');
     expect(container.querySelector('[data-preview-notation-cursor-beat]')).toHaveStyle({ left: '75%', width: '25%' });
     expect(caret()).toHaveClass('notation-note-pointer');
+  });
+
+  it.each([
+    ['w', 0, 50],
+    ['hr qr q', 0, 25],
+    ['q. e q q', 0, 18.75],
+    ['e h e q', 2, 37.5],
+    ['e3 e3 e3 q h', 4 / 3, 12.5],
+    ['q qx q', 6, 37.5],
+    ['', 0, 0],
+    ['q', 4, 25]
+  ] as const)('locates the selected symbol or insertion point in %j at unit %d', (notation, unit, percent) => {
+    const { container } = render(<RhythmNotation notation={notation} timeSignature="4/4" compact
+      selectedInsertIndex={unit} showInsertCursor />);
+    const pointer = container.querySelector<HTMLElement>('[data-rhythm-cursor-unit]')!;
+    expect(parseFloat(pointer.style.left)).toBeCloseTo(percent, 6);
+  });
+
+  it('follows the engraved position in the noncompact editor and drops the ink adjustment at an empty slot', () => {
+    const props = { notation: 'e', timeSignature: '4/4', renderMode: 'editor' as const, showInsertCursor: true };
+    const { container, rerender } = render(<RhythmNotation {...props} selectedInsertIndex={0} />);
+    const pointer = () => container.querySelector<HTMLElement>('[data-rhythm-cursor-unit]')!;
+    expect(pointer().style.left).toBe(container.querySelector<HTMLElement>('[data-rhythm-glyph]')!.style.left);
+    expect(parseFloat(pointer().style.marginLeft)).toBeCloseTo(-0.51);
+    rerender(<RhythmNotation {...props} selectedInsertIndex={2} />);
+    expect(pointer().style.left).toBe('12.5%');
+    expect(parseFloat(pointer().style.marginLeft)).toBe(0);
   });
 
 });

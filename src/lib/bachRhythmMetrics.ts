@@ -39,6 +39,26 @@ export const BACH_QUARTER_OUTLINE_METRICS = {
   stemRight: 252
 } as const;
 
+// Centers of the visible rest outlines relative to the middle of each advance
+// box in BachRhythm.ttf, in em. Several outlines extend past the advance.
+const restCenterOffsetEm: Record<RhythmBase, number> = {
+  w: 0.0575,
+  h: 0.0585,
+  q: -0.0015,
+  e: 0.0315,
+  s: 0.048
+};
+
+/** Horizontal ink center relative to the centered advance, excluding stems and flags. */
+export function getBachHeadCenterOffsetEm(displayBase: RhythmBase, isRest: boolean): number {
+  if (isRest) return restCenterOffsetEm[displayBase];
+  const metric = BACH_QUARTER_OUTLINE_METRICS;
+  // The whole note has x bounds 61..384 and advance 409. All other notes
+  // share the crotchet head, including the independently flagged glyphs.
+  return displayBase === 'w' ? 0.018
+    : (metric.noteheadLeft + metric.stemRight - metric.advanceWidth) / (2 * metric.unitsPerEm);
+}
+
 export const BACH_QUARTER_STEM_RIGHT_INSET_EM = (
   BACH_QUARTER_OUTLINE_METRICS.advanceWidth
   - ((BACH_QUARTER_OUTLINE_METRICS.stemLeft + BACH_QUARTER_OUTLINE_METRICS.stemRight) / 2)

@@ -26,7 +26,7 @@ export default function RhythmVoiceStack({ voices, primaryLabel, previousVoices,
     </div>
   );
   return <div data-rhythm-voice-stack className="flex w-full flex-col gap-1">
-    {primary.notation.trim() && lane(primaryLabel, <RhythmNotation {...main} />, 'primary')}
+    {(primary.notation.trim() || main.showInsertCursor) && lane(primaryLabel, <RhythmNotation {...main} />, 'primary')}
     {voices.map(voice => {
       const previous = matchingNotationVoice(previousVoices, voice, voices);
       const next = matchingNotationVoice(nextVoices, voice, voices);

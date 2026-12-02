@@ -4,6 +4,7 @@ import { useStableNotationEvent } from '../hooks/useStableEvent';
 import { isRhythmTieNote } from '../utils/rhythmUtils';
 import { getHeadCenterUnit, getRhythmEventGlyph, parseRhythmNotation, rationalizeRhythmDisplay, rhythmUnitsEqual } from '../utils/rhythmUtils';
 import { buildCompactRhythmGeometry, getCompactRhythmCenterUnit, getTaperedRhythmTiePath } from '../lib/rhythmGeometry';
+import { getBachGlyphAnchor, getBachHeadCenterOffsetEm } from '../lib/bachRhythmMetrics';
 import CompactRhythmRenderer, { type CompactRhythmGlyphAnchor } from './CompactRhythmRenderer';
 import BeatSlashGlyph from './BeatSlashGlyph';
 
@@ -246,9 +247,7 @@ const RhythmNotation: React.FC<RhythmNotationProps> = ({
     if (eventAtInsert) {
       return {
         kind: 'event' as const,
-        base: eventAtInsert.base,
-        isRest: eventAtInsert.isRest,
-        isSlash: eventAtInsert.isSlash,
+        event: eventAtInsert,
         centerUnit: getCompactDisplayCenterUnit(eventAtInsert)
       };
     }
@@ -272,17 +271,16 @@ const RhythmNotation: React.FC<RhythmNotationProps> = ({
       base: inferredBase as 'q' | 'e' | 's'
     };
   }, [barUnits, getCompactDisplayCenterUnit, selectedCursorUnit, visibleEvents]);
-  // Keep the cursor and selection in the same coordinate system as the glyphs.
-  // A temporal boundary can be far from a long note's displayed centre.
-  const selectedEvent = visibleEvents.find(event => rhythmUnitsEqual(event.startUnit, selectedCursorUnit ?? -1));
   const activeBeatIndex = Math.max(0, Math.min(beats - 1, Math.floor((selectedCursorUnit ?? 0) / beatUnits)));
   const beatStartUnit = activeBeatIndex * beatUnits;
-  // Long notes span beats; keep the subdivision pointer inside the active beat.
-  const pointerUnit = selectedEvent
-    ? selectedEvent.startUnit + Math.min(selectedEvent.durationUnits, beatStartUnit + beatUnits - selectedEvent.startUnit) / 2
+  // The frame tracks the starting beat. The arrow follows the printed note, even when it spans several beats.
+  const pointerUnit = selectedSlotVisual?.kind === 'event'
+    ? selectedSlotVisual.centerUnit
     : Math.max(0, Math.min(barUnits, selectedCursorUnit ?? 0));
   const pointerPercent = pointerUnit / barUnits * 100;
   const hasSingleWholeEvent = visibleEvents.length === 1 && visibleEvents[0].base === 'w';
+  const editorEventFontSize = (event: typeof visibleEvents[number]) =>
+    hasSingleWholeEvent && event.durationUnits >= barUnits && !event.isSlash ? editorGlyphFontSize * 1.16 : editorGlyphFontSize;
 
   const unitToPercent = (unit: number) => `${(unit * 100) / Math.max(1, barUnits)}%`;
   const unitToPercentNumber = (unit: number) => (unit * 100) / Math.max(1, barUnits);
@@ -514,6 +512,18 @@ const RhythmNotation: React.FC<RhythmNotationProps> = ({
     () => new Set(editorBeamGroups.flatMap((group) => group.eventIndices)),
     [editorBeamGroups]
   );
+  let pointerInkOffset = 0;
+  if (showInsertCursor && selectedSlotVisual?.kind === 'event' && !selectedSlotVisual.event.isSlash) {
+    const { event } = selectedSlotVisual;
+    const beamed = compactGeometry
+      ? compactGeometry.beams.some(beam => beam.eventIndices.includes(event.index))
+      : editorBeamedEventIndices.has(event.index);
+    const base = beamed || event.crossHead ? 'q' : event.base;
+    const inkOffset = getBachHeadCenterOffsetEm(base, event.isRest);
+    pointerInkOffset = compactGeometry
+      ? (inkOffset + getBachGlyphAnchor(base, event.isRest).xEm) * editorGlyphFontSize
+      : inkOffset * editorEventFontSize(event);
+  }
   const getTieVisualHeadUnit = React.useCallback((event: typeof visibleEvents[number]) => (
     getCompactDisplayCenterUnit(event, {
       beamed: editorBeamedEventIndices.has(event.index) && !event.isRest && !event.isSlash && (event.base === 'e' || event.base === 's')
@@ -616,7 +626,7 @@ const RhythmNotation: React.FC<RhythmNotationProps> = ({
     onEventSelect(nearestEvent.index, event);
   };
 
-  if (isEmpty && renderMode !== 'editor') {
+  if (isEmpty && renderMode !== 'editor' && !(selectionMode === 'insert' && showInsertCursor && selectedCursorUnit !== null)) {
     return (
       <div className={`flex items-center justify-center text-[10px] text-gray-300 italic ${className}`}>
         No Rhythm
@@ -984,7 +994,7 @@ const RhythmNotation: React.FC<RhythmNotationProps> = ({
             style={{ left: `${beatStartUnit / barUnits * 100}%`, width: `${beatUnits / barUnits * 100}%`, top: -4 * scale, bottom: -4 * scale }} />
           <NotationSelectionPointer data-preview-edit-ui data-preview-notation-cursor-caret data-rhythm-cursor-unit={selectedCursorUnit}
             className="notation-note-pointer pointer-events-none absolute z-[4]"
-            style={{ left: `${pointerPercent}%`, top: minHeight + 6 * scale }} />
+            style={{ left: `${pointerPercent}%`, marginLeft: pointerInkOffset, top: minHeight + 6 * scale }} />
         </>
       )}
       {selectionMode === 'insert' && !showInsertCursor && selectedSlotVisual && (
@@ -995,19 +1005,19 @@ const RhythmNotation: React.FC<RhythmNotationProps> = ({
             style={{ left: unitToPercent(selectedSlotVisual.centerUnit), width: 0 }}
           >
             <span
-              className={`${selectedSlotVisual.base === 's' ? 'rounded-[12px]' : 'rounded-[8px]'} absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 bg-indigo-400/18 ring-1 ring-indigo-400/45`}
+              className={`${selectedSlotVisual.event.base === 's' ? 'rounded-[12px]' : 'rounded-[8px]'} absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 bg-indigo-400/18 ring-1 ring-indigo-400/45`}
               style={{
                 width:
-                  selectedSlotVisual.isSlash ? (compact ? '16px' : '20px')
-                  : selectedSlotVisual.base === 'w' ? (compact ? '24px' : '30px')
-                  : selectedSlotVisual.base === 'h' ? (compact ? '20px' : '26px')
-                  : selectedSlotVisual.base === 'q' ? (compact ? '17px' : '22px')
-                  : selectedSlotVisual.base === 'e' ? (compact ? '15px' : '19px')
+                  selectedSlotVisual.event.isSlash ? (compact ? '16px' : '20px')
+                  : selectedSlotVisual.event.base === 'w' ? (compact ? '24px' : '30px')
+                  : selectedSlotVisual.event.base === 'h' ? (compact ? '20px' : '26px')
+                  : selectedSlotVisual.event.base === 'q' ? (compact ? '17px' : '22px')
+                  : selectedSlotVisual.event.base === 'e' ? (compact ? '15px' : '19px')
                   : (compact ? '14px' : '17px'),
                 height:
-                  selectedSlotVisual.isSlash ? (compact ? '26px' : '32px')
-                  : selectedSlotVisual.base === 's' ? (compact ? '28px' : '34px')
-                  : selectedSlotVisual.isRest ? (compact ? '26px' : '32px')
+                  selectedSlotVisual.event.isSlash ? (compact ? '26px' : '32px')
+                  : selectedSlotVisual.event.base === 's' ? (compact ? '28px' : '34px')
+                  : selectedSlotVisual.event.isRest ? (compact ? '26px' : '32px')
                   : (compact ? '30px' : '36px')
               }}
             />
@@ -1180,7 +1190,7 @@ const RhythmNotation: React.FC<RhythmNotationProps> = ({
                       top: rhythmContentTop,
                       color: stroke,
                       transform: `translate(-50%, ${glyphTranslateY})`,
-                      fontSize: `${hasSingleWholeEvent && isWholeDuration && !event.isSlash ? editorGlyphFontSize * 1.16 : editorGlyphFontSize}px`
+                      fontSize: `${editorEventFontSize(event)}px`
                     }}
                   >
                     {event.isSlash ? <BeatSlashGlyph /> : displayGlyph}

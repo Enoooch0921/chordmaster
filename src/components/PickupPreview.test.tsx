@@ -81,4 +81,23 @@ describe('pickup workflow', () => {
     rerender(<ChordSheet song={source} language="zh" currentKey="C" previewIdentity="test" activePreviewNotationTarget={{ ...target, cursor: { ...target.cursor, noteIndex: 1 } }} onElementClick={vi.fn()} />);
     expect(container.querySelector('[data-preview-pickup] [data-preview-notation-cursor-caret]')).toBeNull();
   });
+  it('shows the rhythm pointer in the pickup lane for an empty slot, a note, and the end of the pickup', () => {
+    const view = (rhythm: string, unit?: number) => <ChordSheet
+      song={{ ...song, pickup: { id: 'p', timeSignature: '1/4', rhythm } }} language="zh" currentKey="C"
+      previewIdentity="test" onElementClick={vi.fn()} activePreviewNotationTarget={unit === undefined ? undefined : {
+        sectionId: PICKUP_EDITOR_SECTION_ID, barId: PICKUP_EDITOR_BAR_ID, notationMode: 'rhythm',
+        cursor: { kind: 'rhythm', cursorUnit: unit }
+      }} />;
+    const { container, rerender } = render(view('', 0));
+    const caret = () => container.querySelector('[data-preview-pickup] [data-rhythm-cursor-unit]');
+    expect(caret()).toHaveStyle({ left: '0%' });
+    rerender(view('e e', 2));
+    expect(caret()).toHaveAttribute('data-rhythm-cursor-unit', '2');
+    expect(container.querySelector('[data-preview-pickup] [aria-label="Select rhythm note 2"]')).toHaveAttribute('aria-pressed', 'true');
+    rerender(view('e e', 4));
+    expect(caret()).toHaveStyle({ left: '100%' });
+    rerender(view('e e'));
+    expect(caret()).toBeNull();
+  });
+
 });
