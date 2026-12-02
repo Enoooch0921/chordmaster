@@ -91,6 +91,59 @@ describe('cloud repository personal workspace imports', () => {
     expect(membership.upsert).not.toHaveBeenCalled();
   });
 
+  it('uses the same personal library when two independent repositories try to create it', async () => {
+    type PersonalRow = { id: string; kind: string; owner_user_id: string };
+    let saved: PersonalRow | null = null;
+    const insert = vi.fn(async (row: PersonalRow) => {
+      if (saved) return { error: { code: '23505' } };
+      saved = row;
+      return { error: null };
+    });
+    const lookup = vi.fn(async () => ({ data: saved, error: null }));
+    const library = makeBuilder({ maybeSingle: lookup, insert });
+    const membership = makeBuilder();
+    const tables: Record<string, typeof library> = { libraries: library, profiles: makeBuilder(), library_members: membership };
+    mocks.from.mockImplementation((table: string) => tables[table]);
+
+    const ids = await Promise.all([
+      createRepository().getPersonalLibraryId(),
+      createRepository().getPersonalLibraryId(),
+    ]);
+
+    const [first, second] = insert.mock.calls.map(([row]) => row.id);
+    expect(insert).toHaveBeenCalledTimes(2);
+    expect(first).not.toBe(second);
+    expect(ids).toEqual([first, first]);
+    expect(lookup).toHaveBeenCalledTimes(3);
+    expect(library.order.mock.calls.slice(0, 2)).toEqual([
+      ['created_at', { ascending: true }],
+      ['id', { ascending: true }],
+    ]);
+    expect(membership.upsert.mock.calls).toEqual(Array.from({ length: 2 }, () => [
+      { library_id: first, user_id: 'user-1', role: 'owner' }, { onConflict: 'library_id,user_id' },
+    ]));
+  });
+
+  it.each([
+    { issue: 'an unrelated insert failure', code: '42501', row: null, lookups: 1 },
+    { issue: 'a duplicate without an existing row', code: '23505', row: null, lookups: 2 },
+    { issue: 'a duplicate whose row belongs to another user', code: '23505',
+      row: { id: 'other', kind: 'personal', owner_user_id: 'user-2' }, lookups: 2 },
+    { issue: 'a duplicate whose row is a team', code: '23505',
+      row: { id: 'team', kind: 'team', owner_user_id: 'user-1' }, lookups: 2 },
+  ])('preserves the insert error for $issue', async ({ code, row, lookups }) => {
+    const error = { code, message: 'Personal library insert failed' };
+    const lookup = vi.fn().mockResolvedValueOnce({ data: null, error: null }).mockResolvedValue({ data: row, error: null });
+    const library = makeBuilder({ maybeSingle: lookup, insert: vi.fn().mockResolvedValue({ error }) });
+    const membership = makeBuilder();
+    const tables: Record<string, typeof library> = { libraries: library, profiles: makeBuilder(), library_members: membership };
+    mocks.from.mockImplementation((table: string) => tables[table]);
+
+    await expect(createRepository().getPersonalLibraryId()).rejects.toBe(error);
+    expect(lookup).toHaveBeenCalledTimes(lookups);
+    expect(membership.upsert).not.toHaveBeenCalled();
+  });
+
   it('refreshes joined data without reloading or persisting the owned workspace', async () => {
     const repository = createRepository();
     expect(await repository.loadJoinedWorkspace()).toEqual({ joinedSetlists: [], joinedProjects: [] });

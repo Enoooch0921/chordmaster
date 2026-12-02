@@ -98,7 +98,8 @@ const localizedMeta: Record<AppLanguage, {
         title: 'My AI prompts and connection steps',
         bullets: [
           'My AI includes ChatGPT web and Codex setup steps and example requests for your selected personal or team library.',
-          'Personal library owners can propose charts, setlists and projects. Multi-team administrators specify the team for edits and see the destination before confirming.'
+          'Personal library owners can propose charts, setlists and projects. Multi-team administrators specify the team for edits and see the destination before confirming.',
+          'Two windows opening the personal workspace during first sign-in use the same library.'
         ]
       },
       {
@@ -1571,7 +1572,8 @@ const localizedMeta: Record<AppLanguage, {
         title: '我的 AI 提示詞與連線步驟',
         bullets: [
           '「我的 AI」可切換 ChatGPT 網頁版或 Codex 的連線步驟，並依選定的個人或團隊歌曲庫顯示提問範例。',
-          '個人區擁有者可提交轉譜、專案與歌單提案。管理多個團隊時，變更既有歌單或專案要指定團隊，確認頁會顯示目的地。'
+          '個人區擁有者可提交轉譜、專案與歌單提案。管理多個團隊時，變更既有歌單或專案要指定團隊，確認頁會顯示目的地。',
+          '首次登入時若兩個視窗同時開啟個人區，會使用同一個曲庫。'
         ]
       },
       {

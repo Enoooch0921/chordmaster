@@ -147,8 +147,8 @@ function AccountActivity({ zh }: { zh: boolean }) {
     <section className="ai-usage" aria-labelledby="ai-usage-title">
       <h2 id="ai-usage-title">{zh ? '在 AI 裡可以這樣問' : 'What to Ask Your AI'}</h2>
       <ul className="ai-usage-list">
-        <li><h3>{zh ? '查詢歌單' : 'Look Up Setlists'}</h3>
-          <p>{zh ? '「我能查看哪些歌單？早堂第三首的 Key 和 BPM 是多少？」' : '“Which setlists can I see? What key and BPM are we using for the third song in the morning service?”'}</p></li>
+        <li><h3>{zh ? '查詢專案與歌單' : 'Look Up Projects and Setlists'}</h3>
+          <p>{zh ? '「請把我能查看的專案與歌單，按我的個人歌曲庫和各個團隊歌曲庫分開列出。」' : '“Which setlists can I see? List them and my projects by personal library and by team.”'}</p></li>
       </ul>
       {chooseDestination && <div className="ai-usage-destination">
         <label htmlFor="ai-example-library">{zh ? '選擇範例曲庫' : 'Library for Examples'}</label>

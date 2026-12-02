@@ -247,6 +247,7 @@ const getExistingPersonalLibrary = async (userId: string) => {
     .eq('owner_user_id', userId)
     .eq('kind', 'personal')
     .order('created_at', { ascending: true })
+    .order('id', { ascending: true })
     .limit(1)
     .maybeSingle<LibraryRow>();
 
@@ -1097,7 +1098,12 @@ const ensureProfileAndLibrary = async (userId: string, email: string, name: stri
     .insert(libraryPayload);
 
   if (insertLibraryError) {
-    throw insertLibraryError;
+    if (insertLibraryError.code !== '23505') throw insertLibraryError;
+    // Another tab may have created this account's personal library after our first lookup.
+    const winner = await getExistingPersonalLibrary(userId);
+    if (!winner?.id || winner.kind !== 'personal' || winner.owner_user_id !== userId) throw insertLibraryError;
+    await ensureLibraryMembership(winner.id, userId);
+    return winner;
   }
 
   await ensureLibraryMembership(libraryId, userId);

@@ -85,7 +85,7 @@ Cloudflare Worker 提供同一個公開 HTTPS origin，供 MCP 連線、Google �
 Python 測試在程序內啟動真正的 MCP HTTP、OAuth 註冊、同意、PKCE、token 輪替、勾選個別授權、撤銷連線、格式驗證、分權提案和工具查詢，以測試資料模擬 GoTrue 與 PostgREST。資料可見性另以 PostgreSQL 實際套用 migrations 後驗證：
 
 ```sh
-node supabase/tests/run-permission-tests.mjs /path/to/@electric-sql/pglite mcp_read.sql mcp_connections.sql mcp_proposals.sql mcp_management.sql mcp_import_sources.sql guarded_setlist_save.sql shared_setlist_roles.sql
+node supabase/tests/run-permission-tests.mjs /path/to/@electric-sql/pglite mcp_read.sql mcp_connections.sql mcp_proposals.sql mcp_management.sql mcp_import_sources.sql mcp_personal_permissions.sql guarded_setlist_save.sql shared_setlist_roles.sql
 ```
 
 提案有效 24 小時。確認或捨棄後清除草稿內容，保留操作收據 30 天。正式環境若已啟用 pg_cron，migration 會排定每小時清理；其他環境可由 NAS 排程以資料庫擁有者身分每小時執行 `select chordmaster_private.mcp_prune_proposals(5000)`。
