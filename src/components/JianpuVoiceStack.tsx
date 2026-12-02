@@ -1,5 +1,6 @@
 import React from 'react';
 import Jianpu from './Jianpu';
+import { findJianpuNoteRanges } from '../utils/jianpuUtils';
 
 export interface DisplayJianpuVoice {
   id: string;
@@ -25,8 +26,14 @@ export default function JianpuVoiceStack({ voices, primaryLabel, showPrimary, ac
   if (!voices.length) return <Jianpu {...main} />;
   const showLabelColumn = (showPrimary && primaryLabel.trim().length > 0)
     || voices.some(voice => voice.label.trim().length > 0);
+  const cursorLane = primary.activeNote || primary.activeInsertPosition ? activeVoiceId ?? 'primary' : undefined;
+  const nextLane = cursorLane ? voices[voices.findIndex(voice => voice.id === cursorLane) + 1] : undefined;
+  // Additional upper octave dots extend into the space above the following voice.
+  const nextHighDots = nextLane ? Math.min(3, Math.max(1, ...findJianpuNoteRanges(nextLane.notation).map(note => note.octave))) : 1;
+  const pointerClearance = 3 + (nextHighDots - 1) * Math.ceil(3 * (primary.scale ?? 1));
   const lane = (label: string, notation: React.ReactNode, id: string) => (
-    <div key={id} data-jianpu-voice={id} data-preview-active-voice={id === activeVoiceId ? true : undefined} className="relative flex w-full min-w-0 items-center gap-1">
+    <div key={id} data-jianpu-voice={id} data-preview-active-voice={id === activeVoiceId ? true : undefined} className="relative flex w-full min-w-0 items-center gap-1"
+      style={id === cursorLane && nextLane ? { marginBottom: pointerClearance } : undefined}>
       {id === activeVoiceId ? <span data-preview-edit-ui aria-hidden="true" className="pointer-events-none absolute -inset-0.5 rounded-sm ring-1 ring-indigo-400" /> : null}
       {showLabelColumn && (
         <span className="w-7 shrink-0 truncate text-[7px] font-semibold leading-none" title={label}>{label}</span>
@@ -34,7 +41,7 @@ export default function JianpuVoiceStack({ voices, primaryLabel, showPrimary, ac
       <div className="min-w-0 flex-1">{notation}</div>
     </div>
   );
-  return <div data-jianpu-voice-stack className="flex w-full min-w-0 flex-col gap-1">
+  return <div data-jianpu-voice-stack className="flex w-full min-w-0 flex-col gap-1 [--jianpu-voice-pointer-top:calc(100%_+_1px)]">
     {showPrimary && lane(primaryLabel, <Jianpu {...main} />, 'primary')}
     {voices.map(voice => lane(voice.label, <Jianpu
       notation={voice.notation}

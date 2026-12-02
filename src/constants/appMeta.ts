@@ -95,6 +95,14 @@ const localizedMeta: Record<AppLanguage, {
       {
         version: APP_VERSION,
         date: '2026-12-02',
+        title: 'Jianpu voice cursor',
+        bullets: [
+          'The jianpu pointer follows the active voice, including empty beats, rests and sustain dashes. Tap a secondary voice in a pickup to edit that voice directly.'
+        ]
+      },
+      {
+        version: '0.12.81',
+        date: '2026-12-02',
         title: 'Rhythm entry pointer',
         bullets: [
           'The rhythm entry pointer aligns with the selected notehead or rest. Empty positions mark where the next note will be inserted, including in pickups and the active rhythm voice.'
@@ -1513,6 +1521,14 @@ const localizedMeta: Record<AppLanguage, {
     changelogEntries: [
       {
         version: APP_VERSION,
+        date: '2026-12-02',
+        title: '簡譜聲部游標',
+        bullets: [
+          '簡譜的三角形會跟著正在編輯的聲部，選到空拍、休止符或延音線也能看清位置。點弱起小節的副聲部音符，可以直接編輯該聲部。'
+        ]
+      },
+      {
+        version: '0.12.81',
         date: '2026-12-02',
         title: '節奏輸入游標',
         bullets: [

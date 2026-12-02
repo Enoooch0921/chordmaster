@@ -152,14 +152,13 @@ const Jianpu: React.FC<JianpuProps> = ({
   onNoteClick,
   showPlaceholders = false
 }) => {
-  const tokenCapacityUnits = React.useMemo(() => {
-    const { beatUnits } = parseTimeSignature(timeSignature);
-    return beatUnits > 0 ? beatUnits : 4;
-  }, [timeSignature]);
-  const tokenList = React.useMemo(
-    () => getTokenList(notation, tokens),
-    [notation, tokens]
-  );
+  const { beats, beatUnits: tokenCapacityUnits } = React.useMemo(() => parseTimeSignature(timeSignature), [timeSignature]);
+  const hasPreviewCursor = renderMode !== 'editor' && Boolean(activeNote || activeInsertPosition);
+  const tokenList = React.useMemo(() => {
+    const result = getTokenList(notation, tokens);
+    if (hasPreviewCursor && result.length < beats) return [...result, ...Array<string>(beats - result.length).fill('')];
+    return result;
+  }, [notation, tokens, hasPreviewCursor, beats]);
   const hasIncomingCrossBarSlur = incomingTie ?? (compact && hasOpenJianpuTie(previousNotationForCrossBar));
   const hasCompactTripletNotes = React.useMemo(() => (
     compact && tokenList.some((token) => findJianpuNoteRanges(token).some((note) => note.triplet))
@@ -599,6 +598,30 @@ const Jianpu: React.FC<JianpuProps> = ({
     return () => window.cancelAnimationFrame(rafId);
   }, [compact, notation, renderMode, scale, tokenList, updateContainerWidth]);
 
+  const insertOnset = activeInsertPosition
+    ? Math.max(0, Math.min(tokenCount, activeInsertPosition.tokenIndex + activeInsertPosition.slotIndex / activeInsertPosition.slotCount))
+    : null;
+  const cursorBeat = Math.max(0, Math.min(tokenCount - 1, activeNote?.tokenIndex ?? Math.floor(insertOnset ?? 0)));
+  const useDirectOctaveDotPlacement = renderMode === 'editor' || compact;
+  const snappedOctaveDotSize = useDirectOctaveDotPlacement ? Math.max(2, Math.round(metrics.octaveDotSize)) : metrics.octaveDotSize;
+  const octaveDotGap = snappedOctaveDotSize + (compact ? 1 : 1.5) * scale;
+  const lowDotTop = (durationLevel: number) => {
+    if (!useDirectOctaveDotPlacement) return metrics.lowDotY - snappedOctaveDotSize / 2;
+    const center = durationLevel > 0
+      ? metrics.underlineY + (durationLevel - 1) * metrics.underlineGap + metrics.underlineStroke
+        + (compact ? 1.1 : 2.2) + snappedOctaveDotSize / 2
+      : metrics.lowDotY;
+    return Math.round(center - snappedOctaveDotSize / 2);
+  };
+  const cursorNote = hasPreviewCursor && layoutNotes.find(note => activeNote
+    ? note.tokenIndex === activeNote.tokenIndex && note.noteIndex === activeNote.noteIndex
+    : insertOnset !== null && Math.abs(note.tokenIndex + note.unitStart / tokenCapacityUnits - insertOnset) < JIANPU_LAYOUT_EPSILON);
+  const cursorLowDots = cursorNote && cursorNote.pitch !== '0' && cursorNote.pitch !== '-'
+    ? Math.min(3, Math.max(0, -cursorNote.octave)) : 0;
+  const cursorInkBottom = cursorLowDots && cursorNote
+    ? lowDotTop(getDurationLevel(cursorNote)) + (cursorLowDots - 1) * octaveDotGap + snappedOctaveDotSize
+    : 0;
+
   if (tokenList.length === 0 && !showPlaceholders && renderMode !== 'editor') {
     return (
       <div className={`flex items-center justify-center text-[10px] text-gray-300 italic ${className}`}>
@@ -612,8 +635,17 @@ const Jianpu: React.FC<JianpuProps> = ({
       ref={rootRef}
       data-jianpu-notation
       className={`relative w-full overflow-visible select-none ${className}`}
-      style={{ height: `${metrics.height}px` }}
+      style={{ height: `${Math.max(metrics.height, cursorInkBottom)}px` }}
     >
+      {hasPreviewCursor && <>
+        <span data-preview-edit-ui data-preview-notation-cursor-beat data-notation-beat-index={cursorBeat}
+          className="notation-beat-frame pointer-events-none absolute z-[1]"
+          style={{ left: `${cursorBeat / tokenCount * 100}%`, width: `${100 / tokenCount}%`, top: -4, bottom: -4 }} />
+        {!activeNote && insertOnset !== null && <NotationSelectionPointer
+          data-preview-edit-ui data-preview-notation-cursor-caret jianpuOnset={insertOnset}
+          className="notation-note-pointer pointer-events-none absolute z-20"
+          style={{ left: `${insertOnset / tokenCount * 100}%`, top: 'var(--jianpu-voice-pointer-top, calc(100% + 6px))' }} />}
+      </>}
       {tokenList.map((_, tokenIndex) => {
         const leftPercent = ((tokenIndex * TOKEN_WIDTH_UNITS) / totalWidthUnits) * 100;
         const widthPercent = (TOKEN_WIDTH_UNITS / totalWidthUnits) * 100;
@@ -911,9 +943,8 @@ const Jianpu: React.FC<JianpuProps> = ({
 
             {isSelectedNote && renderMode !== 'editor' && (
               <NotationSelectionPointer data-preview-edit-ui data-jianpu-selected-note-pointer
-                jianpuOnset={(note.tokenIndex * tokenCapacityUnits + note.unitStart) / (16 / parseTimeSignature(timeSignature).beatValue)}
                 className="notation-note-pointer pointer-events-none absolute z-20"
-                style={{ left: centerLeft, top: metrics.digitCenterY + selectionMetrics.height / 2 + 3 }} />
+                style={{ left: centerLeft, top: `var(--jianpu-voice-pointer-top, ${Math.max(metrics.digitCenterY + selectionMetrics.height / 2 + 3, cursorInkBottom + 1)}px)` }} />
             )}
             {hasTrailingInsertSpace && renderMode === 'editor' && (
               <span data-preview-edit-ui data-jianpu-selected-note-insert-caret
@@ -972,7 +1003,6 @@ const Jianpu: React.FC<JianpuProps> = ({
         const snappedSustainTop = useDirectSustainPlacement
           ? Math.round(metrics.digitCenterY - (snappedSustainHeight / 2))
           : metrics.digitCenterY;
-        const useDirectOctaveDotPlacement = renderMode === 'editor' || compact;
         const useDirectDottedPlacement = renderMode === 'editor';
         const durationLevel = getDurationLevel(note);
         const graces = getJianpuGraceNotes(note);
@@ -980,9 +1010,6 @@ const Jianpu: React.FC<JianpuProps> = ({
         const graceBeamY = Math.max(14, ...graces.map(grace => grace.octave < 0 ? 15 + (Math.min(3, -grace.octave) - 1) * 2.5 : 14));
         const graceArcY = graces.length > 1 ? graceBeamY + 3 : 17;
         const graceHeight = Math.max(24, graceArcY + 7);
-        const snappedOctaveDotSize = useDirectOctaveDotPlacement
-          ? Math.max(2, Math.round(metrics.octaveDotSize))
-          : metrics.octaveDotSize;
         const snappedDottedDotSize = useDirectDottedPlacement
           ? Math.max(2, Math.round(metrics.dottedDotSize))
           : metrics.dottedDotSize;
@@ -992,20 +1019,7 @@ const Jianpu: React.FC<JianpuProps> = ({
         const snappedHighDotTop = useDirectOctaveDotPlacement
           ? Math.round(metrics.highDotY - (snappedOctaveDotSize / 2))
           : metrics.highDotY;
-        const lowDotCenterY = lowDots > 0 && durationLevel > 0
-          ? (
-            metrics.underlineY
-            + ((durationLevel - 1) * metrics.underlineGap)
-            + metrics.underlineStroke
-            + (compact ? 1.1 : 2.2)
-            + (snappedOctaveDotSize / 2)
-          )
-          : metrics.lowDotY;
-        const snappedLowDotTop = useDirectOctaveDotPlacement
-          ? Math.round(lowDotCenterY - (snappedOctaveDotSize / 2))
-          : lowDotCenterY;
-        // Stack additional octave dots outward from the digit.
-        const octaveDotGap = snappedOctaveDotSize + (compact ? 1 : 1.5) * scale;
+        const snappedLowDotTop = lowDotTop(durationLevel);
         const accidentalShiftX = renderMode === 'editor'
           ? 0
           : compact
@@ -1089,6 +1103,7 @@ const Jianpu: React.FC<JianpuProps> = ({
 
             {isSustain ? (
               <span
+                data-jianpu-onset={note.tokenIndex + note.unitStart / tokenCapacityUnits}
                 className="absolute rounded-full bg-slate-700"
                 style={{
                   left: useDirectSustainPlacement
@@ -1107,7 +1122,7 @@ const Jianpu: React.FC<JianpuProps> = ({
               />
             ) : (
               <span
-                data-jianpu-onset={(note.tokenIndex * tokenCapacityUnits + note.unitStart) / (16 / parseTimeSignature(timeSignature).beatValue)}
+                data-jianpu-onset={note.tokenIndex + note.unitStart / tokenCapacityUnits}
                 className="absolute font-medium text-slate-700 leading-none"
                 style={{
                   left: centerLeft,

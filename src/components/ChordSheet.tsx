@@ -2,7 +2,6 @@ import ChordBeatDragLane, { beatHandle } from './ChordBeatDragLane';
 import { barWithReviewedTiming, movableHarmony, moveChordToBeat, transferChartChord, timingBarKey, type BeatMove, type ChartTimingControls } from '../lib/chordTimingReview';
 import ChartSongMap, { type SongMapEditorOptions } from './ChartSongMap';
 import { getSongMap, shouldShowSongMap } from '../lib/songMap';
-import NotationSelectionPointer from './NotationSelectionPointer';
 import { projectNotationVoice } from '../lib/notationVoiceEditing';
 import PickupPreview from './PickupPreview';
 import { getPickupDisplay, PICKUP_EDITOR_SECTION_ID } from '../utils/pickupUtils';
@@ -2956,7 +2955,20 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                         ? convertRelativeJianpuToAbsoluteNotation(canonical, playKey)
                         : canonical;
                     };
-                    const extraRiffVoices: DisplayJianpuVoice[] = visibleJianpuVoices(bar?.riffVoices).map(voice => ({
+                    const isActiveNotationBar = Boolean(
+                      resolvedActiveNotationTarget
+                      && resolvedActiveNotationTarget.sectionId === section?.id
+                      && resolvedActiveNotationTarget.barId === bar?.id
+                      && song.sections.slice(0, row.sIdx).filter(candidate => candidate.id === section?.id).length
+                        === Math.min(resolvedActiveNotationTarget.sectionOccurrence ?? 0,
+                          song.sections.filter(candidate => candidate.id === section?.id).length - 1)
+                    );
+                    const activeJianpuCursor = isActiveNotationBar
+                      && resolvedActiveNotationTarget?.notationMode === 'jianpu'
+                      && resolvedActiveNotationTarget.cursor.kind === 'jianpu'
+                      ? resolvedActiveNotationTarget.cursor
+                      : null;
+                    const extraRiffVoices: DisplayJianpuVoice[] = visibleJianpuVoices(bar?.riffVoices, activeJianpuCursor?.voiceId).map(voice => ({
                       id: voice.id,
                       label: voice.label,
                       notation: displayVoiceNotation(voice.riff, effectiveTimeSignature, barPlayKey),
@@ -2993,14 +3005,6 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                     const unisonMarkColor = bar?.unisonMark?.enabled
                       ? getAnnotationColorOption(bar.unisonMark.color ?? DEFAULT_UNISON_MARK_COLOR).text
                       : undefined;
-                    const isActiveNotationBar = Boolean(
-                      resolvedActiveNotationTarget
-                      && resolvedActiveNotationTarget.sectionId === section?.id
-                      && resolvedActiveNotationTarget.barId === bar?.id
-                      && song.sections.slice(0, row.sIdx).filter(candidate => candidate.id === section?.id).length
-                        === Math.min(resolvedActiveNotationTarget.sectionOccurrence ?? 0,
-                          song.sections.filter(candidate => candidate.id === section?.id).length - 1)
-                    );
                     const activeRhythmCursor = isActiveNotationBar
                       && resolvedActiveNotationTarget?.notationMode === 'rhythm'
                       && resolvedActiveNotationTarget.cursor.kind === 'rhythm'
@@ -3010,7 +3014,8 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                     const extraRhythmHeight = extraVoices.length * 22;
                     const extraJianpuHeight = extraRiffVoices.length * 24;
                     const hasRhythm = Boolean(bar?.rhythm || extraVoices.length || activeRhythmCursor);
-                    const hasRiff = hasVisiblePreviewRiff(previewRiffNotation) || extraRiffVoices.length > 0;
+                    const showPrimaryRiff = hasVisiblePreviewRiff(previewRiffNotation) || Boolean(activeJianpuCursor && !activeJianpuCursor.voiceId);
+                    const hasRiff = showPrimaryRiff || extraRiffVoices.length > 0;
                     const hasInlineTimeSignature = Boolean(bar?.timeSignature && !bar.partialMeasure);
                     const isSectionLeadBar = Boolean(row.startBIdx === 0 && bIdx === 0 && section?.title.trim() && !hasPickupDisplay);
                     const showSectionGutterBarLabel = hasBarLabel && (isSectionLeadBar || hasPickupDisplay && row.startBIdx === 0 && bIdx === 0);
@@ -3019,35 +3024,11 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                     const showInlineTimeSignatureBarLabel = hasBarLabelInMeasure && hasInlineTimeSignature;
                     const hasBarLabelInContentLane = hasBarLabelInMeasure && !showInlineTimeSignatureBarLabel;
                     const labelSharesNotationLane = hasBarLabelInContentLane && (hasRhythm || hasRiff);
-                    const activeJianpuCursor = isActiveNotationBar
-                      && resolvedActiveNotationTarget?.notationMode === 'jianpu'
-                      && resolvedActiveNotationTarget.cursor.kind === 'jianpu'
-                      ? resolvedActiveNotationTarget.cursor
-                      : null;
                     const isActiveChordEditBar = Boolean(
                       resolvedActiveChordSlot && isActiveNotationBar
                     );
                     const isActivePreviewEditBar = isActiveNotationBar || isActiveChordEditBar;
-                    const notationMeter = parseTimeSignature(effectiveTimeSignature);
-                    const notationBeatUnits = Math.max(1, notationMeter.beatUnits);
-                    const notationBarUnits = Math.max(notationBeatUnits, notationMeter.barUnits);
-                    const renderJianpuCursor = () => {
-                      if (!activeJianpuCursor) return null;
-                      const cursorUnit = activeJianpuCursor.beatIndex * notationBeatUnits + activeJianpuCursor.unitIndex;
-                      const clampedCursorUnit = Math.max(0, Math.min(notationBarUnits, cursorUnit));
-                      const beatIndex = Math.max(0, Math.min(notationMeter.beats - 1, Math.floor(clampedCursorUnit / notationBeatUnits)));
-                      return (
-                        <>
-                          <span data-preview-edit-ui data-preview-notation-cursor-beat data-notation-beat-index={beatIndex}
-                            className="notation-beat-frame pointer-events-none absolute z-[0]"
-                            style={{ left: `${beatIndex * notationBeatUnits / notationBarUnits * 100}%`, width: `${notationBeatUnits / notationBarUnits * 100}%`, top: -4, bottom: -4 }} />
-                          {activeJianpuCursor.noteIndex == null && <NotationSelectionPointer data-preview-edit-ui data-preview-notation-cursor-caret
-                            jianpuOnset={clampedCursorUnit / notationBeatUnits} voiceId={activeJianpuCursor.voiceId}
-                            className="notation-note-pointer pointer-events-none absolute z-[2]"
-                            style={{ left: `${(clampedCursorUnit / notationBarUnits) * 100}%`, top: 'calc(100% + 6px)' }} />}
-                        </>
-                      );
-                    };
+                    const notationBeatUnits = parseTimeSignature(effectiveTimeSignature).beatUnits;
                     const emitRhythmSelection = (
                       cursorUnit: number,
                       event?: React.MouseEvent<HTMLElement>,
@@ -4021,10 +4002,10 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                                           }}
                                         >
                                           <div className="relative z-[1] w-full min-w-0">
-                                            {renderJianpuCursor()}
                                             <JianpuVoiceStack
                                               voices={extraRiffVoices}
-                                              showPrimary={hasVisiblePreviewRiff(previewRiffNotation)}
+                                              showPrimary={showPrimaryRiff}
+                                              showPlaceholders={Boolean(activeJianpuCursor)}
                                               activeVoiceId={activeJianpuCursor?.voiceId}
                                               activeInsertPosition={activeJianpuCursor && activeJianpuCursor.noteIndex == null ? {
                                                 tokenIndex: activeJianpuCursor.beatIndex, slotIndex: activeJianpuCursor.unitIndex, slotCount: notationBeatUnits,
@@ -4106,10 +4087,10 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                                             </div>
                                           ) : (
                                           <div className="relative z-[1] w-full min-w-0">
-                                            {renderJianpuCursor()}
                                             <JianpuVoiceStack
                                               voices={extraRiffVoices}
-                                              showPrimary={hasVisiblePreviewRiff(previewRiffNotation)}
+                                              showPrimary={showPrimaryRiff}
+                                              showPlaceholders={Boolean(activeJianpuCursor)}
                                               activeVoiceId={activeJianpuCursor?.voiceId}
                                               activeInsertPosition={activeJianpuCursor && activeJianpuCursor.noteIndex == null ? {
                                                 tokenIndex: activeJianpuCursor.beatIndex, slotIndex: activeJianpuCursor.unitIndex, slotCount: notationBeatUnits,
@@ -4159,9 +4140,7 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                                 className="absolute bottom-1 left-1 right-1 z-[2] h-[18px] rounded-sm border border-dashed border-indigo-200/0 bg-transparent transition-colors focus-visible:border-indigo-400 focus-visible:bg-indigo-50/70 focus-visible:outline-none"
                                 onClick={(event) => emitElementClick(event, row.sIdx, row.startBIdx + bIdx, 'lower')}
                                 aria-label={language === 'zh' ? '在下方輸入節奏或簡譜' : 'Enter rhythm or jianpu below'}
-                              >
-                                {renderJianpuCursor()}
-                              </button>
+                              />
                             )}
                                 </>
                               );

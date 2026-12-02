@@ -15,4 +15,5 @@ export function normalizeJianpuVoices(value: unknown): JianpuVoice[] | undefined
   return voices.length ? voices : undefined;
 }
 
-export const visibleJianpuVoices = (voices?: JianpuVoice[]) => voices?.filter(voice => voice.riff.trim()) ?? [];
+export const visibleJianpuVoices = (voices?: JianpuVoice[], activeId?: string) =>
+  voices?.filter(voice => /[^|\s]/.test(voice.riff) || voice.id === activeId) ?? [];

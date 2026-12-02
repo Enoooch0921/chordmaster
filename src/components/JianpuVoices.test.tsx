@@ -63,6 +63,35 @@ describe('independent jianpu voices', () => {
     cleanup();
   });
 
+  it.each([1, 2, 3] as const)('keeps exactly one arrow inside the active melody voice on a %s-row chart', barRowCount => {
+    const source: Song = { ...song, barRowCount, sections: [{ ...song.sections[0], bars: [{
+      id: 'b', chords: ['C'], rhythm: barRowCount === 3 ? 'q' : undefined, riff: '',
+      riffVoices: [{ id: 'bass', label: 'Bass', riff: '1 | - | 3 | 0' }, { id: 'new', label: 'New', riff: '' }]
+    }] }] };
+    const view = (voiceId?: string, beatIndex = 0, noteIndex: number | null = null, editing = true) =>
+      <ChordSheet song={source} language="zh" currentKey="C" previewIdentity="test"
+        onElementClick={editing ? vi.fn() : undefined} activePreviewNotationTarget={editing ? {
+          sectionId: 's', barId: 'b', notationMode: 'jianpu', cursor: { kind: 'jianpu', beatIndex, unitIndex: 0, noteIndex, voiceId }
+        } : undefined} />;
+    const { container, rerender } = render(view('bass', 1, 0));
+    const checkLane = (id: string) => {
+      const arrows = container.querySelectorAll('.notation-note-pointer');
+      expect(arrows).toHaveLength(1);
+      expect(arrows[0].closest('[data-jianpu-voice]')).toHaveAttribute('data-jianpu-voice', id);
+      const frames = container.querySelectorAll('[data-preview-notation-cursor-beat]');
+      expect(frames).toHaveLength(1);
+      expect(frames[0].closest('[data-jianpu-voice]')).toHaveAttribute('data-jianpu-voice', id);
+    };
+    checkLane('bass');
+    rerender(view('new', 2));
+    checkLane('new');
+    rerender(view(undefined, 1));
+    checkLane('primary');
+    rerender(view(undefined, 0, null, false));
+    expect(container.querySelector('.notation-note-pointer')).toBeNull();
+    expect(container.querySelector('[data-jianpu-voice="new"]')).toBeNull();
+  });
+
   it('edits one extra line without changing the others', async () => {
     const user = userEvent.setup();
     let latest: JianpuVoice[] | undefined;

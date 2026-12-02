@@ -3,6 +3,41 @@ import { describe, expect, it, vi } from 'vitest';
 import Jianpu from './Jianpu';
 
 describe('Jianpu', () => {
+  it('anchors a compound-beat insertion cursor to the printed sustain', () => {
+    const { container, rerender } = render(<Jianpu notation="1_ -_ 2_ | 3" timeSignature="6/8"
+      compact literalDurations activeInsertPosition={{ tokenIndex: 0, slotIndex: 2, slotCount: 6 }} />);
+    const lane = container.querySelector('[data-jianpu-notation]')!;
+    const hold = lane.querySelector<HTMLElement>('span.rounded-full[data-jianpu-onset]')!;
+    expect(Number(hold.dataset.jianpuOnset)).toBeCloseTo(1 / 3);
+    expect(lane.querySelector('[data-preview-notation-cursor-caret]')).toBeInTheDocument();
+    expect(lane.querySelector<HTMLElement>('[data-preview-notation-cursor-beat]')?.style.width).toBe('50%');
+
+    rerender(<Jianpu notation="1_ -_ 2_ | 3" timeSignature="6/8"
+      compact literalDurations activeNote={{ tokenIndex: 0, noteIndex: 1 }} />);
+    expect(lane.querySelector('[data-jianpu-selected-note-pointer]')).toBeInTheDocument();
+    expect(lane.querySelectorAll('.notation-note-pointer')).toHaveLength(1);
+  });
+
+  it('shows the insertion position on the requested beat of an empty voice', () => {
+    const { container, rerender } = render(<Jianpu notation="" compact timeSignature="4/4"
+      activeInsertPosition={{ tokenIndex: 2, slotIndex: 0, slotCount: 4 }} />);
+    const lane = container.querySelector('[data-jianpu-notation]')!;
+    expect(lane.querySelector('[data-jianpu-insert-onset="2"]')).toBeInTheDocument();
+    expect(lane.querySelector<HTMLElement>('[data-preview-notation-cursor-beat]')?.style.left).toBe('50%');
+    expect(lane.querySelectorAll('.notation-note-pointer')).toHaveLength(1);
+    rerender(<Jianpu notation="" compact timeSignature="4/4" />);
+    expect(container.querySelector('.notation-note-pointer')).toBeNull();
+  });
+
+  it('reserves space below the selected low octave dots', () => {
+    const { container } = render(<Jianpu notation="1,,,= | | |" compact activeNote={{ tokenIndex: 0, noteIndex: 0 }} />);
+    const lane = container.querySelector<HTMLElement>('[data-jianpu-notation]')!;
+    const dots = [...lane.querySelectorAll<HTMLElement>('span.rounded-full.bg-slate-700:not([data-jianpu-underline])')];
+    expect(dots).toHaveLength(3);
+    const lastDotBottom = Math.max(...dots.map(dot => parseFloat(dot.style.top) + parseFloat(dot.style.height)));
+    expect(parseFloat(lane.style.height)).toBeGreaterThanOrEqual(lastDotBottom);
+  });
+
   it('dispatches a click to the current bar callback even when its note display was reused', () => {
     const first = vi.fn(), next = vi.fn();
     const { container, rerender } = render(<Jianpu notation="1" onNoteClick={first} />);

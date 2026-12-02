@@ -100,4 +100,28 @@ describe('pickup workflow', () => {
     expect(caret()).toBeNull();
   });
 
+  it('keeps pickup note selection and empty insertion in the chosen melody voice', () => {
+    const source = { ...song, pickup: { id: 'p', timeSignature: '2/4', riff: '1 | 2',
+      riffVoices: [{ id: 'low', label: '低聲部', riff: '5 | -' }, { id: 'new', label: '新聲部', riff: '' }]
+    } };
+    const onElementClick = vi.fn();
+    const view = (voiceId: string, noteIndex: number | null, editing = true) => <ChordSheet song={source}
+      language="zh" currentKey="C" previewIdentity="test" onElementClick={editing ? onElementClick : undefined}
+      activePreviewNotationTarget={editing ? { sectionId: PICKUP_EDITOR_SECTION_ID, barId: PICKUP_EDITOR_BAR_ID,
+        notationMode: 'jianpu', cursor: { kind: 'jianpu', beatIndex: 1, unitIndex: 0, noteIndex, voiceId }
+      } : undefined} />;
+    const { container, rerender } = render(view('low', 0));
+    const pickup = () => container.querySelector('[data-preview-pickup]')!;
+    const arrow = () => pickup().querySelector('.notation-note-pointer')!;
+    expect(arrow().closest('[data-jianpu-voice]')).toHaveAttribute('data-jianpu-voice', 'low');
+    fireEvent.click(pickup().querySelector('[data-jianpu-voice="low"] [aria-label="Select jianpu note 1 in beat 1"]')!);
+    expect(onElementClick.mock.lastCall?.[3].cursor).toMatchObject({ kind: 'jianpu', beatIndex: 0, noteIndex: 0, voiceId: 'low' });
+    rerender(view('new', null));
+    expect(arrow().closest('[data-jianpu-voice]')).toHaveAttribute('data-jianpu-voice', 'new');
+    expect(pickup().querySelectorAll('.notation-note-pointer')).toHaveLength(1);
+    rerender(view('new', null, false));
+    expect(pickup().querySelector('.notation-note-pointer')).toBeNull();
+    expect(pickup().querySelector('[data-jianpu-voice="new"]')).toBeNull();
+  });
+
 });

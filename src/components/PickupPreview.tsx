@@ -1,4 +1,3 @@
-import NotationSelectionPointer from './NotationSelectionPointer';
 import React from 'react';
 import type { AppLanguage, Key, PickupMeasure } from '../types';
 import { getPickupDisplay, PICKUP_EDITOR_BAR_ID, PICKUP_EDITOR_SECTION_ID } from '../utils/pickupUtils';
@@ -47,14 +46,13 @@ export default function PickupPreview({ pickup, readerAudition, meter, language,
     onClick={event => onSelect(event, 'riff')}>{zh ? '＋ 弱起' : '+ Pickup'}</button> : null;
   if (!display || !display.hasContent && !onSelect) return null;
   const convert = (riff: string) => absolute ? convertRelativeJianpuToAbsoluteNotation(riff, playKey) : riff;
-  const voices = visibleJianpuVoices(display.riffVoices).map(voice => ({
+  const jianpuCursor = active && cursor?.kind === 'jianpu' ? cursor : null;
+  const voices = visibleJianpuVoices(display.riffVoices, jianpuCursor?.voiceId).map(voice => ({
     id: voice.id, label: voice.label, notation: convert(voice.riff)
   }));
-  const hasPrimary = Boolean(pickup.riff?.trim());
-  const { beatUnits, barUnits, beats } = parseTimeSignature(display.timeSignature);
+  const hasPrimary = /[^|\s]/.test(pickup.riff ?? '');
+  const { beatUnits } = parseTimeSignature(display.timeSignature);
   const rhythmCursor = active && cursor?.kind === 'rhythm' ? cursor : null;
-  const jianpuCursor = active && cursor?.kind === 'jianpu' ? cursor : null;
-  const cursorUnit = jianpuCursor ? Math.min(barUnits, jianpuCursor.beatIndex * beatUnits + jianpuCursor.unitIndex) : null;
   const laneClass = `relative block w-full rounded-sm bg-gray-300/70 px-1 text-left ${active ? 'ring-1 ring-emerald-300' : ''}`;
   const selectLane = (event: React.MouseEvent<HTMLElement>, field: 'riff' | 'rhythm', nextCursor?: PreviewNotationCursor) => {
     event.stopPropagation();
@@ -81,24 +79,18 @@ export default function PickupPreview({ pickup, readerAudition, meter, language,
       aria-label={zh ? '編輯弱起簡譜' : 'Edit pickup jianpu'} onClick={event => selectLane(event, 'riff')}
       onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.currentTarget.click(); } }}>
       <div className="relative w-full min-w-0">
-      {jianpuCursor && <>
-        <span data-preview-edit-ui data-preview-notation-cursor-beat
-          className="notation-beat-frame pointer-events-none absolute z-[0]"
-          style={{ left: `${Math.min(beats - 1, jianpuCursor.beatIndex) / beats * 100}%`, width: `${100 / beats}%`, top: -4, bottom: -4 }} />
-        {jianpuCursor.noteIndex == null && <NotationSelectionPointer data-preview-edit-ui data-preview-notation-cursor-caret
-          jianpuOnset={cursorUnit! / beatUnits} voiceId={jianpuCursor.voiceId}
-          className="notation-note-pointer pointer-events-none absolute z-[2]"
-          style={{ left: `${cursorUnit! / barUnits * 100}%`, top: 'calc(100% + 6px)' }} />}
-      </>}
-      <JianpuVoiceStack voices={voices} primaryLabel={zh ? '主聲部' : 'Main'} showPrimary={hasPrimary || Boolean(jianpuCursor)}
+      <JianpuVoiceStack voices={voices} primaryLabel={zh ? '主聲部' : 'Main'} showPrimary={hasPrimary || Boolean(jianpuCursor && !jianpuCursor.voiceId)}
+        activeVoiceId={jianpuCursor?.voiceId}
         notation={convert(display.riff)} timeSignature={display.timeSignature} literalDurations compact scale={scale}
         gridSlotCount={beatUnits}
         activeInsertPosition={jianpuCursor && jianpuCursor.noteIndex == null ? {
           tokenIndex: jianpuCursor.beatIndex, slotIndex: jianpuCursor.unitIndex, slotCount: beatUnits,
           spanSlots: jianpuCursor.inputUnits
         } : null}
-        activeNote={active && cursor?.kind === 'jianpu' && cursor.noteIndex != null ? { tokenIndex: cursor.beatIndex, noteIndex: cursor.noteIndex } : null}
-        showPlaceholders={Boolean(active)}
+        activeNote={jianpuCursor?.noteIndex != null ? { tokenIndex: jianpuCursor.beatIndex, noteIndex: jianpuCursor.noteIndex } : null}
+        showPlaceholders={Boolean(jianpuCursor)}
+        onVoiceNoteClick={onSelect ? (voiceId, beatIndex, noteIndex, event) => { if (event) selectLane(event, 'riff', { kind: 'jianpu', beatIndex, unitIndex: 0, noteIndex, voiceId }); } : undefined}
+        onVoiceTokenClick={onSelect ? (voiceId, beatIndex, unitIndex, event) => { if (event) selectLane(event, 'riff', { kind: 'jianpu', beatIndex, unitIndex, noteIndex: null, voiceId }); } : undefined}
         onNoteClick={onSelect ? (beatIndex, noteIndex, event) => { if (event) selectLane(event, 'riff', { kind: 'jianpu', beatIndex, unitIndex: 0, noteIndex }); } : undefined}
         onTokenClick={onSelect ? (beatIndex, slotIndex, event) => { if (event) selectLane(event, 'riff', { kind: 'jianpu', beatIndex, unitIndex: slotIndex, noteIndex: null }); } : undefined}
         nextNotationForCrossBar={nextRiff ? convert(nextRiff) : undefined} className="w-full min-w-0" />
