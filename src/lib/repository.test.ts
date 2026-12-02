@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { webcrypto } from 'node:crypto';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LibraryRole, Project, Setlist, Song, StoredSong, WorkspaceSnapshot } from '../types';
 
 const mocks = vi.hoisted(() => ({
@@ -73,9 +74,11 @@ const installLocalStorageMock = () => {
 describe('cloud repository personal workspace imports', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.stubGlobal('crypto', webcrypto);
     installLocalStorageMock();
     mocks.rpc.mockResolvedValue({ data: [], error: null });
   });
+  afterEach(() => vi.unstubAllGlobals());
 
   it('shares concurrent personal library opens and skips unchanged metadata writes', async () => {
     const existing = (data: object) => makeBuilder({ maybeSingle: vi.fn().mockResolvedValue({ data, error: null }) });
@@ -87,41 +90,63 @@ describe('cloud repository personal workspace imports', () => {
     const repo = createRepository();
     expect(await Promise.all([repo.getPersonalLibraryId(), repo.getPersonalLibraryId()])).toEqual(['personal-1', 'personal-1']);
     expect(library.maybeSingle).toHaveBeenCalledOnce();
+    expect(library.insert).not.toHaveBeenCalled();
     expect(profile.upsert).not.toHaveBeenCalled();
     expect(membership.upsert).not.toHaveBeenCalled();
   });
 
-  it('uses the same personal library when two independent repositories try to create it', async () => {
+  it('uses the same primary key on concurrent first logins and a distinct key for another account', async () => {
     type PersonalRow = { id: string; kind: string; owner_user_id: string };
-    let saved: PersonalRow | null = null;
+    const saved = new Map<string, PersonalRow>();
     const insert = vi.fn(async (row: PersonalRow) => {
-      if (saved) return { error: { code: '23505' } };
-      saved = row;
+      if (saved.has(row.id)) return { error: { code: '23505' } };
+      saved.set(row.id, row);
       return { error: null };
     });
-    const lookup = vi.fn(async () => ({ data: saved, error: null }));
-    const library = makeBuilder({ maybeSingle: lookup, insert });
+    const lookup = vi.fn(async (owner?: string) => ({
+      data: [...saved.values()].find(row => row.owner_user_id === owner) ?? null, error: null,
+    }));
+    const libraryQueries: ReturnType<typeof makeBuilder>[] = [];
+    const profile = makeBuilder();
     const membership = makeBuilder();
-    const tables: Record<string, typeof library> = { libraries: library, profiles: makeBuilder(), library_members: membership };
-    mocks.from.mockImplementation((table: string) => tables[table]);
+    mocks.from.mockImplementation((table: string) => {
+      if (table === 'profiles') return profile;
+      if (table === 'library_members') return membership;
+      let owner: string | undefined;
+      const query = makeBuilder({ insert, maybeSingle: () => lookup(owner) });
+      query.eq.mockImplementation((column: string, value: string) => {
+        if (column === 'owner_user_id') owner = value;
+        return query;
+      });
+      libraryQueries.push(query);
+      return query;
+    });
 
     const ids = await Promise.all([
       createRepository().getPersonalLibraryId(),
       createRepository().getPersonalLibraryId(),
+      createCloudRepository({ userId: 'user-2', email: 'other@example.com', name: 'User Two' }).getPersonalLibraryId(),
     ]);
 
-    const [first, second] = insert.mock.calls.map(([row]) => row.id);
-    expect(insert).toHaveBeenCalledTimes(2);
-    expect(first).not.toBe(second);
-    expect(ids).toEqual([first, first]);
-    expect(lookup).toHaveBeenCalledTimes(3);
-    expect(library.order.mock.calls.slice(0, 2)).toEqual([
+    const [first, second, other] = ids;
+    expect(first).toBe('2749a34a-25ad-5d80-933d-308f381dfaa1');
+    expect(second).toBe(first);
+    expect(other).toBe('45aae2a6-baf9-515c-a153-97312f98daad');
+    expect(insert.mock.calls.filter(([row]) => row.owner_user_id === 'user-1').map(([row]) => row.id)).toEqual([first, first]);
+    expect(insert.mock.calls.filter(([row]) => row.owner_user_id === 'user-2').map(([row]) => row.id)).toEqual([other]);
+    expect(saved.size).toBe(2);
+    expect(lookup).toHaveBeenCalledTimes(4);
+    expect(libraryQueries[0].order.mock.calls).toEqual([
       ['created_at', { ascending: true }],
       ['id', { ascending: true }],
     ]);
-    expect(membership.upsert.mock.calls).toEqual(Array.from({ length: 2 }, () => [
-      { library_id: first, user_id: 'user-1', role: 'owner' }, { onConflict: 'library_id,user_id' },
-    ]));
+    expect(membership.upsert.mock.calls.filter(([row]) => row.user_id === 'user-1')).toEqual([
+      [{ library_id: first, user_id: 'user-1', role: 'owner' }, { onConflict: 'library_id,user_id' }],
+      [{ library_id: first, user_id: 'user-1', role: 'owner' }, { onConflict: 'library_id,user_id' }],
+    ]);
+    expect(membership.upsert).toHaveBeenCalledWith(
+      { library_id: other, user_id: 'user-2', role: 'owner' }, { onConflict: 'library_id,user_id' },
+    );
   });
 
   it.each([

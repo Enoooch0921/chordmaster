@@ -258,6 +258,25 @@ const getExistingPersonalLibrary = async (userId: string) => {
   return existingLibrary;
 };
 
+// Stable namespace f5a31f72-a640-4444-9b75-5b3abd5a44e2 for new personal libraries.
+const personalLibraryNamespace = new Uint8Array([
+  0xf5, 0xa3, 0x1f, 0x72, 0xa6, 0x40, 0x44, 0x44, 0x9b, 0x75, 0x5b, 0x3a, 0xbd, 0x5a, 0x44, 0xe2,
+]);
+
+const getNewPersonalLibraryId = async (userId: string): Promise<string> => {
+  const name = new TextEncoder().encode(userId.toLowerCase());
+  const input = new Uint8Array(personalLibraryNamespace.length + name.length);
+  input.set(personalLibraryNamespace);
+  input.set(name, personalLibraryNamespace.length);
+
+  // RFC 9562 UUIDv5. The ID lets concurrent inserts collide on the primary key.
+  const uuid = new Uint8Array(await crypto.subtle.digest('SHA-1', input), 0, 16);
+  uuid[6] = (uuid[6] & 0x0f) | 0x50;
+  uuid[8] = (uuid[8] & 0x3f) | 0x80;
+  const hex = Array.from(uuid, byte => byte.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+};
+
 const upsertProfile = async (userId: string, email: string, name: string, picture?: string) => {
   if (!supabase) {
     throw new Error('Supabase is not configured.');
@@ -1082,7 +1101,7 @@ const ensureProfileAndLibrary = async (userId: string, email: string, name: stri
 
   await upsertProfile(userId, email, name, picture);
 
-  const libraryId = crypto.randomUUID();
+  const libraryId = await getNewPersonalLibraryId(userId);
   const now = new Date().toISOString();
   const libraryPayload = {
     id: libraryId,
