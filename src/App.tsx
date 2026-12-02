@@ -225,6 +225,7 @@ import { createCloudRepository } from './lib/repository';
 import { loadActiveLibraryPreference, resolveInitialLibrary, saveActiveLibraryPreference } from './lib/activeLibraryPreference';
 import { clearCloudStartupPointer, getViewedLibrary, rememberViewedLibrary, loadCloudStartupCache, saveCloudWorkspaceCache, type CloudWorkspaceCache } from './lib/cloudWorkspaceCache';
 import {
+  availableSongTitle,
   consumeLocalWorkspaceRecoveryNotice,
   hasCompletedMigration,
   loadPersistentWorkspaceSnapshot,
@@ -1022,21 +1023,6 @@ const normalizeStoredProject = (project: Partial<Project> & Record<string, unkno
 
 const serializeProjects = (projects: Project[]) =>
   JSON.stringify(projects.map((project) => ({ ...project })));
-
-const buildDuplicateSongTitle = (existingSongs: StoredSong[], originalTitle: string, untitledSong: string, copyLabel: string) => {
-  const baseTitle = originalTitle.trim() || untitledSong;
-  const existingTitles = new Set(existingSongs.map((song) => song.title.trim().toLowerCase()));
-
-  let copyIndex = 1;
-  let nextTitle = `${baseTitle} ${copyLabel}`;
-
-  while (existingTitles.has(nextTitle.trim().toLowerCase())) {
-    copyIndex += 1;
-    nextTitle = `${baseTitle} ${copyLabel} ${copyIndex}`;
-  }
-
-  return nextTitle;
-};
 
 const createEmptySong = (title: string): StoredSong =>
   createStoredSong({
@@ -3271,8 +3257,6 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     clearMobileLongPressTimer();
   }, []);
 
-  const createNewSongTitle = (index: number) => language === 'zh' ? `新歌 ${index}` : `New Song ${index}`;
-  const createDefaultSong = (index = 1) => createEmptySong(createNewSongTitle(index));
 
   useEffect(() => {
     if (!activeEditorSong) {
@@ -4891,7 +4875,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       toast.error(language === 'zh' ? '你沒有編輯這個團隊歌曲庫的權限。' : 'You do not have permission to edit this team song library.');
       return;
     }
-    const newSong = createDefaultSong(songs.length + 1);
+    const newSong = createEmptySong(availableSongTitle(songs, copy.newSong));
     recordHistory('新增歌曲','new song',[{resource:'song',id:newSong.id,before:{...newSong,archivedAt:Date.now()},after:newSong}]);
     const nextSongs = [newSong, ...songs];
     setSongs(nextSongs);
@@ -7244,7 +7228,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
 
     const duplicatedSong = createStoredSong({
       ...cloneSong(targetSong),
-      title: buildDuplicateSongTitle(songs, targetSong.title, copy.untitledSong, duplicateLabel)
+      title: availableSongTitle(songs, `${targetSong.title.trim() || copy.untitledSong} ${duplicateLabel}`)
     });
     recordHistory('複製歌曲','duplicate song',[{resource:'song',id:duplicatedSong.id,before:{...duplicatedSong,archivedAt:Date.now()},after:duplicatedSong}]);
 
@@ -7418,7 +7402,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     const requestScope = historyScope;
     const ids = new Set(songIds);
     const remaining = songs.filter(item => !ids.has(item.id));
-    const nextSongs = remaining.length ? remaining : [createDefaultSong(1)];
+    const nextSongs = remaining.length ? remaining : [createEmptySong(copy.newSong)];
     const nextSetlists = setlists.map(list => ({ ...list,
       songs: reindexSetlistSongs(list.songs.filter(item => !ids.has(item.songId))), updatedAt: Date.now() }));
     const release = beginCloudMutation();

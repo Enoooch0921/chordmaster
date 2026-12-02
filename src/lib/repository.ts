@@ -36,6 +36,7 @@ import {
   WorkspaceSnapshot
 } from '../types';
 import {
+  availableSongTitle,
   cloneValue,
   loadPersistentWorkspaceSnapshot,
   normalizeMatchingTitle,
@@ -843,23 +844,6 @@ const normalizeTeamSongDeleteResult = (payload: unknown): TeamSongDeleteResult =
       ? row.songIds.filter((songId): songId is string => typeof songId === 'string')
       : []
   };
-};
-
-const buildPersonalCopyTitle = (personalSongs: StoredSong[], sourceTitle: string) => {
-  const baseTitle = sourceTitle.trim() || 'Untitled Song';
-  const existingTitles = new Set(personalSongs.map((song) => normalizeMatchingTitle(song.title)));
-  if (!existingTitles.has(normalizeMatchingTitle(baseTitle))) {
-    return baseTitle;
-  }
-
-  for (let index = 2; index < 1000; index += 1) {
-    const candidate = `${baseTitle} ${index}`;
-    if (!existingTitles.has(normalizeMatchingTitle(candidate))) {
-      return candidate;
-    }
-  }
-
-  return `${baseTitle} ${Date.now()}`;
 };
 
 export const createLocalRepository = (): WorkspaceRepository => ({
@@ -2113,7 +2097,7 @@ export const createCloudRepository = (params: {
       const copiedSong: StoredSong = {
         ...cloneValue(normalizeSongBars(sourceSong)),
         id: crypto.randomUUID(),
-        title: buildPersonalCopyTitle(personalWorkspace.songs, sourceSong.title),
+        title: availableSongTitle(personalWorkspace.songs, sourceSong.title.trim() || 'Untitled Song'),
         teamSource: undefined,
         archivedAt: null,
         archivedBy: null,

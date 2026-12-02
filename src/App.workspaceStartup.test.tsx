@@ -335,8 +335,24 @@ it('starts a fresh local library empty, stays empty on reopen, and lets the user
   await screen.findByRole('heading', { name: '歌曲庫' });
   expect(visibleSongRows()).toHaveLength(0);
   fireEvent.click(screen.getAllByRole('button', { name: '新歌' })[0]);
-  expect(await screen.findByRole('button', { name: '開啟歌曲：新歌 1' })).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: '開啟歌曲：新歌' })).toBeInTheDocument();
   expect(visibleSongRows()).toHaveLength(1);
+});
+
+it('gives new songs short names and fills gaps among existing draft titles', async () => {
+  state.auth = 'unconfigured';
+  localWorkspace.songs = [
+    makeSong('named', '奇異恩典'),
+    makeSong('legacy', '新歌 1745023897123'),
+    makeSong('third', '新歌 3')
+  ];
+  render(view());
+  await screen.findByRole('button', { name: '開啟歌曲：奇異恩典' });
+  for (const title of ['新歌', '新歌 2', '新歌 4']) {
+    fireEvent.click(screen.getAllByRole('button', { name: '新歌' })[0]);
+    expect(await screen.findByRole('button', { name: `開啟歌曲：${title}` })).toBeInTheDocument();
+  }
+  expect(screen.getByRole('button', { name: '開啟歌曲：新歌 1745023897123' })).toBeInTheDocument();
 });
 
 it('hides legacy bundled fixtures including renamed copies while preserving genuine user songs', async () => {

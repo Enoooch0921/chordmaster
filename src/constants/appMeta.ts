@@ -95,6 +95,14 @@ const localizedMeta: Record<AppLanguage, {
       {
         version: APP_VERSION,
         date: '2026-12-02',
+        title: 'New song names',
+        bullets: [
+          'New songs use the first available name in the sequence New Song, New Song 2 and so on. The size of the library and older numbered titles do not affect that sequence.'
+        ]
+      },
+      {
+        version: '0.12.82',
+        date: '2026-12-02',
         title: 'Jianpu voice cursor',
         bullets: [
           'The jianpu pointer follows the active voice, including empty beats, rests and sustain dashes. Tap a secondary voice in a pickup to edit that voice directly.'
@@ -1521,6 +1529,14 @@ const localizedMeta: Record<AppLanguage, {
     changelogEntries: [
       {
         version: APP_VERSION,
+        date: '2026-12-02',
+        title: '新歌命名',
+        bullets: [
+          '新增歌曲時依序使用「新歌」、「新歌 2」等最小可用名稱。既有歌曲數量和舊長編號都不影響新歌的名稱。'
+        ]
+      },
+      {
+        version: '0.12.82',
         date: '2026-12-02',
         title: '簡譜聲部游標',
         bullets: [

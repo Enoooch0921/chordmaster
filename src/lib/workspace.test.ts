@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { StoredSong } from '../types';
 import {
+  availableSongTitle,
   consumeLocalWorkspaceRecoveryNotice,
   loadLocalWorkspaceSnapshot,
   normalizeStoredSong,
@@ -19,6 +20,14 @@ const makeSong = (id: string, title: string): StoredSong => ({
   timeSignature: '4/4',
   sections: [{ title: 'Verse', bars: [{ chords: ['C'] }] }],
   updatedAt: Date.UTC(2026, 7, 30)
+});
+
+it('uses the next available number even after 999 names are taken', () => {
+  const titles = [
+    { title: 'new song' },
+    ...Array.from({ length: 998 }, (_, index) => ({ title: `New Song ${index + 2}` }))
+  ];
+  expect(availableSongTitle(titles, 'New Song')).toBe('New Song 1000');
 });
 
 describe('local workspace snapshots', () => {

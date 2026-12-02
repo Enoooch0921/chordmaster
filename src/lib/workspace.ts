@@ -833,6 +833,17 @@ export const mutatePersistentWorkspaceSnapshot = async (
 
 export const normalizeMatchingTitle = (title: string) => title.trim().toLowerCase().replace(/\s+/g, ' ');
 
+export function availableSongTitle(songs: ReadonlyArray<Pick<StoredSong, 'title'>>, baseTitle: string): string {
+  const titles = new Set(songs.map(song => normalizeMatchingTitle(song.title)));
+  let candidate = baseTitle;
+  let suffix = 2;
+  while (titles.has(normalizeMatchingTitle(candidate))) {
+    candidate = `${baseTitle} ${suffix}`;
+    suffix += 1;
+  }
+  return candidate;
+}
+
 export const getMigrationMarkerKey = (userId: string) => `chordmaster.migration-complete.${userId}.v1`;
 
 export const hasCompletedMigration = (userId: string) => (
