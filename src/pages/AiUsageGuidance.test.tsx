@@ -58,12 +58,15 @@ it('requires an explicit personal or team destination and generates matching pro
   expect(screen.getByText(/YouTube excerpt it can read or listen/)).toBeVisible();
 
   fireEvent.change(picker, { target: { value: personal.id } });
+  expect(screen.getByText(/Turn this photo into an editable chord chart/)).toBeVisible();
   expect(screen.getByText(/editable chord chart for my personal library/)).toBeVisible();
+  expect(screen.getByText(/the draft goes to your only personal library/)).toBeVisible();
 
   fireEvent.click(screen.getByRole('button', { name: '繁體中文' }));
   expect(screen.getByRole('combobox', { name: '選擇範例曲庫' })).toHaveValue(personal.id);
   expect(screen.getByText(/我的個人曲庫.*〈恩典〉第二次出現時改用 G 調、96 BPM/)).toBeVisible();
   expect(screen.getByText(/能分析的 YouTube 片段/)).toBeVisible();
+  expect(screen.getByText(/草稿會送到你唯一可匯入的個人歌曲庫/)).toBeVisible();
 });
 
 it('keeps examples confined to the personal library unless the team has a write flag', async () => {

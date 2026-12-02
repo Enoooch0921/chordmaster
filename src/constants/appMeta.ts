@@ -95,6 +95,15 @@ const localizedMeta: Record<AppLanguage, {
       {
         version: APP_VERSION,
         date: '2026-12-03',
+        title: 'Project overviews and chart destinations',
+        bullets: [
+          'AI project overviews show projects, session setlists and unassigned setlists by personal or team library.',
+          'Chart drafts from photos or PDFs can target a named team library. When you leave the destination open, the draft uses your personal library for review.'
+        ]
+      },
+      {
+        version: '0.12.87',
+        date: '2026-12-03',
         title: 'My AI prompts and connection steps',
         bullets: [
           'My AI includes ChatGPT web and Codex setup steps and example requests for your selected personal or team library.',
@@ -1568,6 +1577,15 @@ const localizedMeta: Record<AppLanguage, {
     changelogEntries: [
       {
         version: APP_VERSION,
+        date: '2026-12-03',
+        title: '專案總覽與掃譜目的地',
+        bullets: [
+          'AI 的專案總覽按個人或團隊歌曲庫列出專案、場次歌單及未歸入專案的歌單。',
+          '從紙本照片或 PDF 轉成譜面草稿時，可以指定團隊歌曲庫。省略目的地時使用自己的個人歌曲庫，確認後儲存。'
+        ]
+      },
+      {
+        version: '0.12.87',
         date: '2026-12-03',
         title: '我的 AI 提示詞與連線步驟',
         bullets: [

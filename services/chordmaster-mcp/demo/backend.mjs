@@ -60,6 +60,7 @@ const fields = {
   mcp_songs:'kind,id,title,original_key,performance_key,key_mode,bpm,time_signature,setlist_id,setlist_name,order_index,archived,composer,lyricist,sections',
   mcp_setlists:'id,name,project,project_id,archived,updated_at,library_id,library_name,library_kind',
   mcp_projects:'id,name,library_id,archived,updated_at,library_name,library_kind',
+  mcp_workspace_overview:'kind,id,name,archived,updated_at,library_id,library_name,library_kind,project_id,project_name,project_archived,project_state',
   mcp_library_song_refs:'id,library_id,title,archived',
   libraries:'id,name,kind,owner_user_id,created_at,updated_at',
   songs:'id,library_id,title,content_json,client_legacy_id,archived_at,archived_by,created_by,updated_by,created_at,updated_at',

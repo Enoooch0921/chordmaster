@@ -44,6 +44,11 @@ class ConnectionTest(unittest.IsolatedAsyncioTestCase):
         self.proposals = []
         self.proposal_requests = []
         self.proposal_error = None
+        self.score_targets = [
+            {"id": "team", "name": "第一團隊", "kind": "team", "can_import_score": True},
+            {"id": "other-personal", "name": "他人的歌曲庫", "kind": "personal", "can_import_score": False},
+            {"id": "personal", "name": "自己的歌曲庫", "kind": "personal", "can_import_score": True},
+        ]
         team = {"library_id": "team", "library_name": "第一團隊", "library_kind": "team"}
         other = {"library_id": "team-b", "library_name": "第二團隊", "library_kind": "team"}
         self.catalog = {
@@ -114,15 +119,32 @@ class ConnectionTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(request.method, "GET")
             filters = request.url.params
             self.read_rows.append(filters)
-            return httpx.Response(200, json=[item for item in self.catalog[path]
-                if all(field not in filters or filters[field] == f"eq.{item[field]}" for field in ("id", "library_id"))])
+            result = [item for item in self.catalog[path]
+                if all(field not in filters or filters[field] == f"eq.{item[field]}" for field in ("id", "library_id"))
+                and (filters.get("archived") != "eq.false" or not item.get("archived"))]
+            offset = int(filters.get("offset", 0))
+            limit = int(filters.get("limit", len(result)))
+            return httpx.Response(200, json=result[offset:offset+limit])
         if path == "/rest/v1/rpc/mcp_list_targets":
-            return httpx.Response(200, json={"libraries":[{"id":"personal","name":"個人","can_import_score":True}]})
+            return httpx.Response(200, json={"libraries": self.score_targets})
         if path == "/rest/v1/rpc/mcp_propose":
             payload = json.loads(request.content)
             self.proposal_requests.append(payload)
             if self.proposal_error:
                 return httpx.Response(400, json={"message": self.proposal_error})
+            if payload["p_kind"] == "import_score":
+                existing = next((value for value in self.proposals if value["p_request_id"] == payload["p_request_id"]), None)
+                if existing is not None and existing != payload:
+                    return httpx.Response(409, json={"message": "Request ID already used"})
+                if existing is None:
+                    self.proposals.append(payload)
+                self.proposal_kind = payload["p_kind"]
+                draft = payload["p_payload"]
+                target = next(item for item in self.score_targets if item["id"] == draft["library_id"])
+                return httpx.Response(200, json={"id": self.pid, "kind": "import_score", "status": "pending", "preview": {
+                    "library_id": target["id"], "library_kind": target["kind"], "library_name": target["name"],
+                    "score": draft["score"], "questions": draft["questions"], "source": draft.get("source", {"kind": "paper"}),
+                }})
             self.proposals.append(payload)
             self.proposal_kind = payload["p_kind"]
         elif path != "/rest/v1/rpc/mcp_get_proposal":
@@ -197,8 +219,9 @@ class ConnectionTest(unittest.IsolatedAsyncioTestCase):
         initialized = await self.rpc("initialize",{"protocolVersion":"2025-11-25","capabilities":{},
             "clientInfo":{"name":"Test AI","version":"1"}},token)
         self.assertIn("serverInfo",initialized.json()["result"])
+        self.assertIn("list_workspace_overview", initialized.json()["result"]["instructions"])
         tools = (await self.rpc("tools/list",{},token)).json()["result"]["tools"]
-        self.assertTrue({"list_setlists","get_setlist","search_songs","get_song","list_libraries",
+        self.assertTrue({"list_workspace_overview","list_setlists","get_setlist","search_songs","get_song","list_libraries",
                          "get_score_import_format"}.issubset({t["name"] for t in tools}))
         self.assertTrue(all(t["annotations"]["readOnlyHint"] for t in tools))
         self.assert_denied(await self.call("preview_new_setlist", {"request_id":str(uuid4()),
@@ -257,6 +280,9 @@ class ConnectionTest(unittest.IsolatedAsyncioTestCase):
         names = {t["name"] for t in tools}
         self.assertIn("submit_score_draft",names)
         self.assertNotIn("preview_setlist_changes",names)
+        schema = next(tool["inputSchema"] for tool in tools if tool["name"] == "submit_score_draft")
+        self.assertTrue({"library_id", "library_name"}.issubset(schema["properties"]))
+        self.assertFalse({"library_id", "library_name"}.intersection(schema["required"]))
         score = import_format()["example"]
         args = {"request_id":str(uuid4()),"format_version":1,"library_id":"personal","score":score,
                 "questions":["第 2 頁副歌第 3 小節的低音是 F# 嗎？"]}
@@ -270,6 +296,66 @@ class ConnectionTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("pending",(await self.call("get_proposal_status",{"proposal_id":self.pid},token)).text)
         self.proposal_kind = "edit_setlist"
         self.assert_denied(await self.call("get_proposal_status",{"proposal_id":self.pid},token))
+
+    @running_server
+    async def test_photo_score_draft_defaults_to_owned_personal_and_replays(self):
+        token = (await self.grant(SCOPES, [SCORE]))["access_token"]
+        score = {**import_format()["example"], "title": "合成紙本譜樣本"}
+        questions = ["第 1 頁主歌第 2 小節的低音是 F# 嗎？"]
+        args = {"request_id": str(uuid4()), "format_version": 1, "score": score, "questions": questions,
+                "source": {"kind": "paper"}}
+        for _ in range(2):
+            result = (await self.call("submit_score_draft", args, token)).json()["result"]
+            self.assertFalse(result.get("isError"), result)
+            draft = result["structuredContent"]
+            self.assertEqual(draft["status"], "pending")
+            self.assertEqual(draft["review_url"], f"https://music.example/chordmaster/ai/review/{self.pid}")
+            self.assertEqual(draft["preview"], {
+                "library_id": "personal", "library_kind": "personal", "library_name": "自己的歌曲庫",
+                "score": score, "questions": questions, "source": {"kind": "paper"},
+            })
+        self.assertEqual(len(self.proposals), 1)
+        self.assertEqual(self.proposal_requests[0], self.proposal_requests[1])
+        self.score_targets[-1] = {**self.score_targets[-1], "id": "replacement-personal"}
+        self.assert_denied(await self.call("submit_score_draft", args, token))
+        self.assertEqual(len(self.proposals), 1)
+        self.assertEqual(self.proposals[0]["p_payload"]["library_id"], "personal")
+
+    @running_server
+    async def test_explicit_score_library_never_falls_back(self):
+        token = (await self.grant(SCOPES, [SCORE]))["access_token"]
+        score = import_format()["example"]
+        self.score_targets.append({"id": "other-team", "name": "第一團隊", "kind": "team", "can_import_score": False})
+        for destination in (
+            {"library_id": "unknown"}, {"library_id": "other-team"}, {"library_name": "第一團隊"},
+            {"library_name": "不存在"}, {"library_id": "personal", "library_name": "第一團隊"},
+        ):
+            with self.subTest(destination=destination):
+                args = {"request_id": str(uuid4()), "format_version": 1, "score": score, **destination}
+                self.assert_denied(await self.call("submit_score_draft", args, token))
+        self.assertEqual(self.proposal_requests, [])
+        self.score_targets.pop()
+        for name, target in (("自己的歌曲庫", "personal"), ("第一團隊", "team")):
+            args = {"request_id": str(uuid4()), "format_version": 1, "score": score, "library_name": name}
+            result = (await self.call("submit_score_draft", args, token)).json()["result"]
+            self.assertEqual(result["structuredContent"]["preview"]["library_id"], target)
+        self.assertEqual([item["p_payload"]["library_id"] for item in self.proposals], ["personal", "team"])
+
+    @running_server
+    async def test_score_default_requires_exactly_one_writable_personal_library(self):
+        token = (await self.grant(SCOPES, [SCORE]))["access_token"]
+        args = {"request_id": str(uuid4()), "format_version": 1, "score": import_format()["example"]}
+        personal = self.score_targets.pop()
+        unavailable = await self.call("submit_score_draft", args, token)
+        self.assert_denied(unavailable)
+        self.assertIn("list_libraries", unavailable.text)
+        self.score_targets.extend([personal, {**personal, "id": "second-personal"}])
+        ambiguous = await self.call("submit_score_draft", args, token)
+        self.assert_denied(ambiguous)
+        self.assertIn("library_id", ambiguous.text)
+        self.assertEqual(self.proposal_requests, [])
+        explicit = await self.call("submit_score_draft", {**args, "library_id": "second-personal"}, token)
+        self.assertEqual(explicit.json()["result"]["structuredContent"]["preview"]["library_id"], "second-personal")
 
     @running_server
     async def test_audio_and_youtube_draft_sources(self):
@@ -368,6 +454,72 @@ class ConnectionTest(unittest.IsolatedAsyncioTestCase):
         shared = await self.call("get_setlist", {"setlist_id": "shared"}, token)
         self.assertEqual(shared.json()["result"]["structuredContent"]["setlist"]["id"], "shared")
         self.assertIsNone(shared.json()["result"]["structuredContent"]["setlist"]["library_id"])
+
+    @running_server
+    async def test_workspace_overview_groups_sessions_and_follows_pages(self):
+        token = (await self.grant(SCOPES))["access_token"]
+        personal = {"library_id": "personal", "library_name": "個人曲庫", "library_kind": "personal"}
+        team = {"library_id": "team", "library_name": "團隊曲庫", "library_kind": "team"}
+        shared = {"library_id": None, "library_name": None, "library_kind": None}
+        conference = {"project_id": "project", "project_name": "研習會", "project_archived": False}
+        earlier = {"project_id": "earlier", "project_name": "往年研習會", "project_archived": True}
+        hidden = {"project_id": None, "project_name": None, "project_archived": None}
+
+        def row(library, project, id, name, kind="setlist", archived=False, project_state="assigned"):
+            return {**library, **project, "id": id, "name": name, "kind": kind, "archived": archived,
+                    "project_state": project_state}
+
+        self.catalog["/rest/v1/mcp_workspace_overview"] = [
+            row(personal, hidden, "private", "個人聚會", project_state="unassigned"),
+            row(team, conference, "project", "研習會", kind="project"),
+            row(team, conference, "session-a", "聚會一"),
+            row(team, conference, "session-b", "聚會三、四、五"),
+            row(team, conference, "old-session", "封存場次", archived=True),
+            row(team, earlier, "earlier", "往年研習會", kind="project", archived=True),
+            row(team, earlier, "retained", "仍使用的場次"),
+            row(team, {**conference, "project_id": "empty", "project_name": "未有場次"}, "empty", "未有場次", kind="project"),
+            row(shared, hidden, "hidden-project", "共享場次", project_state="unavailable"),
+            row(shared, hidden, "shared-unassigned", "另一份共享歌單", project_state="unassigned"),
+        ]
+
+        async def overview(**arguments):
+            response = await self.call("list_workspace_overview", arguments, token)
+            return response.json()["result"]["structuredContent"]
+
+        complete = await overview()
+        self.assertEqual(len(self.read_rows), 1)
+        self.assertIsNone(complete["next_offset"])
+        personal_group, team_group, shared_group = complete["libraries"]
+        self.assertEqual([item["name"] for item in personal_group["unassigned_setlists"]], ["個人聚會"])
+        self.assertNotIn("projects", personal_group)
+        active, empty = team_group["projects"]
+        self.assertEqual([item["name"] for item in active["setlists"]], ["聚會一", "聚會三、四、五"])
+        self.assertEqual(empty["setlists"], [])
+        self.assertEqual(team_group["archived_projects"][0]["setlists"][0]["id"], "retained")
+        self.assertNotIn("unassigned_setlists", team_group)
+        self.assertIsNone(shared_group["library_id"])
+        self.assertNotIn("projects", shared_group)
+        self.assertEqual([item["id"] for item in shared_group["setlists_with_hidden_project"]], ["hidden-project"])
+        self.assertEqual([item["id"] for item in shared_group["unassigned_setlists"]], ["shared-unassigned"])
+
+        first = await overview(library_id="team", limit=2)
+        second = await overview(library_id="team", limit=2, offset=first["next_offset"])
+        third = await overview(library_id="team", limit=2, offset=second["next_offset"])
+        self.assertEqual(len(self.read_rows), 4)
+        self.assertEqual([first["next_offset"], second["next_offset"], third["next_offset"]], [2, 4, None])
+        self.assertTrue(all(page["libraries"][0]["library_id"] == "team" for page in (first, second, third)))
+        first_project = first["libraries"][0]["projects"][0]
+        second_project = second["libraries"][0]["projects"][0]
+        self.assertEqual(first_project["id"], second_project["id"])
+        self.assertEqual([item["id"] for item in first_project["setlists"] + second_project["setlists"]], ["session-a", "session-b"])
+        self.assertEqual(self.read_rows[-1]["library_id"], "eq.team")
+        self.assertEqual(self.read_rows[-1]["limit"], "3")
+
+        all_statuses = await overview(library_id="team", include_archived=True)
+        older = all_statuses["libraries"][0]["projects"][0]["setlists"][-1]
+        self.assertEqual(older["id"], "old-session")
+        self.assertTrue(older["archived"])
+        self.assertNotIn("archived", self.read_rows[-1])
 
     @running_server
     async def test_edit_preserves_exact_library_assertion_and_rejects_mismatches(self):

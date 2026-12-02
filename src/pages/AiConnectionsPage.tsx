@@ -122,6 +122,7 @@ function AccountActivity({ zh }: { zh: boolean }) {
   const chooseDestination = libraries.length > 1 || (libraries.length === 1 && !selected);
   const multipleTeams = libraries.filter(library => library.kind === 'team').length > 1;
   const multiplePersonal = libraries.filter(library => library.kind === 'personal').length > 1;
+  const hasDefaultChartLibrary = libraries.filter(library => library.kind === 'personal' && library.can_import_score === true).length === 1;
 
   function libraryName(library: UsageTarget) {
     if (library.name) return library.name;
@@ -167,8 +168,11 @@ function AccountActivity({ zh }: { zh: boolean }) {
         {selected.can_create_setlist === true && <li><h3>{zh ? '編排歌單' : 'Arrange Setlists'}</h3>
           <p>{zh ? `「在${destination}的排練歌單裡，〈恩典〉第二次出現時改用 G 調、96 BPM。」` : `“In the rehearsal setlist in ${destination}, set the second appearance of Grace to G and 96 BPM.”`}</p></li>}
         {selected.can_import_score === true && <li><h3>{zh ? '把譜存進歌曲庫' : 'Save a Chart to a Library'}</h3>
-          <p>{zh ? `「把這份譜整理成可編輯的和弦譜，存到${destination}。」` : `“Turn this into an editable chord chart for ${destination}.”`}</p>
-          <p className="ai-usage-note">{zh ? '把照片、PDF 或錄音交給能讀取它的 AI，也可使用它能分析的 YouTube 片段。' : 'Give your AI a photo, PDF, recording, or YouTube excerpt it can read or listen to.'}</p></li>}
+          <p>{zh ? `「把這張歌譜照片轉成可編輯的和弦譜草稿，存到${destination}。」` : `“Turn this photo into an editable chord chart for ${destination}.”`}</p>
+          <p className="ai-usage-note">{zh ? '把照片、PDF 或錄音交給能讀取它的 AI，也可使用它能分析的 YouTube 片段。' : 'Give your AI a photo, PDF, recording, or YouTube excerpt it can read or listen to.'}</p>
+          <p className="ai-usage-note">{hasDefaultChartLibrary
+            ? (zh ? '未指定歌曲庫時，草稿會送到你唯一可匯入的個人歌曲庫。' : 'If you omit the destination, the draft goes to your only personal library that accepts imports.')
+            : (zh ? '請在指令中指定要匯入的歌曲庫。' : 'Name the library you want to import into.')}</p></li>}
       </ul>}
       {libraries.length > 0 && <p className="ai-usage-note">{zh ? '連線時勾選需要的權限。打開 AI 給你的連結，在 ChordMaster 核對曲庫與變更，確認後儲存。' : 'Allow the permissions you need when you connect. Open the link from your AI, check the destination, then review and confirm the changes in ChordMaster.'}</p>}
     </section>

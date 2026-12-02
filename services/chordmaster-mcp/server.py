@@ -29,6 +29,7 @@ SUMMARY = "kind,id,title,original_key,performance_key,key_mode,bpm,time_signatur
 LIBRARY_FIELDS = "library_id,library_name,library_kind"
 LIST = f"id,name,project,project_id,archived,updated_at,{LIBRARY_FIELDS}"
 PROJECT_FIELDS = f"id,name,archived,updated_at,{LIBRARY_FIELDS}"
+OVERVIEW_FIELDS = f"kind,id,name,archived,{LIBRARY_FIELDS},project_id,project_name,project_archived,project_state"
 
 
 def pattern(query):
@@ -42,10 +43,14 @@ def pattern(query):
 def build_server(auth, backend, public_key, app_base_url):
     review_base = app_url(app_base_url)
     mcp = FastMCP("ChordMaster · 歌單與歌譜", auth=auth, mask_error_details=True, instructions=(
+        "遇到『我目前有哪些專案？』這類全覽，先用 list_workspace_overview，直到 next_offset 為 null，再依曲庫、專案和未分類歌單整理。"
+        "若特會已建為專案，依實際歸屬在該專案下列出場次歌單。保留原名，依 ID 合併跨頁的曲庫與專案，每份歌單只列一次。"
+        "已封存專案下仍使用的歌單另列。無法查看專案歸屬的共享歌單也另列。"
         "先在 list_libraries 找出使用者指定的個人或團隊曲庫，再用曲庫的 id 作為 library_id 搜尋專案、歌單或原曲。"
         "列出專案或歌單時，依 library_kind 和 library_id 分組，標出個人或團隊與實際曲庫名稱。"
         "同名曲庫顯示各自的 ID；沒有可見曲庫時另列「共享給我（曲庫未公開）」，不要猜測歸屬。"
-        "若同名或目的曲庫不明，列出可辨識的選項並請使用者選擇。編輯既有歌單或專案時附上已確認的 library_id。"
+        "若同名或目的曲庫不明，列出可辨識的選項並請使用者選擇。匯入歌譜未指定曲庫時由工具解析個人目的地。"
+        "編輯既有歌單或專案時附上已確認的 library_id。"
         "請從選定的歌單取得指定那次出現的 entry。performance_key 是演出調。"
         "每筆草稿或變更都由本人開啟 review_url 確認，pending 表示待確認。"
     ))
@@ -102,9 +107,41 @@ def build_server(auth, backend, public_key, app_base_url):
             raise ToolError("這個目標不屬於指定的可查看曲庫。請用 library_id 重新查找正確的目標。")
 
     @mcp.tool(annotations=READ)
+    async def list_workspace_overview(library_id: Identifier | None = None, include_archived: bool = False,
+                                      offset: Offset = 0, limit: Limit = 50) -> dict:
+        """回答『我目前有哪些專案？』，按可查看曲庫列出專案（含空專案）、專案中的歌單和未分類歌單。依 next_offset 翻頁直到 null，跨頁以 ID 合併同一專案。已封存專案下的使用中歌單及專案無法查看的歌單會分開回傳。"""
+        filters = {} if include_archived else {"archived": "eq.false"}
+        if library_id is not None:
+            filters["library_id"] = f"eq.{library_id}"
+        result = await page("mcp_workspace_overview", OVERVIEW_FIELDS, offset, limit,
+                            order="library_kind,library_name,library_id,project_name,project_id,kind,updated_at.desc,id",
+                            **filters)
+        libraries = {}
+        projects = {}
+        for row in result["items"]:
+            group = libraries.setdefault(row["library_id"], {
+                "library_id": row["library_id"], "library_name": row["library_name"], "library_kind": row["library_kind"],
+            })
+            resource = {"id": row["id"], "name": row["name"], "archived": row["archived"]}
+            if row["project_state"] == "assigned":
+                key = (row["library_id"], row["project_id"])
+                if key not in projects:
+                    project = {"id": row["project_id"], "name": row["project_name"],
+                               "archived": row["project_archived"], "setlists": []}
+                    projects[key] = project
+                    bucket = "archived_projects" if project["archived"] else "projects"
+                    group.setdefault(bucket, []).append(project)
+                if row["kind"] == "setlist":
+                    projects[key]["setlists"].append(resource)
+            else:
+                bucket = "unassigned_setlists" if row["project_state"] == "unassigned" else "setlists_with_hidden_project"
+                group.setdefault(bucket, []).append(resource)
+        return {"libraries": list(libraries.values()), "next_offset": result["next_offset"]}
+
+    @mcp.tool(annotations=READ)
     async def list_projects(query: Query = "", include_archived: bool = False, library_id: Identifier | None = None,
                             offset: Offset = 0, limit: Limit = 20) -> dict:
-        """列出可查看的專案。回答時分成「個人歌曲庫」及各個「團隊歌曲庫」，列出庫名和專案名。已知曲庫可傳 library_id 篩選。"""
+        """依名稱或曲庫搜尋可查看的專案。要同時查看各專案的場次與未分類歌單，請用 list_workspace_overview。"""
         filters = {} if include_archived else {"archived": "eq.false"}
         if query.strip():
             filters["name"] = pattern(query)
@@ -177,11 +214,32 @@ def build_server(auth, backend, public_key, app_base_url):
         return import_format()
 
     @mcp.tool(annotations=PROPOSE, auth=require_scopes(SCORE))
-    async def submit_score_draft(request_id: UUID, library_id: Identifier, format_version: Literal[1],
-                                 score: Score, questions: Annotated[list[Note], Field(max_length=64)] | None = None,
-                                 source: ScoreSource | None = None) -> dict:
-        """提交一首從紙本、錄音或可分析的 YouTube 片段轉出的譜面草稿。先用 list_libraries 找到使用者指定且 can_import_score 為真的曲庫。目的不明時請使用者選擇。疑問附頁碼或時間碼，請本人開啟 review_url 確認。"""
-        payload = {"library_id": library_id, "score": score.payload(), "questions": questions or []}
+    async def submit_score_draft(request_id: UUID, format_version: Literal[1], score: Score,
+                                 library_id: Identifier | None = None,
+                                 questions: Annotated[list[Note], Field(max_length=64)] | None = None,
+                                 source: ScoreSource | None = None, library_name: Identifier | None = None) -> dict:
+        """提交讀得到的歌譜照片、PDF、錄音或可分析的 YouTube 片段轉出的單首草稿。
+
+        未指定曲庫時使用唯一可匯入的個人曲庫。使用者指定個人或團隊目的地時，傳曲庫的確切 library_name 或從 list_libraries 找到的 library_id。
+        同名或未能選定目的地時，請使用者明確選擇。疑問附頁碼或時間碼，由本人開啟 review_url 確認。
+        """
+        targets = await rpc("mcp_list_targets")
+        if not isinstance(targets, dict) or not isinstance(targets.get("libraries"), list):
+            raise ToolError("目前無法確認可匯入的歌曲庫，請重試。")
+        libraries = [item for item in targets["libraries"] if isinstance(item, dict)
+                     and isinstance(item.get("id"), str) and item["id"] and item.get("kind") in ("personal", "team")]
+        if library_id is None and library_name is None:
+            matches = [item for item in libraries if item["kind"] == "personal" and item.get("can_import_score") is True]
+            if len(matches) != 1:
+                raise ToolError("找不到唯一可匯入的個人歌曲庫。請用 list_libraries 查看選項，讓使用者選擇後指定 library_id。")
+        else:
+            matches = [item for item in libraries if (library_id is None or item["id"] == library_id)
+                       and (library_name is None or item.get("name") == library_name)]
+            if len(matches) > 1:
+                raise ToolError("多個歌曲庫符合指定名稱。請用 list_libraries 核對並指定 library_id。")
+            if not matches or matches[0].get("can_import_score") is not True:
+                raise ToolError("找不到指定的可匯入歌曲庫。請用 list_libraries 核對名稱、library_id 和匯入權限。")
+        payload = {"library_id": matches[0]["id"], "score": score.payload(), "questions": questions or []}
         if source is not None:
             payload["source"] = source.payload()
         return await propose("import_score", payload, request_id)

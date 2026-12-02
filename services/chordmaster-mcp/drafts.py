@@ -169,7 +169,7 @@ def import_format():
             "youtube": YouTubeSource(kind="youtube", youtube_video_id="A1B2C3D4E5F", start_seconds=92).payload(),
         },
         "instructions": [
-            "用 list_libraries 找 can_import_score=true 的目的地，請使用者指定個人曲庫或團隊曲庫。每次提交一首。",
+            "每次提交一首。使用者未指定曲庫時，略過 library_id 和 library_name，由工具選擇唯一可匯入的個人曲庫。指定曲庫時傳確切名稱，或用 list_libraries 核對 can_import_score 與 ID。同名時請使用者選定 ID。",
             "PDF／照片逐頁轉錄。音訊或 YouTube 只使用實際能聽取的錄音或已取得的來源內容；不確定的和弦、落拍與歌詞留空。",
             "如果無法讀取附件或聽取影片，請說明並請使用者提供可讀的照片、PDF、授權音檔或已有的歌詞／和弦資料。僅有影片網址時，不能據此提交一份轉譜草稿。",
             "可在 source 指定同一場錄音的歌曲起訖（從原錄音開頭算起的整數秒）。YouTube 只傳 11 字元影片 ID，確認匯入後會保留為歌曲參考。",

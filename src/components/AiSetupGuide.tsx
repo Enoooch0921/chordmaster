@@ -54,6 +54,12 @@ export default function AiSetupGuide({ zh }: { zh: boolean }) {
           <code dir="ltr">{proposalLogin}</code>
         </details>
       </>}
+      <details><summary>{zh ? '怎麼把紙本歌譜存進歌曲庫？' : 'How do I add a printed chart to my library?'}</summary>
+        <p>{zh ? '把清楚的譜面照片或 PDF 附在 AI 對話，說「請把這份譜整理成 ChordMaster 草稿」。預設目的地是你自己的個人歌曲庫。要放到團隊時，在同一則訊息寫明團隊名稱。' :
+          'Attach a clear photo or PDF in your AI chat and ask it to prepare a ChordMaster chart draft. Your personal library is the default. To use a team library, name the team in the same message.'}</p>
+        <p>{zh ? '使用已授權提交轉譜草稿的連線。打開 AI 回傳的審閱連結，核對目的曲庫、段落與和弦，再按新增。' :
+          'Use a connection with permission to submit chart drafts. Open the review link, check the destination, sections and chords, then add the song.'}</p>
+      </details>
     </div>
   </section>;
 }

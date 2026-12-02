@@ -51,4 +51,36 @@ reset role;
 delete from public.user_project_memberships where project_id='proj';
 set local role authenticated;
 select pg_temp.expect(not exists(select from public.mcp_songs) and not exists(select from public.mcp_setlists),'revoked access takes effect immediately');
+
+select pg_temp.expect(not has_table_privilege('anon','public.mcp_workspace_overview','select'), 'workspace overview denies anonymous reads');
+select pg_temp.expect(not has_table_privilege('authenticated','public.mcp_workspace_overview','update'), 'workspace overview is read-only');
+select pg_temp.expect(not exists(select from public.mcp_workspace_overview), 'workspace overview follows revocation');
+reset role;
+select set_config('request.jwt.claim.sub','11000000-0000-4000-8000-000000000001',true);
+insert into public.projects(id,library_id,name,created_by,updated_by)
+select id,'lib',name,'11000000-0000-4000-8000-000000000001','11000000-0000-4000-8000-000000000001'
+from (values ('previous','Previous Conference'),('future','Future Conference')) as v(id,name);
+insert into public.setlists(id,library_id,name,display_mode,project_id,archived,created_by,updated_by)
+select id,'lib',name,'chord-fixed-key',project,archived,'11000000-0000-4000-8000-000000000001','11000000-0000-4000-8000-000000000001'
+from (values ('previous-session','Still Used','previous',false),('older-session','Unused','proj',true)) as v(id,name,project,archived);
+update public.projects set archived=true where id='previous';
+insert into public.user_setlist_memberships(user_id,setlist_id) values
+ ('11000000-0000-4000-8000-000000000002','one'),
+ ('11000000-0000-4000-8000-000000000002','private');
+set local role authenticated;
+select set_config('request.jwt.claim.sub','11000000-0000-4000-8000-000000000002',true);
+select pg_temp.expect((select count(*)=2 from public.mcp_workspace_overview),'direct guest reads only the two explicitly shared setlists');
+select pg_temp.expect((select project_state='unavailable' and project_id is null and project_name is null
+  and project_archived is null and library_id is null and library_name is null and library_kind is null
+  from public.mcp_workspace_overview where id='one'), 'direct guest cannot identify inaccessible project or library');
+select pg_temp.expect((select project_state='unassigned' and project_id is null and library_id is null
+  from public.mcp_workspace_overview where id='private'), 'direct guest can distinguish truly unassigned setlist');
+select set_config('request.jwt.claim.sub','11000000-0000-4000-8000-000000000003',true);
+select pg_temp.expect((select count(*)=8 from public.mcp_workspace_overview where library_id='lib'), 'one row per project or setlist in caller-visible library');
+select pg_temp.expect((select kind='project' and not archived and project_name='Future Conference'
+  from public.mcp_workspace_overview where id='future'), 'active project without a setlist is present');
+select pg_temp.expect((select not archived and project_archived and project_name='Previous Conference'
+  from public.mcp_workspace_overview where id='previous-session'), 'active setlist keeps its archived parent');
+select pg_temp.expect((select archived and not project_archived from public.mcp_workspace_overview where id='older-session'),
+  'archived setlist keeps its status under an active parent');
 rollback;
