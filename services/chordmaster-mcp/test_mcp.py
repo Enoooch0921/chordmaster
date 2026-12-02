@@ -119,7 +119,10 @@ class ConnectionTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(request.method, "GET")
             filters = request.url.params
             self.read_rows.append(filters)
-            result = [item for item in self.catalog[path]
+            catalog = self.catalog[path]
+            if catalog is None:
+                return httpx.Response(503, json={"message": "Temporarily unavailable"})
+            result = [item for item in catalog
                 if all(field not in filters or filters[field] == f"eq.{item[field]}" for field in ("id", "library_id"))
                 and (filters.get("archived") != "eq.false" or not item.get("archived"))]
             offset = int(filters.get("offset", 0))
@@ -494,6 +497,16 @@ class ConnectionTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("projects", personal_group)
         active, empty = team_group["projects"]
         self.assertEqual([item["name"] for item in active["setlists"]], ["聚會一", "聚會三、四、五"])
+        self.assertIn("    • 聚會三、四、五", complete["reply_lines"])
+        self.assertIn("  未分類歌單", complete["reply_lines"])
+        self.assertIn("  已封存專案下的使用中歌單", complete["reply_lines"])
+        self.assertIn("  共享歌單（無法查看所屬專案）", complete["reply_lines"])
+        self.assertIn("即使使用者未特別提到歌單", complete["reply_guidance"])
+        self.assertEqual(complete["counts"], {"scope": "complete", "active_project_count": 2,
+            "active_setlists": {"setlists_in_active_projects": 2, "archived_project_setlists": 1,
+                                "unassigned": 2, "with_hidden_project": 1, "total": 6},
+            "archived_setlist_count": 0, "setlist_total": 6})
+        self.assertIn("共 2 個使用中專案、6 份使用中歌單。", complete["reply_lines"][-1])
         self.assertEqual(empty["setlists"], [])
         self.assertEqual(team_group["archived_projects"][0]["setlists"][0]["id"], "retained")
         self.assertNotIn("unassigned_setlists", team_group)
@@ -507,6 +520,11 @@ class ConnectionTest(unittest.IsolatedAsyncioTestCase):
         third = await overview(library_id="team", limit=2, offset=second["next_offset"])
         self.assertEqual(len(self.read_rows), 4)
         self.assertEqual([first["next_offset"], second["next_offset"], third["next_offset"]], [2, 4, None])
+        self.assertIn("overview_offset=2", first["reply_guidance"])
+        self.assertTrue(all(page["counts"]["scope"] == "page" for page in (first, second, third)))
+        self.assertEqual(sum(page["counts"]["active_project_count"] for page in (first, second, third)), 2)
+        self.assertEqual(sum(page["counts"]["active_setlists"]["total"] for page in (first, second, third)), 3)
+        self.assertNotIn("共", first["reply_lines"][-1])
         self.assertTrue(all(page["libraries"][0]["library_id"] == "team" for page in (first, second, third)))
         first_project = first["libraries"][0]["projects"][0]
         second_project = second["libraries"][0]["projects"][0]
@@ -520,6 +538,71 @@ class ConnectionTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(older["id"], "old-session")
         self.assertTrue(older["archived"])
         self.assertNotIn("archived", self.read_rows[-1])
+        self.assertEqual(all_statuses["counts"]["active_setlists"]["total"], 3)
+        self.assertEqual(all_statuses["counts"]["archived_setlist_count"], 1)
+        self.assertEqual(all_statuses["counts"]["setlist_total"], 4)
+        self.assertEqual(all_statuses["reply_lines"][-1], "另有 1 份已封存歌單。")
+
+    @running_server
+    async def test_general_project_list_includes_overview_with_independent_pagination(self):
+        token = (await self.grant(SCOPES))["access_token"]
+        personal = {"library_id": "personal", "library_name": "我的曲庫", "library_kind": "personal"}
+        team = {"library_id": "team", "library_name": "第一團隊", "library_kind": "team"}
+        conference = {"project_id": "project", "project_name": "主日專案", "project_archived": False, "project_state": "assigned"}
+        unassigned = {"project_id": None, "project_name": None, "project_archived": None, "project_state": "unassigned"}
+        overview_path = "/rest/v1/mcp_workspace_overview"
+        self.catalog[overview_path] = [
+            {**personal, **unassigned, "kind": "setlist", "id": "personal-list", "name": "我的獨立歌單", "archived": False},
+            {**team, **conference, "kind": "project", "id": "project", "name": "主日專案", "archived": False},
+            {**team, **conference, "kind": "setlist", "id": "archived", "name": "舊場次", "archived": True},
+            *({**team, **conference, "kind": "setlist", "id": f"list-{index}", "name": f"場次 {index}", "archived": False}
+              for index in range(51)),
+        ]
+
+        async def list_projects(**arguments):
+            response = await self.call("list_projects", arguments, token)
+            return response.json()["result"]["structuredContent"]
+
+        first = await list_projects(limit=1)
+        self.assertEqual([item["id"] for item in first["items"]], ["project"])
+        self.assertEqual(first["next_offset"], 1)
+        self.assertEqual(first["overview"]["next_offset"], 50)
+        self.assertEqual(first["overview"]["counts"]["scope"], "page")
+        self.assertEqual(first["overview"]["counts"]["active_setlists"]["total"], 49)
+        self.assertIn("個人歌曲庫｜我的曲庫", first["overview"]["reply_lines"])
+        self.assertIn("    • 我的獨立歌單", first["overview"]["reply_lines"])
+        self.assertIn("    • 場次 0", first["overview"]["reply_lines"])
+        self.assertNotIn("    • 舊場次（已封存）", first["overview"]["reply_lines"])
+
+        scoped = await list_projects(library_id="team", offset=1, limit=1, overview_offset=50)
+        self.assertEqual(scoped["items"], [])
+        self.assertIsNone(scoped["next_offset"])
+        self.assertIsNone(scoped["overview"]["next_offset"])
+        self.assertEqual(scoped["overview"]["reply_lines"], ["團隊歌曲庫｜第一團隊", "  主日專案", "    • 場次 49", "    • 場次 50"])
+        self.assertEqual(scoped["overview"]["counts"]["scope"], "page")
+        self.assertEqual(scoped["overview"]["counts"]["active_setlists"]["total"], 2)
+        self.assertTrue(all(row["library_id"] == "eq.team" for row in self.read_rows[-2:]))
+        self.assertEqual({row["offset"]: row["limit"] for row in self.read_rows[-2:]}, {"1": "2", "50": "51"})
+
+        archived = await list_projects(include_archived=True, library_id="team")
+        self.assertIn("    • 舊場次（已封存）", archived["overview"]["reply_lines"])
+        self.assertTrue(all("archived" not in row for row in self.read_rows[-2:]))
+        total_requests = len(self.read_rows)
+        filtered = await list_projects(query="主日", library_id="team")
+        self.assertEqual(len(self.read_rows), total_requests+1)
+        self.assertEqual(set(filtered), {"items", "next_offset"})
+
+        self.catalog[overview_path] = self.catalog[overview_path][:5]
+        combined = await list_projects()
+        self.assertEqual(combined["overview"]["counts"]["scope"], "complete")
+        self.assertEqual(combined["overview"]["counts"]["active_setlists"]["total"], 3)
+        self.assertIn("使用中專案下 2 份、未分類 1 份", combined["overview"]["reply_lines"][-1])
+
+        self.catalog[overview_path] = None
+        partial = await list_projects(library_id="team")
+        self.assertEqual([item["id"] for item in partial["items"]], ["project"])
+        self.assertIsNone(partial["overview"])
+        self.assertIn("場次與未分類歌單暫時無法讀取", partial["reply_guidance"])
 
     @running_server
     async def test_edit_preserves_exact_library_assertion_and_rejects_mismatches(self):

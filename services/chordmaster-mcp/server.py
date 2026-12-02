@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import json
 import os
@@ -30,6 +31,7 @@ LIBRARY_FIELDS = "library_id,library_name,library_kind"
 LIST = f"id,name,project,project_id,archived,updated_at,{LIBRARY_FIELDS}"
 PROJECT_FIELDS = f"id,name,archived,updated_at,{LIBRARY_FIELDS}"
 OVERVIEW_FIELDS = f"kind,id,name,archived,{LIBRARY_FIELDS},project_id,project_name,project_archived,project_state"
+OVERVIEW_PAGE_SIZE = 50
 
 
 def pattern(query):
@@ -40,10 +42,62 @@ def pattern(query):
     return f"ilike.%{term}%"
 
 
+def workspace_reply_lines(libraries, include_archived):
+    lines = []
+    library_labels = {"personal": "個人歌曲庫", "team": "團隊歌曲庫"}
+    archived_project_label = "已封存專案" if include_archived else "已封存專案下的使用中歌單"
+    for library in libraries:
+        if library["library_name"] is None:
+            lines.append("共享給我（曲庫未公開）")
+        else:
+            label = library_labels.get(library["library_kind"], "歌曲庫")
+            lines.append(f"{label}｜{library['library_name']}")
+        for project in library.get("projects", []):
+            lines.append(f"  {project['name']}")
+            for setlist in project["setlists"]:
+                archived = "（已封存）" if setlist["archived"] else ""
+                lines.append(f"    • {setlist['name']}{archived}")
+        if library.get("archived_projects"):
+            lines.append(f"  {archived_project_label}")
+            for project in library["archived_projects"]:
+                lines.append(f"    {project['name']}")
+                for setlist in project["setlists"]:
+                    archived = "（已封存）" if setlist["archived"] else ""
+                    lines.append(f"      • {setlist['name']}{archived}")
+        for bucket, label in (("unassigned_setlists", "未分類歌單"),
+                              ("setlists_with_hidden_project", "共享歌單（無法查看所屬專案）")):
+            if library.get(bucket):
+                lines.append(f"  {label}")
+                for setlist in library[bucket]:
+                    archived = "（已封存）" if setlist["archived"] else ""
+                    lines.append(f"    • {setlist['name']}{archived}")
+    return lines
+
+
+def workspace_counts(items, complete):
+    setlists = [row for row in items if row["kind"] == "setlist"]
+    active = [row for row in setlists if not row["archived"]]
+    assigned = [row for row in active if row["project_state"] == "assigned"]
+    return {
+        "scope": "complete" if complete else "page",
+        "active_project_count": sum(row["kind"] == "project" and not row["archived"] for row in items),
+        "active_setlists": {
+            "setlists_in_active_projects": sum(not row["project_archived"] for row in assigned),
+            "archived_project_setlists": sum(bool(row["project_archived"]) for row in assigned),
+            "unassigned": sum(row["project_state"] == "unassigned" for row in active),
+            "with_hidden_project": sum(row["project_state"] == "unavailable" for row in active),
+            "total": len(active),
+        },
+        "archived_setlist_count": len(setlists) - len(active),
+        "setlist_total": len(setlists),
+    }
+
+
 def build_server(auth, backend, public_key, app_base_url):
     review_base = app_url(app_base_url)
     mcp = FastMCP("ChordMaster · 歌單與歌譜", auth=auth, mask_error_details=True, instructions=(
         "遇到『我目前有哪些專案？』這類全覽，先用 list_workspace_overview，直到 next_offset 為 null，再依曲庫、專案和未分類歌單整理。"
+        "若用了 list_projects，採用回傳的 overview。即使問題只提到專案，也要列出每個專案中的歌單和所有未分類歌單。"
         "若特會已建為專案，依實際歸屬在該專案下列出場次歌單。保留原名，依 ID 合併跨頁的曲庫與專案，每份歌單只列一次。"
         "已封存專案下仍使用的歌單另列。無法查看專案歸屬的共享歌單也另列。"
         "先在 list_libraries 找出使用者指定的個人或團隊曲庫，再用曲庫的 id 作為 library_id 搜尋專案、歌單或原曲。"
@@ -106,10 +160,7 @@ def build_server(auth, backend, public_key, app_base_url):
         if not target or target[0].get("library_id") != library_id:
             raise ToolError("這個目標不屬於指定的可查看曲庫。請用 library_id 重新查找正確的目標。")
 
-    @mcp.tool(annotations=READ)
-    async def list_workspace_overview(library_id: Identifier | None = None, include_archived: bool = False,
-                                      offset: Offset = 0, limit: Limit = 50) -> dict:
-        """回答『我目前有哪些專案？』，按可查看曲庫列出專案（含空專案）、專案中的歌單和未分類歌單。依 next_offset 翻頁直到 null，跨頁以 ID 合併同一專案。已封存專案下的使用中歌單及專案無法查看的歌單會分開回傳。"""
+    async def workspace_overview(library_id, include_archived, offset, limit):
         filters = {} if include_archived else {"archived": "eq.false"}
         if library_id is not None:
             filters["library_id"] = f"eq.{library_id}"
@@ -136,18 +187,63 @@ def build_server(auth, backend, public_key, app_base_url):
             else:
                 bucket = "unassigned_setlists" if row["project_state"] == "unassigned" else "setlists_with_hidden_project"
                 group.setdefault(bucket, []).append(resource)
-        return {"libraries": list(libraries.values()), "next_offset": result["next_offset"]}
+        groups = list(libraries.values())
+        next_offset = result["next_offset"]
+        complete = offset == 0 and next_offset is None
+        counts = workspace_counts(result["items"], complete)
+        reply_lines = workspace_reply_lines(groups, include_archived)
+        reply_guidance = "一般專案查詢請按曲庫列出所有專案、專案內每份歌單和未分類歌單，即使使用者未特別提到歌單。依 reply_lines 呈現，保留名稱與歸屬。"
+        if complete:
+            active = counts["active_setlists"]
+            reply_lines.append(
+                f"共 {counts['active_project_count']} 個使用中專案、{active['total']} 份使用中歌單。"
+                f"使用中專案下 {active['setlists_in_active_projects']} 份、未分類 {active['unassigned']} 份、"
+                f"已封存專案下 {active['archived_project_setlists']} 份、所屬專案無法查看 {active['with_hidden_project']} 份。"
+            )
+            if include_archived and counts["archived_setlist_count"]:
+                reply_lines.append(f"另有 {counts['archived_setlist_count']} 份已封存歌單。")
+            reply_guidance += "直接引用 reply_lines 的合計數字。"
+        else:
+            reply_guidance += "counts 只計本頁。讀完所有頁後，按欄位加總各頁 counts；已封存歌單另計。"
+        if next_offset is not None:
+            reply_guidance += (
+                f"用原曲庫和封存選項繼續呼叫 list_workspace_overview，offset={next_offset}。"
+                f"若只能用 list_projects，傳 overview_offset={next_offset} 續讀總覽。"
+                "讀到 next_offset 為 null，再以曲庫和專案 ID 合併跨頁內容。"
+            )
+        return {"libraries": groups, "next_offset": next_offset, "counts": counts,
+                "reply_guidance": reply_guidance, "reply_lines": reply_lines}
+
+    @mcp.tool(annotations=READ)
+    async def list_workspace_overview(library_id: Identifier | None = None, include_archived: bool = False,
+                                      offset: Offset = 0, limit: Limit = OVERVIEW_PAGE_SIZE) -> dict:
+        """回答『我目前有哪些專案？』或列出某曲庫的專案時，優先使用此工具。即使使用者只問專案，仍須依 reply_lines 顯示各專案的完整場次歌單和未分類歌單。依 next_offset 翻到 null，讀完再按 ID 合併。預設列使用中歌單，保留空專案，並另列已封存專案下的使用中歌單及無法查看專案歸屬的共享歌單。"""
+        return await workspace_overview(library_id, include_archived, offset, limit)
+
+    async def overview_for_project_list(library_id, include_archived, offset):
+        try:
+            return await workspace_overview(library_id, include_archived, offset, OVERVIEW_PAGE_SIZE)
+        except ToolError:
+            return None
 
     @mcp.tool(annotations=READ)
     async def list_projects(query: Query = "", include_archived: bool = False, library_id: Identifier | None = None,
-                            offset: Offset = 0, limit: Limit = 20) -> dict:
-        """依名稱或曲庫搜尋可查看的專案。要同時查看各專案的場次與未分類歌單，請用 list_workspace_overview。"""
+                            offset: Offset = 0, limit: Limit = 20, overview_offset: Offset = 0) -> dict:
+        """依名稱或曲庫搜尋可查看的專案。一般專案總覽優先用 list_workspace_overview；query 留空時本工具也會回傳 overview。回答時採用 overview.reply_lines，務必包含專案內的所有歌單和未分類歌單，即使問題只問專案。overview.next_offset 用 overview_offset 續讀，與專案清單的 offset 分開。"""
         filters = {} if include_archived else {"archived": "eq.false"}
-        if query.strip():
+        searching = bool(query.strip())
+        if searching:
             filters["name"] = pattern(query)
         if library_id:
             filters["library_id"] = f"eq.{library_id}"
-        return await page("mcp_projects", PROJECT_FIELDS, offset, limit, order="updated_at.desc,id", **filters)
+        projects = page("mcp_projects", PROJECT_FIELDS, offset, limit, order="updated_at.desc,id", **filters)
+        if searching:
+            return await projects
+        result, overview = await asyncio.gather(projects, overview_for_project_list(library_id, include_archived, overview_offset))
+        if overview is None:
+            return {**result, "overview": None,
+                    "reply_guidance": "場次與未分類歌單暫時無法讀取。請重試 list_workspace_overview，並說明是否取得完整資料。"}
+        return {**result, "overview": overview}
 
     @mcp.tool(annotations=READ)
     async def list_setlists(query: Query = "", project: Query = "", include_archived: bool = False,
