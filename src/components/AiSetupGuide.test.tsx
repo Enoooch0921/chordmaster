@@ -68,10 +68,10 @@ it('moves keyboard selection and focus together and preserves the choice when ch
   const other = screen.getByRole('radio', { name: '其他 AI' });
   expect(other).toBeChecked();
   expect(other).toHaveFocus();
-  await user.keyboard('{ArrowRight}');
-  const claude = screen.getByRole('radio', { name: 'Claude' });
-  expect(claude).toHaveFocus();
-  expect(claude).toBeChecked();
+  await user.keyboard('{ArrowLeft}');
+  const codex = screen.getByRole('radio', { name: 'Codex' });
+  expect(codex).toHaveFocus();
+  expect(codex).toBeChecked();
   expect(document.documentElement).toHaveAttribute('data-ui-input', 'keyboard');
 });
 
