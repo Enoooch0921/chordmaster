@@ -67,6 +67,20 @@ describe('local workspace snapshots', () => {
     expect(loadLocalWorkspaceSnapshot().songs[0].sections[0].bars[0]).toMatchObject({ doubleBar: true, finalBar: false });
   });
 
+  it('round-trips a shared measure width and normalizes an invalid stored flag', () => {
+    const song = makeSong('shared-width', 'Shared width');
+    const bars = song.sections[0].bars;
+    bars.push({ chords: ['F'] }, { chords: ['G'] }, { chords: ['Dm'] }, { chords: ['A/B'], sharePreviousBarWidth: true });
+    const invalid = JSON.parse(JSON.stringify(song));
+    invalid.sections[0].bars[4].sharePreviousBarWidth = 'true';
+
+    expect(normalizeStoredSong(invalid, 0).sections[0].bars[4].sharePreviousBarWidth).toBeUndefined();
+    persistLocalWorkspaceSnapshot([song], [], []);
+    const restored = loadLocalWorkspaceSnapshot().songs[0].sections[0].bars;
+    expect(restored.map(bar => bar.sharePreviousBarWidth)).toEqual([undefined, undefined, undefined, undefined, true]);
+    expect(restored[4].chords).toEqual(['A/B']);
+  });
+
   it('keeps a manual single boundary distinct from legacy false flags after reloading', () => {
     const manual = makeSong('manual-single', 'Manual single');
     manual.sections[0].bars[0].singleBar = true;

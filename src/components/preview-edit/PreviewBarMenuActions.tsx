@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowLeft, ChevronRight, ClipboardPaste, Copy, Eraser, Hash, ListEnd, ListStart, Minus, Plus, Trash2 } from 'lucide-react';
+import { ArrowLeft, ChevronRight, ClipboardPaste, Columns2, Copy, Eraser, Hash, ListEnd, ListStart, Minus, Plus, Trash2 } from 'lucide-react';
 import type { AppLanguage } from '../../types';
 import { PreviewPasteChoices, type NotationPasteKind } from '../PreviewPasteMenu';
 
@@ -11,6 +11,7 @@ interface Props {
   canClear: boolean;
   clipboardCount: number;
   canInsertCopiedBars: boolean;
+  barWidthSharing?: { enabled: boolean; onToggle: () => void };
   onCopy: () => void;
   onPaste: (kind: NotationPasteKind) => void;
   onPasteAt: (side: 'before' | 'after') => void;
@@ -68,6 +69,10 @@ export default function PreviewBarMenuActions(props: Props) {
       <button type="button" role="menuitem" data-menu-page="paste" aria-expanded={false} className={rowClass} disabled={!clipboardCount} onClick={() => open('paste')}><ClipboardPaste size={16} /><span>{zh ? '貼上…' : 'Paste…'}</span><ChevronRight size={14} className="ml-auto" /></button>
       <button type="button" role="menuitem" className={rowClass} onClick={props.onInsertBefore}><ListStart size={16} /><span>{zh ? '在前面插入一小節' : 'Insert bar before'}</span></button>
       {props.onInsertAfter && <button type="button" role="menuitem" className={rowClass} onClick={props.onInsertAfter}><ListEnd size={16} /><span>{zh ? '在後面插入一小節' : 'Insert bar after'}</span></button>}
+      {props.barWidthSharing && <button type="button" role="menuitem" className={rowClass} onClick={props.barWidthSharing.onToggle}>
+        <Columns2 size={16} aria-hidden="true" />
+        <span>{props.barWidthSharing.enabled ? (zh ? '取消合併排版' : 'Undo bar layout merge') : (zh ? '併入上一行' : 'Fit on previous line')}</span>
+      </button>}
       <div role="separator" className="my-1 border-t border-[var(--color-border)]" />
       <button type="button" role="menuitem" className={rowClass} disabled={!canClear} title={zh ? '移除內容與記號，保留小節位置' : 'Remove content and marks; keep the cell'} onClick={props.onClear}><Eraser size={16} /><span>{zh ? `清空${cellLabel}` : `Clear ${cellLabel}`}</span></button>
       <button type="button" role="menuitem" className={rowClass} disabled={!allClosed && !canClose} title={zh ? allClosed ? '恢復空白格，可繼續輸入' : canClose ? '顯示橫線，後方小節不移動' : '請先清空小節，再關閉' : allClosed ? 'Restore an empty cell for entry' : canClose ? 'Show a line; keep later bars in place' : 'Clear the bar before closing it'} onClick={props.onToggleClosed}>{allClosed ? <Plus size={16} /> : <Minus size={16} />}<span className="flex-1">{zh ? `${allClosed ? '重新開啟' : '關閉'}${cellLabel}` : `${allClosed ? 'Reopen' : 'Close'} ${cellLabel}`}</span>{!allClosed && !canClose && <span aria-hidden="true" className="shrink-0 text-[11px] font-normal text-[var(--color-text-muted)]">{zh ? '須先清空' : 'Clear first'}</span>}</button>

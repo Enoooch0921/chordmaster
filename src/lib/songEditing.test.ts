@@ -49,6 +49,7 @@ import {
   splitSectionAtBar,
   mergeSectionToPrevious,
   toggleEndingNumber,
+  togglePreviousBarWidth,
   updateSectionTitle,
   updateEditableBarFields
 } from './songEditing';
@@ -59,6 +60,34 @@ const makeSong = (bar: Bar, timeSignature = '4/4'): Song => ({
   currentKey: 'C',
   timeSignature,
   sections: [{ id: 'section-1', title: 'Verse', bars: [{ id: 'bar-1', ...bar }] }]
+});
+
+it('shares the last column without altering the two measures or their timing', () => {
+  const song = makeSong({ chords: ['E'] });
+  const verse = song.sections[0];
+  verse.bars.push(
+    { id: 'bar-2', chords: ['A'] }, { id: 'bar-3', chords: ['B'] },
+    { id: 'bar-4', chords: ['Cm'], rhythm: 'q q q q' },
+    { id: 'bar-5', chords: ['A/B'], timeSignature: '2/4', partialMeasure: true, chordSubdivisions: [{ beat: 1, offset: .5, chord: 'B' }] }
+  );
+  song.sections.push({ id: 'chorus', title: 'Chorus', bars: [{ id: 'bar-6', chords: ['E'] }] });
+  const target = { sectionId: 'section-1', barId: 'bar-5' };
+  expect(togglePreviousBarWidth(song, { ...target, barId: 'bar-4' })).toBe(song);
+  expect(togglePreviousBarWidth(song, { sectionId: 'chorus', barId: 'bar-6' })).toBe(song);
+
+  const shared = togglePreviousBarWidth(song, target);
+  expect(shared.sections[0].bars[4]).toEqual({ ...verse.bars[4], sharePreviousBarWidth: true });
+  expect(shared.sections[0].bars[3]).toBe(verse.bars[3]);
+  expect(shared.sections[1]).toBe(song.sections[1]);
+  expect(getSongTimeSignatureStates(shared)).toEqual(getSongTimeSignatureStates(song));
+  expect(togglePreviousBarWidth(shared, target)).toEqual(song);
+
+  const shortened = deleteBar(shared, { ...target, barId: 'bar-2' });
+  const dormant = shortened.sections[0].bars.find(bar => bar.id === target.barId);
+  expect(dormant?.sharePreviousBarWidth).toBe(true);
+  const restored = togglePreviousBarWidth(shortened, target);
+  expect(restored.sections[0].bars.find(bar => bar.id === target.barId)?.sharePreviousBarWidth).toBeUndefined();
+  expect(togglePreviousBarWidth(restored, target)).toBe(restored);
 });
 
 describe('chord beat slots', () => {

@@ -252,6 +252,25 @@ it('deletes a selected range as one undoable action from the context menu', asyn
   await waitFor(() => expect([bar(1), bar(2), bar(3)].every(Boolean)).toBe(true));
 }, 15000);
 
+it('fits the fifth bar on the previous line and advances to the next section', async () => {
+  const sections = fixture.songs[0].sections;
+  sections.push({ id: 'chorus', title: 'Chorus', bars: sections[0].bars.splice(5) });
+  await start();
+  const row = (index: number) => bar(index).closest('[data-rhythm-measure-row]');
+  const chord = (index: number) => bar(index).querySelector('[data-chord-root]');
+  expect(row(4)).not.toBe(row(3));
+  fireEvent.contextMenu(bar(4), { clientX: 150, clientY: 150 });
+  fireEvent.click(screen.getByRole('menuitem', { name: '併入上一行' }));
+  expect(row(4)).toBe(row(3));
+  expect(row(5)).not.toBe(row(4));
+  expect(chord(4)).toHaveTextContent('C');
+
+  fireEvent.click(bar(4).querySelector('[data-move-chord="C"]')!);
+  fireEvent.keyDown(screen.getByRole('textbox', { name: '和弦直接輸入' }), { key: 'Enter' });
+  expect(bar(5)).toHaveAttribute('data-preview-active-bar');
+  expect(row(4)).toBe(row(3));
+}, 15000);
+
 it('opens paste choices before modifying data, supports Escape, and reuses the full copy for different lanes', async () => {
   await start();
   fireEvent.click(bar(0), { metaKey: true });

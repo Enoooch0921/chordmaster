@@ -95,6 +95,12 @@ const localizedMeta: Record<AppLanguage, {
       {
         version: APP_VERSION,
         date: '2026-12-03',
+        title: 'Fit a fifth bar on the previous line',
+        bullets: ['Open Bar actions on the fifth bar and choose Fit on previous line. The fourth and fifth bars share the last slot and can be separated again.']
+      },
+      {
+        version: '0.12.94',
+        date: '2026-12-03',
         title: 'Fix typing chord accidentals',
         bullets: ['Enter chords such as 6b and F#m7b5 one key at a time. A flat sign stays with the chord being edited.']
       },
@@ -1621,6 +1627,12 @@ const localizedMeta: Record<AppLanguage, {
     changelogEntries: [
       {
         version: APP_VERSION,
+        date: '2026-12-03',
+        title: '同一行排五個小節',
+        bullets: ['在第五小節的「小節操作」選擇「併入上一行」，第四、第五小節就會排在原本第四格的左右兩半。可隨時取消合併排版。']
+      },
+      {
+        version: '0.12.94',
         date: '2026-12-03',
         title: '修正和弦降記號輸入',
         bullets: ['可逐字輸入 6b、F#m7b5 等和弦，降記號會正確接在目前編輯的和弦。']

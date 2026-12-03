@@ -197,4 +197,38 @@ describe('Jianpu', () => {
       expect(coordinates[6]).toBeCloseTo(240 + 18 + parseFloat(destinationHead.style.left));
     } finally { width.mockRestore(); }
   });
+
+  it('lands a slur in the narrower destination voice on a scaled chart', () => {
+    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      return Number(this.closest<HTMLElement>('[data-lane-width]')?.dataset.laneWidth ?? 0);
+    });
+    const bounds = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const lane = this.closest<HTMLElement>('[data-lane-width]');
+      return DOMRect.fromRect({ x: Number(lane?.dataset.laneLeft ?? 0), width: Number(lane?.dataset.laneWidth ?? 0) / 2 });
+    });
+    try {
+      const nextNotation = '4_) 1_ 2_ | 3_ 4_ 5_';
+      const { container } = render(<>
+        <div className="sheet-bar">
+          <div data-jianpu-voice="harmony-from" data-lane-width="240" data-lane-left="100">
+            <Jianpu notation="1 | 2 | 3 | (4" timeSignature="4/4" compact
+              nextNotationForCrossBar={nextNotation} nextTimeSignatureForCrossBar="6/8" crossBarDestinationVoice="harmony-to" />
+          </div>
+        </div>
+        <div className="sheet-bar">
+          <div data-lane-width="146" data-lane-left="224"><Jianpu notation="1 2" compact /></div>
+          <div data-jianpu-voice="harmony-to" data-lane-width="112" data-lane-left="241">
+            <Jianpu notation={nextNotation} timeSignature="6/8" compact />
+          </div>
+        </div>
+      </>);
+      const destination = container.querySelector<HTMLElement>('[data-jianpu-voice="harmony-to"] [data-jianpu-onset="0"]')!;
+      const path = container.querySelector('[data-jianpu-slur="outgoing"]')!;
+      const coordinates = path.getAttribute('d')!.match(/-?\d+(?:\.\d+)?/g)!.map(Number);
+      expect(coordinates[6]).toBeCloseTo((241 - 100) * 2 + parseFloat(destination.style.left));
+    } finally {
+      bounds.mockRestore();
+      width.mockRestore();
+    }
+  });
 });

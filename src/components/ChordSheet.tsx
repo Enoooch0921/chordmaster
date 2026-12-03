@@ -11,6 +11,7 @@ import { currentKeyMode, formatKeyName } from '../utils/keyMode';
 import type { TonalMode } from '../types';
 import { hasUnmeteredChords } from '../utils/unmeteredChords';
 import { isClosedBar } from '../utils/closedBar';
+import { getScoreRows } from '../utils/scoreRows';
 import { hasDoubleBarline, lastOpenBarIndex } from '../utils/barlines';
 import { getChordPassEvents } from '../utils/chordPassVariants';
 import { getChordEvents, chordEventLabel } from '../utils/chordSubdivisions';
@@ -2020,6 +2021,7 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
     bars: Bar[];
     sIdx: number;
     startBIdx: number;
+    splitLastBar?: boolean;
     addSectionAfter?: boolean;
     closedFillerId?: string;
     hasThreeNotationRows: boolean;
@@ -2069,16 +2071,8 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
   song.sections.forEach((section, sIdx) => {
     if (!previewSectionIndexSet.has(sIdx)) return;
     const sectionBars = visibleSectionBars[sIdx] ?? section.bars;
-    const chunks: { start: number; bars: Bar[] }[] = [];
-    for (let start = 0; start < sectionBars.length;) {
-      let end = start + 1;
-      if (!hasUnmeteredChords(sectionBars[start])) {
-        while (end < sectionBars.length && end < start + 4 && !hasUnmeteredChords(sectionBars[end])) end++;
-      }
-      chunks.push({ start, bars: sectionBars.slice(start, end) });
-      start = end;
-    }
-    if (!chunks.length) chunks.push({ start: 0, bars: [] });
+    const chunks = getScoreRows(sectionBars);
+    if (!chunks.length) chunks.push({ start: 0, bars: [], splitLastBar: false });
     for (const [i, chunk] of chunks.entries()) {
       const rowBars = chunk.bars;
       const unmetered = hasUnmeteredChords(rowBars[0]);
@@ -2103,6 +2097,7 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
         bars: rowBars,
         sIdx,
         startBIdx: chunk.start,
+        splitLastBar: chunk.splitLastBar,
         unmetered,
         hasThreeNotationRows,
         hasLowerNotationRows,
@@ -2204,7 +2199,7 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
           sectionTitle: null,
           bars: [],
           sIdx: previousRow?.sIdx ?? row.sIdx,
-          startBIdx: (previousRow?.startBIdx ?? 0) + 4,
+          startBIdx: (previousRow?.startBIdx ?? 0) + (previousRow?.bars.length ?? 0),
           closedFillerId: `closed-${row.sIdx}-${row.startBIdx}`,
           hasThreeNotationRows: false,
           hasLowerNotationRows: false,
@@ -2233,6 +2228,8 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
   // Add editor controls only after music pagination, using the actual room
   // left after section-start moves and weighted notation rows. A choice row
   // must never create an otherwise empty printable page.
+  const finalMusicRow = allRows.at(-1);
+  const finalRowIsFull = Boolean(finalMusicRow?.unmetered || finalMusicRow?.splitLastBar || finalMusicRow?.bars.length === 4);
   const addChoiceRow: PreviewSheetRow = {
       kind: 'add-choice',
       sectionTitle: null,
@@ -2529,6 +2526,7 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                   </div>
                 );
               }
+              const measureColumns = row.splitLastBar ? 5 : 4;
               const sectionWrittenKey = sectionStartKeys[row.sIdx] || song.originalKey;
               const sectionCurrentKey = displayKeyStates.sectionActiveKeys[row.sIdx] ?? displayedCurrentKey;
               const sectionPlayKey = getPlayKey(sectionCurrentKey, capo);
@@ -2885,7 +2883,8 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
 
                 {/* Right Column: Bars */}
                 <div
-                  className="flex-1 grid min-h-0 grid-cols-4 w-full"
+                  className={`flex-1 grid min-h-0 w-full ${row.splitLastBar ? '' : 'grid-cols-4'}`}
+                  style={row.splitLastBar ? { gridTemplateColumns: 'repeat(3, minmax(0, 2fr)) repeat(2, minmax(0, 1fr))' } : undefined}
                   data-rhythm-measure-row={row.kind === 'music' ? true : undefined}
                 >
                   {(() => {
@@ -2894,7 +2893,9 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                   // content, stopping at the first bar with content or the row end.
                   // Covered cells are skipped so the rest renders as one continuous
                   // symbol with the inner barlines hidden.
-                  const restPlan = Array.from({ length: 4 }, () => ({ span: 1, covered: false }));
+                  const restPlan = Array.from({ length: measureColumns }, () => ({ span: 1, covered: false }));
+                  // Keep the two deliberately narrowed measures separately editable.
+                  const restSpanLimit = row.splitLastBar ? measureColumns - 2 : measureColumns;
                   const isAbsorbableRestBar = (candidate: Bar | undefined) => {
                     if (!candidate) return true;
                     if (isClosedBar(candidate)) return false;
@@ -2908,21 +2909,20 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                     if (hasVisiblePreviewRiff(riffNotation)) return false;
                     return true;
                   };
-                  for (let i = 0; i < 4; i += 1) {
+                  for (let i = 0; i < measureColumns; i += 1) {
                     const restBar = row.bars[i];
                     if (!restBar || !restBar.chords?.some((chord) => isMultiMeasureRestChord(chord?.trim()))) continue;
                     let span = 1;
-                    for (let j = i + 1; j < 4 && isAbsorbableRestBar(row.bars[j]); j += 1) {
+                    for (let j = i + 1; j < restSpanLimit && isAbsorbableRestBar(row.bars[j]); j += 1) {
                       restPlan[j].covered = true;
                       span += 1;
                     }
                     restPlan[i].span = span;
                     i += span - 1;
                   }
-                  return Array.from({ length: 4 }).map((_, bIdx) => {
+                  return restPlan.map(({ span: restSpan, covered }, bIdx) => {
                     if (excerpt && row.startBIdx + bIdx !== excerpt.barIndex) return null;
-                    if (restPlan[bIdx].covered && !excerpt) return null;
-                    const restSpan = restPlan[bIdx].span;
+                    if (covered && !excerpt) return null;
                     const lastBIdx = bIdx + restSpan - 1;
                     const sourceBar = row.bars[bIdx];
                     // A multi-measure rest hides its covered cells, so carry
@@ -2998,21 +2998,26 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                       && resolvedActiveNotationTarget.cursor.kind === 'jianpu'
                       ? resolvedActiveNotationTarget.cursor
                       : null;
-                    const extraRiffVoices: DisplayJianpuVoice[] = visibleJianpuVoices(bar?.riffVoices, activeJianpuCursor?.voiceId).map(voice => ({
-                      id: voice.id,
-                      label: voice.label,
-                      notation: displayVoiceNotation(voice.riff, effectiveTimeSignature, barPlayKey),
-                      incomingPhraseCount: jianpuArcCarries[row.sIdx]?.[globalBarIndex]?.voices.get(voice.id)?.phrases ?? 0,
-                      incomingTie: jianpuArcCarries[row.sIdx]?.[globalBarIndex]?.voices.get(voice.id)?.tie ?? false,
-                      previousNotation: bIdx > 0
-                        ? displayVoiceNotation(matchingNotationVoice(row.bars[bIdx - 1]?.riffVoices, voice, bar?.riffVoices ?? [])?.riff,
-                          getBarEffectiveTimeSignatureByIndex(row.sIdx, globalBarIndex - 1, row.bars[bIdx - 1]), previousPlayKey)
-                        : undefined,
-                      nextNotation: bIdx < row.bars.length - 1
-                        ? displayVoiceNotation(matchingNotationVoice(row.bars[bIdx + 1]?.riffVoices, voice, bar?.riffVoices ?? [])?.riff,
-                          getBarEffectiveTimeSignatureByIndex(row.sIdx, globalBarIndex + 1, row.bars[bIdx + 1]), nextPlayKey)
-                        : undefined,
-                    }));
+                    const hasNarrowerNextMeasure = !excerpt && row.splitLastBar && bIdx === measureColumns - 3;
+                    const extraRiffVoices: DisplayJianpuVoice[] = visibleJianpuVoices(bar?.riffVoices, activeJianpuCursor?.voiceId).map(voice => {
+                      const nextBar = row.bars[bIdx + 1];
+                      const nextVoice = matchingNotationVoice(nextBar?.riffVoices, voice, bar?.riffVoices ?? []);
+                      return {
+                        id: voice.id,
+                        label: voice.label,
+                        notation: displayVoiceNotation(voice.riff, effectiveTimeSignature, barPlayKey),
+                        incomingPhraseCount: jianpuArcCarries[row.sIdx]?.[globalBarIndex]?.voices.get(voice.id)?.phrases ?? 0,
+                        incomingTie: jianpuArcCarries[row.sIdx]?.[globalBarIndex]?.voices.get(voice.id)?.tie ?? false,
+                        previousNotation: bIdx > 0
+                          ? displayVoiceNotation(matchingNotationVoice(row.bars[bIdx - 1]?.riffVoices, voice, bar?.riffVoices ?? [])?.riff,
+                            getBarEffectiveTimeSignatureByIndex(row.sIdx, globalBarIndex - 1, row.bars[bIdx - 1]), previousPlayKey)
+                          : undefined,
+                        nextNotation: nextVoice
+                          ? displayVoiceNotation(nextVoice.riff, getBarEffectiveTimeSignatureByIndex(row.sIdx, globalBarIndex + 1, nextBar), nextPlayKey)
+                          : undefined,
+                        crossBarDestinationVoice: hasNarrowerNextMeasure ? nextVoice?.id : undefined
+                      };
+                    });
                     const barLabel = getBarDisplayLabel(bar);
                     const note = bar?.annotation;
                     const renderAnnotation = (format: (value: string) => string) => {
@@ -3163,7 +3168,7 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                       isUnusedBar
                       && onAddBarClick
                       && (
-                        (row.addSectionAfter && bIdx === 0 && row.startBIdx % 4 === 0)
+                        (row.addSectionAfter && bIdx === 0 && finalRowIsFull)
                         || (!row.addSectionAfter && row.bars.length > 0 && bIdx === row.bars.length)
                       )
                     );
@@ -3259,13 +3264,14 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                     const isActiveBar = resolvedActiveNotationTarget ? isActiveNotationBar
                       : activeBar?.sIdx === row.sIdx && activeBar?.bIdx === row.startBIdx + bIdx;
                     const suppressLeftBarline = Boolean(bar?.repeatStart || bar?.doubleBarStart) || Boolean(previousBar?.repeatEnd || previousBar?.finalBar || previousBar?.doubleBar);
-                    const suppressRightBarline = lastBIdx === 3 && Boolean(bar?.repeatEnd || bar?.finalBar || bar?.doubleBar);
+                    const isRightEdge = lastBIdx === measureColumns - 1;
+                    const suppressRightBarline = isRightEdge && Boolean(bar?.repeatEnd || bar?.finalBar || bar?.doubleBar);
                     const leftBorderClass = suppressLeftBarline
                       ? 'border-l-0'
                       : bIdx === 0
                         ? 'border-l-2 border-gray-900 sheet-bar-left-edge'
                         : 'border-l border-gray-900';
-                    const rightBorderClass = lastBIdx === 3
+                    const rightBorderClass = isRightEdge
                       ? suppressRightBarline
                         ? 'border-r-0'
                         : 'border-r border-r-gray-900 border-r-2 sheet-bar-right-edge'
@@ -3285,7 +3291,7 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                     const endingRightBarlineType: 'normal-measure' | 'repeat-measure' | 'final-measure' =
                       bar?.repeatEnd || bar?.finalBar || bar?.doubleBar
                         ? 'repeat-measure'
-                        : bIdx === 3
+                        : isRightEdge
                           ? 'final-measure'
                           : 'normal-measure';
                     const endingDisplayText = formatEndingDisplay(bar?.ending);
@@ -3504,7 +3510,7 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                                 data-score-field="annotation"
                                 data-preview-hover-field={onElementClick ? 'annotation' : undefined}
                                 className={`absolute -top-[10px] z-10 inline-flex items-center rounded-sm border px-1.5 py-0.5 text-[9px] font-black tracking-[0.05em] leading-none whitespace-nowrap cursor-pointer transition-colors ${
-                                  showKeyChangeTag || showTempoChangeTag
+                                  showKeyChangeTag || showTempoChangeTag || (row.splitLastBar && isRightEdge)
                                     ? 'right-1'
                                     : (isEndingStart ? 'left-7' : 'left-1')
                                 }`}
@@ -4056,6 +4062,7 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                                               previousNotationForCrossBar={previewPreviousRiffNotation}
                                               nextNotationForCrossBar={previewNextRiffNotation}
                                               nextTimeSignatureForCrossBar={nextRhythmTimeSignature}
+                                              crossBarDestinationVoice={hasNarrowerNextMeasure ? 'primary' : undefined}
                                               activeNote={activeJianpuCursor?.noteIndex != null ? {
                                                 tokenIndex: activeJianpuCursor.beatIndex,
                                                 noteIndex: activeJianpuCursor.noteIndex
@@ -4141,6 +4148,7 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                                               previousNotationForCrossBar={previewPreviousRiffNotation}
                                               nextNotationForCrossBar={previewNextRiffNotation}
                                               nextTimeSignatureForCrossBar={nextRhythmTimeSignature}
+                                              crossBarDestinationVoice={hasNarrowerNextMeasure ? 'primary' : undefined}
                                               activeNote={activeJianpuCursor?.noteIndex != null ? {
                                                 tokenIndex: activeJianpuCursor.beatIndex,
                                                 noteIndex: activeJianpuCursor.noteIndex

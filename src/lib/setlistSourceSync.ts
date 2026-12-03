@@ -162,13 +162,16 @@ export const describeSetlistSourceChanges = (source: Song, edited: Song, languag
   const zh = language === 'zh';
   const changes: string[] = [];
   const equal = (a: unknown, b: unknown) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
-  const label = (field: string) => ({ title: '歌名', lyricist: '版本', composer: '作曲', translator: '翻譯',
-    groove: '風格', shuffle: 'Shuffle', originalKey: '原調', originalKeyMode: '大小調', originalKeyUnspecified: '原調標記',
-    tempo: '速度', timeSignature: '拍號', timeSignatureUnspecified: '拍號標記', jianpuInputAbsolute: '簡譜輸入模式',
-    references: '參考影片', pickup: '弱起拍', lyricsDoc: '歌詞', chordTimingVersion: '和弦時點格式',
-    chords: '和弦', closed: '小節關閉', riff: '簡譜', rhythm: '節奏', annotation: '備註', label: '標籤', riffLabel: '簡譜標籤',
-    rhythmLabel: '節奏標籤', keyChangeTo: '轉調', bars: '小節', titleSection: '段落名稱'
-  }[field] ?? '演奏記號／聲部');
+  const label = (field: string) => {
+    if (!zh) return field === 'sharePreviousBarWidth' ? 'Bar layout' : field;
+    return { title: '歌名', lyricist: '版本', composer: '作曲', translator: '翻譯',
+      groove: '風格', shuffle: 'Shuffle', originalKey: '原調', originalKeyMode: '大小調', originalKeyUnspecified: '原調標記',
+      tempo: '速度', timeSignature: '拍號', timeSignatureUnspecified: '拍號標記', jianpuInputAbsolute: '簡譜輸入模式',
+      references: '參考影片', pickup: '弱起拍', lyricsDoc: '歌詞', chordTimingVersion: '和弦時點格式',
+      chords: '和弦', closed: '小節關閉', sharePreviousBarWidth: '小節排版', riff: '簡譜', rhythm: '節奏', annotation: '備註', label: '標籤', riffLabel: '簡譜標籤',
+      rhythmLabel: '節奏標籤', keyChangeTo: '轉調', bars: '小節', titleSection: '段落名稱'
+    }[field] ?? '演奏記號／聲部';
+  };
   for (const field of SCORE_FIELDS.filter(field => field !== 'sections')) {
     if (field === 'pickup') {
       if (!equal(source.pickup, edited.pickup)) changes.push(describePickupChange(source.pickup, edited.pickup, source.timeSignature, edited.timeSignature, language));
@@ -182,7 +185,7 @@ export const describeSetlistSourceChanges = (source: Song, edited: Song, languag
           ? (zh ? '歌詞文字' : 'Lyrics text') : (zh ? '歌詞段落／設定' : 'Lyrics section/settings'));
         if ((oldLanguage || 'en') !== (nextLanguage || 'en')) changes.push(zh ? '歌詞翻譯語言設定' : 'Lyrics translation language');
       }
-    } else if (!equal(source[field], edited[field])) changes.push(zh ? label(field) : field);
+    } else if (!equal(source[field], edited[field])) changes.push(label(field));
   }
   const sourceMeaning = normalizeSourceChordNotation(source), editedMeaning = normalizeSourceChordNotation(edited);
   const sourceIds = source.sections.map(s => s.id), editedIds = edited.sections.map(s => s.id);
@@ -212,7 +215,7 @@ export const describeSetlistSourceChanges = (source: Song, edited: Song, languag
       const continuation = changed.includes('chords') ? getContinuationOnlyChange(oldMeaning?.chords, newMeaning?.chords) : null;
       if (continuation) changes.push(`${section.title} · ${zh ? '第 ' + (index + 1) + ' 小節' : 'Bar ' + (index + 1)}：${describeContinuationChange(continuation, language)}`);
       const otherChanged = continuation ? changed.filter(key => key !== 'chords') : changed;
-      if (otherChanged.length) changes.push(`${section.title} · ${zh ? '第 ' + (index + 1) + ' 小節' : 'Bar ' + (index + 1)}：${otherChanged.map(k => zh ? label(k) : k).join('、')}${otherChanged.includes('chords') ? ` (${old.chords.join(' ')} → ${bar.chords.join(' ')})` : ''}`);
+      if (otherChanged.length) changes.push(`${section.title} · ${zh ? '第 ' + (index + 1) + ' 小節' : 'Bar ' + (index + 1)}：${otherChanged.map(label).join('、')}${otherChanged.includes('chords') ? ` (${old.chords.join(' ')} → ${bar.chords.join(' ')})` : ''}`);
     });
   }
   return changes;

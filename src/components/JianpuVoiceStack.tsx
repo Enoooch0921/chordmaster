@@ -8,6 +8,7 @@ export interface DisplayJianpuVoice {
   notation: string;
   previousNotation?: string;
   nextNotation?: string;
+  crossBarDestinationVoice?: string;
   incomingPhraseCount?: number;
   incomingTie?: boolean;
 }
@@ -60,6 +61,7 @@ export default function JianpuVoiceStack({ voices, primaryLabel, showPrimary, ac
       previousNotationForCrossBar={voice.previousNotation}
       nextNotationForCrossBar={voice.nextNotation}
       nextTimeSignatureForCrossBar={primary.nextTimeSignatureForCrossBar}
+      crossBarDestinationVoice={voice.crossBarDestinationVoice}
       incomingPhraseCount={voice.incomingPhraseCount}
       incomingTie={voice.incomingTie}
     />, voice.id))}

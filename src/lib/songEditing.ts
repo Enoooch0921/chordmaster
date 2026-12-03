@@ -4,6 +4,7 @@ import { transposeChordPassVariants } from '../utils/chordPassVariants';
 import { reconcileChordSubdivisions, transposeChordSubdivisions } from '../utils/chordSubdivisions';
 import { canOffsetChord, getChordBeatOffset, setRawChordBeatOffset } from '../utils/chordBeatOffsets';
 import { CHORD_TIMING_ARROW } from '../utils/chordModifiers';
+import { canSharePreviousBarWidth } from '../utils/scoreRows';
 /**
  * Pure immutable commands shared by the legacy editor and preview-first editor.
  * Long-lived edit targets use section/bar ids; array indexes never leave this
@@ -343,6 +344,14 @@ export const findSongBar = (song: Song, target: SongBarIdentity): LocatedSongBar
   if (barIndex < 0) return null;
   return { sectionIndex, barIndex, section, bar: section.bars[barIndex] };
 };
+
+export function togglePreviousBarWidth(song: Song, target: SongBarIdentity): Song {
+  const located = findSongBar(song, target);
+  if (!located) return song;
+  const shared = located.bar.sharePreviousBarWidth === true;
+  if (!shared && !canSharePreviousBarWidth(located.section.bars, located.barIndex)) return song;
+  return updateBarById(song, target, bar => ({ ...bar, sharePreviousBarWidth: shared ? undefined : true }));
+}
 
 export const adjacentSongBar = (
   song: Song,

@@ -3014,6 +3014,71 @@ it('omits the song title and continued text from subsequent page headers', () =>
   });
 });
 
+describe('shared final measure column', () => {
+  it('renders two independently numbered and editable measures in the final column', () => {
+    const source: Song = { ...song, barNumberMode: 'all', sections: [{ ...song.sections[0], bars: [
+      { id: 'b1', chords: ['C'] },
+      { id: 'b2', chords: ['F'] },
+      { id: 'b3', chords: ['G'] },
+      { id: 'b4', chords: ['E'] },
+      { id: 'b5', chords: ['A', 'B'], annotation: 'Band in', sharePreviousBarWidth: true },
+      { id: 'b6', chords: ['C'] }
+    ] }] };
+    const onElementClick = vi.fn();
+    const { container } = render(<ChordSheet song={source} language="zh" currentKey="C" readerAudition onElementClick={onElementClick} />);
+    const [first, second] = container.querySelectorAll<HTMLElement>('[data-rhythm-measure-row]');
+    const measureIds = (row: HTMLElement) => [...row.querySelectorAll<HTMLElement>('[data-preview-clipboard-bar]')]
+      .map(measure => measure.dataset.previewClipboardBar);
+    expect(measureIds(first)).toEqual(['b1', 'b2', 'b3', 'b4', 'b5']);
+    expect(first.style.gridTemplateColumns).toBe('repeat(3, minmax(0, 2fr)) repeat(2, minmax(0, 1fr))');
+    expect(measureIds(second)).toEqual(['b6']);
+    expect(second).toHaveClass('grid-cols-4');
+
+    const fourth = first.querySelector<HTMLElement>('[data-preview-clipboard-bar="b4"]')!;
+    const fifth = first.querySelector<HTMLElement>('[data-preview-clipboard-bar="b5"]')!;
+    expect(fourth.style.gridColumn).toBe('4 / span 1');
+    expect(fourth).not.toHaveClass('sheet-bar-right-edge');
+    expect(fifth.style.gridColumn).toBe('5 / span 1');
+    expect(fifth).toHaveClass('sheet-bar-right-edge', 'border-r-2');
+    expect(fifth).toHaveAttribute('data-audition-bar-index', '4');
+    expect(fifth.querySelector('[data-preview-measure-number="5"]')).toBeInTheDocument();
+    expect(fifth).toHaveTextContent('Band In');
+
+    fireEvent.click(fifth.querySelector('[data-preview-owner-slot="0"]')!);
+    expect(onElementClick).toHaveBeenCalledWith(0, 4, 'chords', expect.objectContaining({ barId: 'b5' }));
+  });
+
+  it('keeps the next add-bar control after a full five-measure row', () => {
+    const source: Song = { ...song, sections: [{ ...song.sections[0], bars: [
+      ...Array.from({ length: 4 }, (_, index) => ({ id: `b${index + 1}`, chords: ['C'] })),
+      { id: 'b5', chords: ['G'], sharePreviousBarWidth: true, finalBar: true }
+    ] }] };
+    const onAddBarClick = vi.fn();
+    const { container } = render(<ChordSheet song={source} language="zh" currentKey="C" onAddBarClick={onAddBarClick} />);
+    const fifth = container.querySelector('[data-preview-clipboard-bar="b5"]');
+    expect(fifth).toHaveClass('sheet-has-terminal-right');
+    expect(fifth?.querySelector('.sheet-final-bar')).toBeInTheDocument();
+    const add = screen.getByRole('button', { name: '新增小節' });
+    expect(add.closest('[data-preview-add-choice-row]')).toBeInTheDocument();
+    fireEvent.click(add);
+    expect(onAddBarClick).toHaveBeenCalledWith(0);
+  });
+
+  it('preserves the two split cells when an earlier multi-measure rest spans empty cells', () => {
+    const source: Song = { ...song, sections: [{ ...song.sections[0], bars: [
+      { id: 'rest', chords: ['|3|'] },
+      { id: 'rest-2', chords: [] },
+      { id: 'rest-3', chords: [] },
+      { id: 'b4', chords: [] },
+      { id: 'b5', chords: [], sharePreviousBarWidth: true }
+    ] }] };
+    const { container } = render(<ChordSheet song={source} language="zh" currentKey="C" />);
+    expect(container.querySelector<HTMLElement>('[data-preview-clipboard-bar="rest"]')?.style.gridColumn).toBe('1 / span 3');
+    expect(container.querySelector<HTMLElement>('[data-preview-clipboard-bar="b4"]')?.style.gridColumn).toBe('4 / span 1');
+    expect(container.querySelector<HTMLElement>('[data-preview-clipboard-bar="b5"]')?.style.gridColumn).toBe('5 / span 1');
+  });
+});
+
 it('renders a leading double barline on first, middle and wrapped measures', () => {
   const source: Song = { ...song, sections: [{ id: 's', title: 'Verse', bars: Array.from({ length: 5 }, (_, i) => ({ id: `b${i}`, chords: ['C'], doubleBarStart: i % 2 === 0, ending: i === 0 ? '1' : undefined })) }] };
   const { container } = render(<ChordSheet song={source} language="zh" currentKey="C" />);

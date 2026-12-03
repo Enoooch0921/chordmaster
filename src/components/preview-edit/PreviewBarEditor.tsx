@@ -17,6 +17,7 @@ import TempoChangeControl from '../TempoChangeControl';
 import UnmeteredChordsEditor from '../UnmeteredChordsEditor';
 import { hasUnmeteredChords } from '../../utils/unmeteredChords';
 import { canCloseBar, isClosedBar } from '../../utils/closedBar';
+import { canSharePreviousBarWidth } from '../../utils/scoreRows';
 import ChordSubdivisionsEditor from '../ChordSubdivisionsEditor';
 import ChordBeatOffsetPicker from '../ChordBeatOffsetPicker';
 import ChordTimingReviewEditor from './ChordTimingReviewEditor';
@@ -123,6 +124,7 @@ import {
   setChordBeatOffset,
   setMultiMeasureRestAtBar,
   toggleEndingNumber,
+  togglePreviousBarWidth,
   updateEditableBarFields,
   updateBarById
 } from '../../lib/songEditing';
@@ -450,6 +452,8 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
 
   const located = findSongBar(session.draftSong, session.target);
   const bar = located?.bar;
+  const canToggleBarWidth = !isPickup && located && (located.bar.sharePreviousBarWidth === true
+    || canSharePreviousBarWidth(located.section.bars, located.barIndex));
   const section = located?.section
     ?? session.draftSong.sections.find((candidate) => candidate.id === session.target.sectionId);
   const showsDoubleBar = !isPickup && Boolean(located && hasDoubleBarline(located.section, located.barIndex));
@@ -1751,7 +1755,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
     ending: { width: 190, height: 272 },
     navigation: { width: 360, height: 190 },
     barline: { width: 280, height: 108 },
-    structure: { width: 360, height: 288 },
+    structure: { width: 360, height: canToggleBarWidth ? 340 : 288 },
     bar: { width: 350, height: 170 }
   };
   const openPicker = (picker: Exclude<KeyboardPicker, null>, trigger: HTMLElement) => {
@@ -2145,7 +2149,15 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
               )}
 
               {activePicker === 'structure' && (
-                <div data-structure-actions className="grid min-h-0 flex-1 grid-cols-2 gap-2 [&>button]:!min-h-11 [&>button]:!flex-row [&>button]:!gap-2 [&>button]:!rounded-lg [&>button]:!border-slate-200 [&>button]:!bg-white [&>button]:!text-[11px] [&>button]:!font-medium [&>button]:!shadow-none">
+                <div data-structure-actions className="grid min-h-0 flex-1 grid-cols-2 gap-2 overflow-y-auto overscroll-contain [&>button]:!min-h-11 [&>button]:!flex-row [&>button]:!gap-2 [&>button]:!rounded-lg [&>button]:!border-slate-200 [&>button]:!bg-white [&>button]:!text-[11px] [&>button]:!font-medium [&>button]:!shadow-none">
+                  {canToggleBarWidth && <button type="button" className={`${buttonClass} col-span-2 px-2 focus-visible:outline-2 focus-visible:outline-indigo-500`} onClick={() => {
+                    const nextSong = togglePreviousBarWidth(baseEditorSong, session.target);
+                    if (nextSong !== baseEditorSong) applyBaseDraft(nextSong);
+                    setActivePicker(null);
+                    panelRef.current?.querySelector<HTMLElement>('[data-picker-trigger="structure"]')?.focus({ preventScroll: true });
+                  }}>
+                    {bar.sharePreviousBarWidth ? (language === 'zh' ? '取消合併排版' : 'Undo bar layout merge') : (language === 'zh' ? '併入上一行' : 'Fit on previous line')}
+                  </button>}
                   <button type="button" className={`${buttonClass} min-h-0 flex-col px-1 text-[9px] leading-tight`} onClick={() => { onStructure('insert-before'); setActivePicker(null); }}><Plus size={14} />{language === 'zh' ? '前方插入' : 'Before'}</button>
                   <button type="button" className={`${buttonClass} min-h-0 flex-col px-1 text-[9px] leading-tight`} onClick={() => { onStructure('insert-after'); setActivePicker(null); }}><Plus size={14} />{language === 'zh' ? '後方插入' : 'After'}</button>
                   <button type="button" className={`${buttonClass} min-h-0 flex-col px-1 text-[9px] leading-tight`} onClick={() => { onStructure('duplicate'); setActivePicker(null); }} aria-label={language === 'zh' ? '複製到後方' : 'Duplicate after'}><Copy size={14} />{language === 'zh' ? '複製到後' : 'Duplicate'}</button>

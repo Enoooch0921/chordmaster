@@ -286,6 +286,7 @@ import {
   resolvePreviewChordSlotIndex,
   setEndingForBars,
   splitSectionAtBar,
+  togglePreviousBarWidth,
   updateSectionTitle,
   updateBarById
 } from './lib/songEditing';
@@ -301,6 +302,7 @@ import {
 import { getPreviewZoomContentRatio, resolvePreviewZoomLayout } from './lib/previewZoom';
 import { isLocalOnlySymbolTestSong } from './lib/symbolTestSongs';
 import { getChordDisplaySlotOwnership } from './utils/chordSlots';
+import { canSharePreviousBarWidth, getScoreRows } from './utils/scoreRows';
 import { getDefaultRhythmCursor, getRhythmCursorUnits } from './lib/rhythmEditing';
 import {
   buildJianpuPitchContext,
@@ -807,6 +809,7 @@ const normalizeSongBars = <T extends Song>(song: T): T => {
           tempo: normalizeTempoBpm(safeBar.tempo),
           resetTempo: safeBar.resetTempo === true || undefined,
           id: typeof safeBar.id === 'string' && safeBar.id.trim() ? safeBar.id : undefined,
+          sharePreviousBarWidth: safeBar.sharePreviousBarWidth === true ? true : undefined,
           chords: normalizeChordTokens(safeBar.chords),
           keyChangeTo: typeof safeBar.keyChangeTo === 'string' && VALID_KEYS.has(safeBar.keyChangeTo)
             ? safeBar.keyChangeTo as Key
@@ -9310,12 +9313,14 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       if (!current || current.target.kind !== 'bar') return current;
       const located = findSongBar(current.draftSong, current.target);
       if (!located) return current;
-      const shouldInsertNextBarInCurrentPartialRow = Boolean(
-        options?.bar
-        && direction === 'next'
-        && located.barIndex === located.section.bars.length - 1
-        && located.section.bars.length % 4 !== 0
-      );
+      const sectionBars = located.section.bars;
+      let shouldInsertNextBarInCurrentPartialRow = false;
+      if (options?.bar && direction === 'next' && located.barIndex === sectionBars.length - 1) {
+        const rows = sectionBars.some(bar => bar.sharePreviousBarWidth) ? getScoreRows(sectionBars) : [];
+        shouldInsertNextBarInCurrentPartialRow = rows.some(row => row.splitLastBar)
+          ? (rows.at(-1)?.bars.length ?? 0) < 4
+          : sectionBars.length % 4 !== 0;
+      }
       if (current.notationMode !== 'chords') {
         const mode = current.notationMode;
         let draftSong = current.draftSong;
@@ -14833,6 +14838,9 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
               const sourceSong = getPreviewBatchSong()!;
               const selectedBars = getBarsByIdentities(sourceSong, getPreviewBatchTargets(previewBarContextMenu));
               const selectedCount = selectedBars.length;
+              const selectedBar = selectedCount === 1 ? selectedBars[0] : undefined;
+              const canToggleBarWidth = selectedBar && (selectedBar.bar.sharePreviousBarWidth === true
+                || canSharePreviousBarWidth(selectedBar.section.bars, selectedBar.barIndex));
               const allClosed = selectedCount > 0 && selectedBars.every(({ bar }) => isClosedBar(bar));
               const canClose = selectedCount > 0 && selectedBars.every(({ bar }) => canCloseBar(bar));
               const canClear = selectedBars.some(({ bar }) => !canCloseBar(bar));
@@ -14912,6 +14920,17 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                     }}
                     onClear={() => changePreviewBarCells('clear')}
                     onToggleClosed={() => changePreviewBarCells(allClosed ? 'reopen' : 'close')}
+                    barWidthSharing={canToggleBarWidth ? {
+                      enabled: selectedBar.bar.sharePreviousBarWidth === true,
+                      onToggle: () => {
+                        const nextSong = togglePreviousBarWidth(sourceSong, selectedBar.target);
+                        if (nextSong !== sourceSong) {
+                          if (activePreviewEditSession) applyPreviewEditDraft(nextSong);
+                          else commitPreviewBarBatchSong(nextSong, sourceSong);
+                        }
+                        setPreviewBarContextMenu(null);
+                      }
+                    } : undefined}
                     onEnding={ending => applyPreviewEndingToTargets(ending, 'set', previewBarContextMenu)}
                     onDelete={() => {
                       if (previewBarContextMenu.previewIdentity === activePreviewIdentity) deletePreviewBars(sourceSong, getPreviewBatchTargets(previewBarContextMenu));

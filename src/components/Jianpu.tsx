@@ -16,6 +16,7 @@ interface JianpuProps {
   previousNotationForCrossBar?: string;
   nextNotationForCrossBar?: string;
   nextTimeSignatureForCrossBar?: string;
+  crossBarDestinationVoice?: string;
   /** Open phrase arcs from the section history, including across line breaks. */
   incomingPhraseCount?: number;
   /** A tie may enter the first bar on a new visual line. */
@@ -140,6 +141,7 @@ const Jianpu: React.FC<JianpuProps> = ({
   previousNotationForCrossBar,
   nextNotationForCrossBar,
   nextTimeSignatureForCrossBar,
+  crossBarDestinationVoice,
   incomingPhraseCount,
   incomingTie,
   activeTokenIndex = null,
@@ -174,6 +176,7 @@ const Jianpu: React.FC<JianpuProps> = ({
   ), [scale, tokenList]);
   const rootRef = React.useRef<HTMLDivElement>(null);
   const [containerWidth, setContainerWidth] = React.useState<number | null>(null);
+  const [destinationLane, setDestinationLane] = React.useState<{ left: number; width: number } | null>(null);
   const notationColor = color || 'var(--notation-ink, #334155)';
   const symbolColor = color || 'var(--notation-symbol-ink, #1f2937)';
   const updateContainerWidth = React.useCallback(() => {
@@ -597,6 +600,40 @@ const Jianpu: React.FC<JianpuProps> = ({
 
     return () => window.cancelAnimationFrame(rafId);
   }, [compact, notation, renderMode, scale, tokenList, updateContainerWidth]);
+
+  const measureDestination = Boolean(crossBarDestinationVoice && nextNotationForCrossBar
+    && slurSegments.some(segment => segment.type === 'outgoing'));
+  React.useLayoutEffect(() => {
+    if (!measureDestination) {
+      setDestinationLane(null);
+      return;
+    }
+    const source = rootRef.current;
+    const nextMeasure = source?.closest('.sheet-bar')?.nextElementSibling;
+    const destination = nextMeasure?.classList.contains('sheet-bar')
+      ? [...nextMeasure.querySelectorAll<HTMLElement>('[data-jianpu-notation]')].find(lane =>
+        (lane.closest<HTMLElement>('[data-jianpu-voice]')?.dataset.jianpuVoice ?? 'primary') === crossBarDestinationVoice)
+      : undefined;
+    if (!source || !destination) {
+      setDestinationLane(null);
+      return;
+    }
+
+    const measure = () => {
+      const sourceBounds = source.getBoundingClientRect();
+      const scaleX = sourceBounds.width / source.clientWidth;
+      const width = destination.clientWidth;
+      if (!(scaleX > 0 && Number.isFinite(scaleX) && width > 0)) return;
+      const left = (destination.getBoundingClientRect().left - sourceBounds.left) / scaleX;
+      setDestinationLane(current => current?.left === left && current.width === width ? current : { left, width });
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(source);
+    observer.observe(destination);
+    return () => observer.disconnect();
+  }, [crossBarDestinationVoice, measureDestination, nextNotationForCrossBar]);
 
   const insertOnset = activeInsertPosition
     ? Math.max(0, Math.min(tokenCount, activeInsertPosition.tokenIndex + activeInsertPosition.slotIndex / activeInsertPosition.slotCount))
@@ -1246,7 +1283,8 @@ const Jianpu: React.FC<JianpuProps> = ({
               ? getRenderedNoteCenterX(startNote) + slurAnchorXBias
               : -edgeOvershoot;
             const rawEndX = crossBarNextEnd
-              ? laneWidth + crossBarGap + getProjectedPreviewNoteCenterX(crossBarNextEnd, laneWidth) + slurAnchorXBias
+              ? (destinationLane?.left ?? laneWidth + crossBarGap)
+                + getProjectedPreviewNoteCenterX(crossBarNextEnd, destinationLane?.width ?? laneWidth) + slurAnchorXBias
               : endNote
                 ? getRenderedNoteCenterX(endNote) + slurAnchorXBias
                 : laneWidth + edgeOvershoot;
