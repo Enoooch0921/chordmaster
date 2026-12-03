@@ -63,13 +63,9 @@ export function transposeChordSubdivisions(value: Bar['chordSubdivisions'], offs
   return value?.map(e => ({...e, chord: isNashville(e.chord) ? e.chord : transposeChord(e.chord,offset,toKey,false,fromKey)}));
 }
 
-/** Read letter roots case-insensitively, consuming quality words and slash basses first.
- * A lowercase b immediately after a root remains a flat (gbm = Gbm).
- * Nashville digits are deliberately excluded: their extensions are ambiguous.
- */
-export function splitDirectChordRun(value: string, includeSingle = false): string[] | null {
+/** Read one letter chord, distinguishing a second root from its quality or slash bass. */
+export function parseDirectLetterChord(value: string): { chord: string } | 'multiple' | null {
   let rest = value.trim();
-  const chords: string[] = [];
   const readRoot = () => {
     const match = rest.match(/^([A-Ga-g])([#b]?)/);
     if (!match) return null;
@@ -88,23 +84,22 @@ export function splitDirectChordRun(value: string, includeSingle = false): strin
     }
     return quality;
   };
-  while (rest) {
-    const root = readRoot();
-    if (!root) return null;
-    let chord = root + readQuality();
-    if (rest.startsWith('/')) {
-      rest = rest.slice(1);
-      const bass = readRoot();
-      if (bass) chord += '/' + bass + readQuality();
-      else {
-        const extension = rest.match(/^\d+/);
-        if (!extension) return includeSingle && !rest ? [...chords, chord + '/'] : null;
-        chord += '/' + extension[0];
-        rest = rest.slice(extension[0].length);
-      }
+  const root = readRoot();
+  if (!root) return null;
+  let chord = root + readQuality();
+  if (rest.startsWith('/')) {
+    rest = rest.slice(1);
+    const bass = readRoot();
+    if (bass) chord += '/' + bass + readQuality();
+    else if (!rest) return { chord: chord + '/' };
+    else {
+      const extension = rest.match(/^\d+/);
+      if (!extension) return null;
+      chord += '/' + extension[0];
+      rest = rest.slice(extension[0].length);
     }
-    chords.push(chord);
-    rest = rest.trimStart();
   }
-  return chords.length > 1 || (includeSingle && chords.length === 1) ? chords : null;
+  rest = rest.trimStart();
+  if (!rest) return { chord };
+  return /^[A-Ga-g]/.test(rest) ? 'multiple' : null;
 }

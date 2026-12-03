@@ -95,6 +95,12 @@ const localizedMeta: Record<AppLanguage, {
       {
         version: APP_VERSION,
         date: '2026-12-03',
+        title: 'Choose a position for each chord',
+        bullets: ['Select a beat position before entering another chord. Press & or open the beat subdivision controls to use the second half of the beat.']
+      },
+      {
+        version: '0.12.92',
+        date: '2026-12-03',
         title: 'Thicker metronome beat bars',
         bullets: ['The two beat bars are slightly thicker, with the original spacing between them.']
       },
@@ -1609,6 +1615,12 @@ const localizedMeta: Record<AppLanguage, {
     changelogEntries: [
       {
         version: APP_VERSION,
+        date: '2026-12-03',
+        title: '和弦依選定拍位輸入',
+        bullets: ['輸入下一個和弦前先選拍位。按 & 或開啟「拍內和弦」即可選擇後半拍。']
+      },
+      {
+        version: '0.12.92',
         date: '2026-12-03',
         title: '節拍器拍點色條加厚',
         bullets: ['兩條拍點色條略為加厚，並恢復原本的間距。']

@@ -157,19 +157,27 @@ describe('chord button backspace', () => {
     await userEvent.setup().keyboard('{Backspace}'); expect(edit.commit().chords[0]).toBe('Csu');
   });
 
-  it('erases a second root typed into the same beat before erasing the earlier sus button', () => {
-    const edit = setup(['C', '', '', 'Am'], 'desktop');
-    const input = screen.getByRole('textbox', {name: '和弦直接輸入'});
+  it('erases rejected text before undoing a previously entered chord quality', async () => {
+    const edit = setup(['C', '', '', 'Am'], 'desktop', true);
+    const user = userEvent.setup();
+    const input = screen.getByRole('textbox', {name: '和弦直接輸入'}) as HTMLInputElement;
     press('sus');
     edit.commit();
+    expect(input).toHaveValue('Dsus');
+    edit.editor.onApplyDraft.mockClear();
     fireEvent.change(input, {target: {value: 'DsusE'}});
-    expect(edit.commit().chordSubdivisions).toEqual([{beat: 0, offset: .5, chord: 'D'}]);
-    erase();
-    const afterTypedRoot = edit.commit();
-    expect(afterTypedRoot.chords[0]).toBe('Csus');
-    expect(afterTypedRoot.chordSubdivisions ?? []).toHaveLength(0);
-    erase();
-    expect(edit.commit().chords).toEqual(['C', '', '', 'Am']);
+    expect(edit.editor.onApplyDraft).not.toHaveBeenCalled();
+    expect(input).toHaveValue('DsusE');
+    input.focus();
+    input.setSelectionRange(5, 5);
+    await user.keyboard('{Backspace}');
+    expect(input).toHaveValue('Dsus');
+    expect(edit.editor.onApplyDraft).not.toHaveBeenCalled();
+    await user.keyboard('{Backspace}');
+    expect(edit.commit()).toMatchObject({
+      chords: ['C', '', '', 'Am'],
+      chordSubdivisions: [{ beat: 0, offset: .75, chord: 'G' }]
+    });
   });
 
   it('uses the correct beat and offbeat after switching selection or undoing and redoing the button', () => {
@@ -1949,24 +1957,30 @@ describe('PreviewBarEditor', () => {
     expect(session.draftSong.sections[0].bars[0].chordSubdivisions ?? []).toHaveLength(0);
   });
 
-  it.each(['GAmBmCm', 'gambmcm', 'gmaj7am', 'cadd9dm'])('recognizes live typing %s without opening the subdivision panel', async input => {
+  it.each([
+    ['G', 'AmBmCm', 'G'],
+    ['g', 'am', 'G'],
+    ['g', 'ambmcm', 'G'],
+    ['gmaj7', 'am', 'Gmaj7'],
+    ['cadd9', 'dm', 'Cadd9']
+  ])('keeps additional roots typed after %s out of the score (%s)', (primary, consecutive, expected) => {
     const source: Song = { ...song, sections: [{ ...song.sections[0], bars: [{ id: 'bar-1', chords: ['C', '/', '', 'G/B'] }] }] };
     let session = createPreviewEditSession({ song: source, target: { ...target, slotIndex: 2 }, inputMode: 'letters' });
     const { onApplyDraft, rerenderSession } = renderEditor({ session });
-    const capture = screen.getByRole('textbox', { name: '和弦直接輸入' });
-    for (const char of input) {
-      fireEvent.change(capture, { target: { value: (capture as HTMLInputElement).value + char } });
-      const nextSong = onApplyDraft.mock.calls.at(-1)![0] as Song;
-      session = applyPreviewDraft(session, nextSong);
-      rerenderSession(session);
+    const capture = screen.getByRole('textbox', { name: '和弦直接輸入' }) as HTMLInputElement;
+    fireEvent.change(capture, { target: { value: primary } });
+    session = applyPreviewDraft(session, onApplyDraft.mock.lastCall![0]);
+    rerenderSession(session);
+    expect(session.draftSong.sections[0].bars[0].chords).toEqual(['C', '/', expected, 'G/B']);
+    onApplyDraft.mockClear();
+    for (const char of consecutive) {
+      fireEvent.change(capture, { target: { value: capture.value + char } });
+      expect(onApplyDraft).not.toHaveBeenCalled();
     }
-    const bar = session.draftSong.sections[0].bars[0];
-    expect(bar.chords[3]).toBe('G/B');
-    expect(bar.chordSubdivisions?.map(entry => entry.offset)).toEqual(input.toLowerCase() === 'gambmcm' ? [.25, .5, .75] : [.5]);
-    expect(bar.chordSubdivisions?.at(-1)?.chord).toBe(input.toLowerCase() === 'gambmcm' ? 'Cm' : input === 'gmaj7am' ? 'Am' : 'Dm');
+    expect(capture).toHaveValue(expected + consecutive);
+    expect(screen.getByText(/一個和弦/)).toBeInTheDocument();
+    expect(session.draftSong.sections[0].bars[0].chordSubdivisions ?? []).toHaveLength(0);
     expect(screen.getByRole('button', { name: '拍內和弦與休止' })).toHaveAttribute('aria-pressed', 'false');
-    fireEvent.change(capture, { target: { value: 'G' } });
-    expect(onApplyDraft.mock.calls.at(-1)![0].sections[0].bars[0].chordSubdivisions).toEqual([]);
   });
 
   it('keeps explicit beats, colour and unchanged mixed-format chords when applying whole-bar text in another key', () => {
@@ -1997,24 +2011,48 @@ describe('PreviewBarEditor', () => {
     const source: Song = { ...song, sections: [{ ...song.sections[0], bars: [{
       id: 'bar-1', chords: ['C', '', '', ''], chordSubdivisions: [{ beat: 0, offset: .75, chord: 'G7' }]
     }] }] };
-    const session = createPreviewEditSession({ song: source, target: { ...target, slotIndex: 0 }, inputMode: 'letters' });
+    const firstBeat = { ...target, slotIndex: 0 };
+    const session = createPreviewEditSession({ song: source, target: firstBeat, inputMode: 'letters' });
     const editor = renderEditor({ session });
+    fireEvent.click(screen.getByRole('button', { name: '第 1 拍 a' }));
+    editor.rerenderSession({ ...session, target: { ...firstBeat, cursor: editor.onNotationCursorChange.mock.lastCall![0] } });
+    const capture = screen.getByRole('textbox', { name: '和弦直接輸入' }) as HTMLInputElement;
+    expect(capture).toHaveValue('G7');
+    capture.setSelectionRange(2, 2);
     await userEvent.setup().keyboard('{Backspace}');
-    expect(editor.onApplyDraft.mock.lastCall![0].sections[0].bars[0].chordSubdivisions).toEqual([{ beat: 0, offset: .75, chord: 'G' }]);
+    expect(editor.onApplyDraft.mock.lastCall![0].sections[0].bars[0]).toMatchObject({
+      chords: ['C', '', '', ''],
+      chordSubdivisions: [{ beat: 0, offset: .75, chord: 'G' }]
+    });
   });
 
   it('types a slash bass on an existing late attack without moving it through the partial slash', () => {
     const source: Song = { ...song, sections: [{ ...song.sections[0], bars: [{
       id: 'bar-1', chords: ['C', '', '', ''], chordSubdivisions: [{ beat: 0, offset: .75, chord: 'G' }]
     }] }] };
-    let session = createPreviewEditSession({ song: source, target: { ...target, slotIndex: 0 }, inputMode: 'letters' });
+    const firstBeat = { ...target, slotIndex: 0 };
+    let session = createPreviewEditSession({ song: source, target: firstBeat, inputMode: 'letters' });
     const editor = renderEditor({ session });
-    for (const value of ['CG/', 'CG/B']) {
-      fireEvent.change(screen.getByRole('textbox', { name: '和弦直接輸入' }), { target: { value } });
+    fireEvent.click(screen.getByRole('button', { name: '第 1 拍 a' }));
+    session = { ...session, target: { ...firstBeat, cursor: editor.onNotationCursorChange.mock.lastCall![0] } };
+    editor.rerenderSession(session);
+    const capture = screen.getByRole('textbox', { name: '和弦直接輸入' });
+    expect(capture).toHaveValue('G');
+    for (const value of ['G/', 'G/B']) {
+      fireEvent.change(capture, { target: { value } });
       session = applyPreviewDraft(session, editor.onApplyDraft.mock.lastCall![0]);
-      expect(session.draftSong.sections[0].bars[0].chordSubdivisions).toEqual([{ beat: 0, offset: .75, chord: value.slice(1) }]);
+      expect(session.draftSong.sections[0].bars[0].chordSubdivisions).toEqual([{ beat: 0, offset: .75, chord: value }]);
       editor.rerenderSession(session);
     }
+
+    fireEvent.click(screen.getByRole('button', { name: '第 1 拍正拍' }));
+    editor.rerenderSession({ ...session, target: { ...firstBeat, cursor: editor.onNotationCursorChange.mock.lastCall![0] } });
+    expect(capture).toHaveValue('C');
+    fireEvent.change(capture, { target: { value: 'Cm7' } });
+    expect(editor.onApplyDraft.mock.lastCall![0].sections[0].bars[0]).toMatchObject({
+      chords: ['Cm7', '', '', ''],
+      chordSubdivisions: [{ beat: 0, offset: .75, chord: 'G/B' }]
+    });
   });
 
   it('adds a downbeat alongside an existing isolated offbeat', () => {

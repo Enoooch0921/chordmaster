@@ -494,32 +494,6 @@ export const setChordAtBeatSlot = (song: Song, target: SongChordTarget, chord: s
   })
 );
 
-/** Replace one beat's run atomically, retaining harmony in other beats. */
-export const setChordRunAtBeatSlot = (song: Song, target: SongChordTarget, chords: string[]): Song => {
-  const located = findSongBar(song, target);
-  if (!located || !chords.length || chords.length > 4 || located.bar.chordTimingUnspecified || hasUnmeteredChords(located.bar)) return song;
-  const beats = getBeatCount(song, located.bar);
-  if (target.slotIndex < 0 || target.slotIndex >= beats) return song;
-  const previous = (located.bar.chordSubdivisions ?? [])
-    .filter(entry => entry.beat === target.slotIndex)
-    .sort((a, b) => a.offset - b.offset);
-  // Editing or backspacing an existing run keeps its written attack times.
-  // Expanding a run deliberately partitions the beat for the new chords.
-  const keepPositions = chords.length <= previous.length + 1;
-  let next = setChordAtBeatSlot(song, target, chords[0]);
-  if (!keepPositions) next = setChordBeatOffset(next, target, 0);
-  return updateBarById(next, target, bar => ({ ...bar,
-    chordSubdivisions: [
-      ...(bar.chordSubdivisions ?? []).filter(entry => entry.beat !== target.slotIndex),
-      ...chords.slice(1).map((chord, index) => ({
-        beat: target.slotIndex,
-        offset: keepPositions ? previous[index].offset : ((index + 1) / (chords.length === 2 ? 2 : 4)) as .25 | .5 | .75,
-        chord
-      }))
-    ].sort((a, b) => a.beat + a.offset - b.beat - b.offset)
-  }));
-};
-
 export const setChordBeatOffset = (song: Song, target: SongChordTarget, value: number): Song => (
   updateBarById(song, target, bar => {
     if (bar.chordTimingUnspecified || hasUnmeteredChords(bar)) return bar;

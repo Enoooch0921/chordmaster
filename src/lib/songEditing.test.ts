@@ -44,7 +44,6 @@ import {
   reorderSection,
   serializeChordBeatSlots,
   setChordAtBeatSlot,
-  setChordRunAtBeatSlot,
   setEndingForBars,
   setMultiMeasureRestAtBar,
   splitSectionAtBar,
@@ -1151,18 +1150,6 @@ it('keeps leading and trailing boundaries independent while excluding repeat-sta
   expect(changed.sections[0].bars[0]).toMatchObject({ doubleBarStart: true, repeatStart: false, finalBar: true });
   const restored = updateEditableBarFields(changed, target, { repeatStart: true });
   expect(restored.sections[0].bars[0]).toMatchObject({ doubleBarStart: false, repeatStart: true, finalBar: true });
-});
-
-it('replaces only one beat with two or four chords and clears its previous offset', () => {
-  const source = makeSong({ chords: ['C', '/', 'G', 'G/B'], chordSubdivisions: [{ beat: 0, offset: .5, chord: 'Dm' }], chordMarks: { 2: { beatOffset: .5 } } });
-  const target = { sectionId: 'section-1', barId: 'bar-1', slotIndex: 2 };
-  const two = setChordRunAtBeatSlot(source, target, ['G', 'Am']);
-  expect(two.sections[0].bars[0].chordSubdivisions).toEqual([{ beat: 0, offset: .5, chord: 'Dm' }, { beat: 2, offset: .5, chord: 'Am' }]);
-  const four = setChordRunAtBeatSlot(two, target, ['G', 'Am', 'Bm', 'Cm']);
-  expect(four.sections[0].bars[0].chordSubdivisions?.filter(e => e.beat === 2).map(e => e.offset)).toEqual([.25, .5, .75]);
-  expect(getChordDisplaySlots(four.sections[0].bars[0].chords, 4)).toEqual(['C', '/', 'G', 'G/B']);
-  expect(setChordRunAtBeatSlot(four, target, ['G']).sections[0].bars[0].chordSubdivisions).toHaveLength(1);
-  expect(source.sections[0].bars[0].chordMarks?.[2]?.beatOffset).toBe(.5);
 });
 
 describe('moveOffbeatToDownbeat', () => {

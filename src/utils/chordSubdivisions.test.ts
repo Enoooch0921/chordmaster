@@ -1,14 +1,20 @@
 import { expect, it } from 'vitest';
-import { splitDirectChordRun } from './chordSubdivisions';
+import { parseDirectLetterChord } from './chordSubdivisions';
 
 it.each([
-  ['GAm', ['G', 'Am']], ['gam', ['G', 'Am']], ['gambmcm', ['G', 'Am', 'Bm', 'Cm']],
-  ['GAmBmCm', ['G', 'Am', 'Bm', 'Cm']], ['g/Bam', ['G/B', 'Am']],
-  ['gmaj7am', ['Gmaj7', 'Am']], ['cdimdm', ['Cdim', 'Dm']], ['cadd9f#m7', ['Cadd9', 'F#m7']],
-  ['csus4g7', ['Csus4', 'G7']], ['gbmam', ['Gbm', 'Am']], ['c6/9am', ['C6/9', 'Am']],
-])('recognizes %s without splitting qualities or slash roots', (input, expected) => {
-  expect(splitDirectChordRun(input)).toEqual(expected);
+  'GAm', 'gam', 'gambmcm', 'GAmBmCm', 'g/Bam', 'gmaj7am', 'cdimdm', 'cadd9f#m7',
+  'csus4g7', 'gbmam', 'c6/9am', 'G Am', 'gamx',
+])('flags a second root in %s', input => {
+  expect(parseDirectLetterChord(input)).toBe('multiple');
 });
-it.each(['G/B', 'E/Ab', 'Gmaj7', 'Cadd9', 'Cdim', 'F#m7b5', 'Gbm', 'b6', 'b7', '13', '5/6m'])('keeps %s as a single chord', input => {
-  expect(splitDirectChordRun(input)).toBeNull();
+
+it.each([
+  ['g/b', 'G/B'], ['E/ab', 'E/Ab'], ['gmaj7', 'Gmaj7'], ['cadd9', 'Cadd9'], ['cdim', 'Cdim'],
+  ['F#m7b5', 'F#m7b5'], ['gbm', 'Gbm'], ['c6/9', 'C6/9'], ['cdi', 'Cdi'], ['g/', 'G/'], ['b6', 'B6'],
+])('normalizes %s as a single chord or partial entry', (input, chord) => {
+  expect(parseDirectLetterChord(input)).toEqual({ chord });
+});
+
+it.each(['13', '5/6m'])('leaves numeric chord input %s to the existing normalizer', input => {
+  expect(parseDirectLetterChord(input)).toBeNull();
 });

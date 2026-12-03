@@ -32,7 +32,7 @@ import {
 } from '../../lib/chordTimingReview';
 import ChordBeatStrip, { canSelectOffbeat, type OffbeatMoveControls } from './ChordBeatStrip';
 import { getChordDisplaySlotOwnership, getChordTokenBeatSpan } from '../../utils/chordSlots';
-import { splitDirectChordRun } from '../../utils/chordSubdivisions';
+import { parseDirectLetterChord } from '../../utils/chordSubdivisions';
 import { canOffsetChord, getChordBeatOffset } from '../../utils/chordBeatOffsets';
 import { CHORD_TIMING_ARROW, QUARTER_BEAT_PUSH, TRAILING_CHORD_MODIFIERS, toggleChordModifier, type ChordModifier } from '../../utils/chordModifiers';
 import NotationVoiceSelector from './NotationVoiceSelector';
@@ -120,7 +120,6 @@ import {
   normalizeChordTextInput,
   setBarChordText,
   setChordAtBeatSlot,
-  setChordRunAtBeatSlot,
   setChordBeatOffset,
   setMultiMeasureRestAtBar,
   toggleEndingNumber,
@@ -219,7 +218,7 @@ const getEndingShortcutDigit = (key: string, code: string) => {
 const trailingModifiers = (value: string) => value.match(TRAILING_CHORD_MODIFIERS)?.[0] ?? '';
 const withoutModifiers = (value: string) => value.replace(TRAILING_CHORD_MODIFIERS, '');
 
-type ChordKeyStep = { before: string; after: string; run: string; hasTypedSuffix?: boolean; previous?: ChordKeyStep };
+type ChordKeyStep = { before: string; after: string; previous?: ChordKeyStep };
 type ChordInputSource = 'key' | 'text' | 'eraseKey';
 
 const parseChordParts = (value: string, mode: 'letters' | 'nashville') => {
@@ -425,6 +424,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
   ));
   const [barText, setBarText] = React.useState('');
   const [composingChord, setComposingChord] = React.useState<string | null>(null);
+  const [rejectedChord, setRejectedChord] = React.useState<string | null>(null);
   const chordCompositionActive = React.useRef(false);
   // Immutable chord data is also what Undo/Redo restores. Button boundaries
   // are transient editing information and never become part of a saved song.
@@ -478,13 +478,8 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
   const chordData = (measure: Bar) => editingAdditional
     ? measure.chordSubdivisions?.find(entry => entry.beat === session.target.slotIndex && entry.offset === editOffset) ?? measure
     : measure.chords;
-  const storedRun = (measure: Bar, chord: string) => !chord || editOffset !== undefined || chordInputMode !== 'letters' ? chord
-    : [chord, ...(measure.chordSubdivisions ?? []).filter(entry => entry.beat === session.target.slotIndex)
-      .sort((a, b) => a.offset - b.offset).map(entry => entry.chord)].join('|');
   const lastKeyStep = bar ? keySteps.current.get(chordData(bar))?.get(chordPosition) : undefined;
-  const currentStoredRun = bar ? storedRun(bar, storedChord) : '';
-  const canEraseChordKey = lastKeyStep !== undefined && lastKeyStep.after === storedChord
-    && (!lastKeyStep.hasTypedSuffix || lastKeyStep.run === currentStoredRun);
+  const canEraseChordKey = rejectedChord === null && lastKeyStep?.after === storedChord;
   const displayedChord = bar?.chordKeyUnspecified ? storedChord : convertStoredChordToDisplayedChord({
     chord: storedChord,
     storageMode,
@@ -492,12 +487,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
     storedKey,
     displayedKey
   });
-  const displayedChordRun = !displayedChord || editOffset !== undefined || chordInputMode !== 'letters' ? displayedChord : [displayedChord, ...(bar?.chordSubdivisions ?? [])
-    .filter(entry => entry.beat === session.target.slotIndex)
-    .sort((a, b) => a.offset - b.offset)
-    .map(entry => bar?.chordKeyUnspecified ? entry.chord : convertStoredChordToDisplayedChord({
-      chord: entry.chord, storageMode, outputMode: chordInputMode, storedKey, displayedKey
-    }))].join('');
+  const directChordText = rejectedChord ?? displayedChord;
   const chordParts = parseChordParts(displayedChord, chordInputMode);
   const rootChoices = chordInputMode === 'letters'
     ? ['C', 'D', 'E', 'F', 'G', 'A', 'B']
@@ -583,7 +573,8 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
     setPickerAnchor(null);
     setNotationActionError(null);
     setMultiRestActionError(null);
-  }, [deviceLayout, notationMode, session.target.barId, session.target.field, session.target.slotIndex, editOffset]);
+    setRejectedChord(null);
+  }, [deviceLayout, notationMode, session.previewIdentity, session.target.sectionId, session.target.barId, session.target.field, session.target.slotIndex, editOffset]);
 
   React.useEffect(() => {
     setBassMode(false);
@@ -609,10 +600,11 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
     setBarText(currentBarText);
     setBarTextError(null);
     setMultiRestActionError(null);
+    setRejectedChord(null);
     setNotationActionError(null);
     const existingCount = bar?.chords.find((token) => /^\|\d{1,3}\|$/.test(token.trim()))?.match(/\d+/)?.[0];
     if (existingCount) setMultiRestCount(existingCount);
-  }, [bar?.id, bar?.chords, currentBarText]);
+  }, [bar?.id, bar?.chords, chordInputMode, currentBarText]);
 
   React.useEffect(() => {
     if (deviceLayout !== 'desktop') return;
@@ -689,25 +681,18 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
   function commitChordInput(draft: Song, nextStored: string, source: ChordInputSource, mergeKey?: string) {
     const nextBar = findSongBar(draft, session.target)?.bar;
     if (!bar || !nextBar) return;
-    const before = currentStoredRun;
-    const after = storedRun(nextBar, nextStored);
+    setRejectedChord(null);
     const previousPositions = keySteps.current.get(chordData(bar));
     if (source === 'key' || previousPositions) {
       const positions = new Map(previousPositions);
       let step = lastKeyStep;
-      if (source === 'key' && before !== after) {
-        step = { before: storedChord, after: nextStored, run: after, previous: step };
+      if (source === 'key' && storedChord !== nextStored) {
+        step = { before: storedChord, after: nextStored, previous: step };
       } else if (source === 'eraseKey') {
         step = step?.previous;
-      } else if (source === 'text' && step) {
-        // The text field includes every attack in this beat. Editing another
-        // attack separately must not change which button belongs to this one.
-        if (canEraseChordKey && step.run !== before) step = { ...step, run: before };
-        if (!after.startsWith(before)) {
-          if (!before.startsWith(after)) step = undefined;
-          while (step && !after.startsWith(step.run)) step = step.previous;
-        }
-        if (step) step = { ...step, hasTypedSuffix: after !== step.run };
+      } else if (source === 'text' && step && !nextStored.startsWith(storedChord)) {
+        if (!storedChord.startsWith(nextStored)) step = undefined;
+        while (step && !nextStored.startsWith(step.after)) step = step.previous;
       }
       if (step) positions.set(chordPosition, step);
       else positions.delete(chordPosition);
@@ -754,40 +739,20 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
   }
 
   function applyDirectChordText(value: string) {
-    const run = chordInputMode === 'letters' ? splitDirectChordRun(value, true) : null;
-    const mergeKey = `slot-text:${bar?.id}:${session.target.slotIndex}`;
-    if (editOffset !== undefined) {
-      if (run && run.length > 1) {
-        setMultiRestActionError(language === 'zh' ? '此位置只放一個和弦，請點選下一個拍位。' : 'Select another beat position to add another chord.');
-        return;
-      }
-      applyDisplayedChord(run?.[0] ?? value, mergeKey + ':' + editOffset);
+    const parsed = chordInputMode === 'letters' ? parseDirectLetterChord(value) : null;
+    if (parsed === 'multiple') {
+      setRejectedChord(value);
+      setMultiRestActionError(language === 'zh' ? '此位置只放一個和弦，請點選下一個拍位。' : 'Select another beat position to add another chord.');
       return;
     }
-    if (!run || run.length === 1) {
-      value = run?.[0] ?? value;
-      // Removing the appended roots returns this beat to one chord.
-      if (displayedChordRun !== displayedChord) {
-        const normalized = normalizeChordTextInput(value, chordInputMode);
-        const stored = bar?.chordKeyUnspecified ? normalized : convertDisplayedChordToStoredChord({ input: normalized, inputMode: chordInputMode, storageMode, displayedKey, storedKey });
-        const error = getChordPlacementError(session.draftSong, session.target, stored);
-        if (error) { setMultiRestActionError(error); return; }
-        setMultiRestActionError(null);
-        commitChordInput(setChordRunAtBeatSlot(session.draftSong, session.target, [stored]), stored, 'text', mergeKey);
-      } else applyDisplayedChord(value, mergeKey);
+    const chord = parsed?.chord ?? value;
+    if (rejectedChord !== null && chord === displayedChord) {
+      setRejectedChord(null);
+      setMultiRestActionError(null);
       return;
     }
-    if (run.length > 4) { setMultiRestActionError(language === 'zh' ? '每拍最多輸入四個和弦。' : 'Enter up to four chords per beat.'); return; }
-    if (run.slice(1).some(chord => CHORD_TIMING_ARROW.test(chord))) {
-      setMultiRestActionError(language === 'zh' ? '拍內和弦已有明確拍位。請用拍位控制調整時間。' : 'This chord already has an explicit position. Use the beat controls to change its timing.');
-      return;
-    }
-    const stored = run.map(input => convertDisplayedChordToStoredChord({ input: normalizeChordTextInput(input, chordInputMode), inputMode: chordInputMode, storageMode, displayedKey, storedKey }));
-    setMultiRestActionError(null);
-    const draft = setChordRunAtBeatSlot(session.draftSong, session.target, stored);
-    const last = findSongBar(draft, session.target)?.bar.chordSubdivisions?.filter(entry => entry.beat === session.target.slotIndex).at(-1);
-    setAuditionSelection({ anchorKey: sourceSession.target.anchorKey, cursor: chordCursor, offset: last?.offset });
-    commitChordInput(draft, stored[0], 'text', mergeKey);
+    const mergeKey = `slot-text:${bar?.id}:${session.target.slotIndex}${editOffset === undefined ? '' : `:${editOffset}`}`;
+    applyDisplayedChord(chord, mergeKey);
   }
 
   function insertBeatBefore() {
@@ -1235,7 +1200,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
         applyDisplayedChord('%');
       } else if (isChordEditing && event.key.length === 1 && event.key.trim()) {
         event.preventDefault();
-        applyDirectChordText(`${displayedChordRun}${event.key}`);
+        applyDirectChordText(`${directChordText}${event.key}`);
         window.requestAnimationFrame(() => {
           const capture = chordCaptureRef.current;
           if (!capture) return;
@@ -1364,11 +1329,11 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
   };
 
   const deleteLastChordInput = () => {
-    if (bassMode && !chordParts.bass) {
+    if (rejectedChord === null && bassMode && !chordParts.bass) {
       setBassMode(false);
       return;
     }
-    if (!displayedChordRun) {
+    if (!directChordText) {
       if (activeChordOffset !== 0) {
         selectChordPosition(session.target.slotIndex, 0);
         return;
@@ -1387,7 +1352,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
       if (applyStoredChord(wouldCoverNewContent ? '' : previous, 'eraseKey') && !previous.includes('/')) setBassMode(false);
       return;
     }
-    const characters = Array.from(displayedChordRun);
+    const characters = Array.from(directChordText);
     applyDirectChordText(characters.slice(0, -1).join(''));
   };
 
@@ -2646,6 +2611,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
   function selectChordPosition(beat: number, offset: ChordBeatOffsetValue) {
     setAuditionSelection(null);
     setBassMode(false);
+    setRejectedChord(null);
     setMultiRestActionError(null);
     onNotationCursorChange({kind: 'chord', slotIndex: beat, rawChordIndex: beatSlots[beat]?.rawChordIndex ?? null,
       editOffset: offset, auditionOffset: offset});
@@ -2825,7 +2791,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
           ref={chordCaptureRef}
           data-preview-chord-capture
           type="text"
-          value={composingChord ?? displayedChordRun}
+          value={composingChord ?? directChordText}
           onCompositionStart={event => {
             chordCompositionActive.current = true;
             setComposingChord(event.currentTarget.value);
@@ -2833,11 +2799,11 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
           onCompositionEnd={event => {
             chordCompositionActive.current = false;
             setComposingChord(null);
-            if (event.currentTarget.value !== displayedChordRun) applyDirectChordText(event.currentTarget.value);
+            if (event.currentTarget.value !== directChordText) applyDirectChordText(event.currentTarget.value);
           }}
           onChange={event => {
             if ((event.nativeEvent as InputEvent).isComposing || chordCompositionActive.current) setComposingChord(event.target.value);
-            else if (event.target.value !== displayedChordRun) applyDirectChordText(event.target.value);
+            else if (event.target.value !== directChordText) applyDirectChordText(event.target.value);
           }}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
@@ -2898,13 +2864,13 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
               event.preventDefault();
               event.stopPropagation();
               onNavigate('next');
-            } else if (!meta && !event.altKey && event.key === 'Backspace' && (canEraseChordKey || (bassMode && !chordParts.bass))
+            } else if (!meta && !event.altKey && event.key === 'Backspace' && rejectedChord === null && (canEraseChordKey || (bassMode && !chordParts.bass))
               && event.currentTarget.selectionStart === event.currentTarget.selectionEnd
               && event.currentTarget.selectionEnd === event.currentTarget.value.length) {
               event.preventDefault();
               event.stopPropagation();
               deleteLastChordInput();
-            } else if (event.key === 'Backspace' && !displayedChord) {
+            } else if (event.key === 'Backspace' && !directChordText) {
               event.preventDefault();
               event.stopPropagation();
               if (activeChordOffset !== 0) selectChordPosition(session.target.slotIndex, 0);
