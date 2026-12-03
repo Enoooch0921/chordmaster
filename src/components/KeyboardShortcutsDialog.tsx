@@ -2,7 +2,7 @@ import React from 'react';
 import { useIsPresent } from 'motion/react';
 import { AudioLines, BookOpen, Keyboard, ListMusic, PencilLine, Search, SlidersHorizontal, SquareDashedMousePointer, X } from 'lucide-react';
 import type { AppLanguage } from '../types';
-import { KEYBOARD_SHORTCUT_SECTIONS as sections, type KeyboardShortcutEntry } from '../constants/keyboardShortcuts';
+import { KEYBOARD_SHORTCUT_SECTIONS as sections, shortcutKeyLabel, type KeyboardShortcutEntry } from '../constants/keyboardShortcuts';
 import { useModalFocus } from '../hooks/useModalFocus';
 import { useUiMotion } from '../hooks/useUiMotion';
 import { useContentSwitchMotion } from '../hooks/useContentSwitchMotion';
@@ -17,18 +17,6 @@ interface Props {
 }
 
 const icons = { global: Keyboard, performance: BookOpen, preview: PencilLine, rhythm: AudioLines, jianpu: ListMusic, fields: SlidersHorizontal };
-const arrows: Record<string, string> = { ArrowLeft: '←', ArrowRight: '→', ArrowDown: '↓', ArrowUp: '↑' };
-
-function keyLabel(key: string, mac: boolean, zh: boolean) {
-  switch (key) {
-    case 'Ctrl/Cmd': return mac ? '⌘' : 'Ctrl';
-    case 'Option/Alt': case 'Alt': return mac ? '⌥' : 'Alt';
-    case 'Shift': return mac ? '⇧' : 'Shift';
-    case 'Space': return zh ? '空白鍵' : 'Space';
-    case 'click': return zh ? '點選' : 'Click';
-    default: return arrows[key] ?? key;
-  }
-}
 
 function Rows({ entries, language }: { entries: KeyboardShortcutEntry[]; language: AppLanguage }) {
   const mac = /Mac|iPhone|iPad|iPod/i.test(navigator.platform);
@@ -37,7 +25,7 @@ function Rows({ entries, language }: { entries: KeyboardShortcutEntry[]; languag
       <dt>{entry.action[language]}{entry.context && <small>{entry.context[language]}</small>}</dt>
       <dd>{entry.keys.map(combo => <span className="shortcuts-combo" translate="no" key={combo} title={combo}>
         <span className="sr-only">{combo}</span>
-        {combo.split(' + ').map((key, i) => <kbd aria-hidden="true" key={i}>{keyLabel(key, mac, language === 'zh')}</kbd>)}
+        {combo.split(' + ').map((key, i) => <kbd aria-hidden="true" key={i}>{shortcutKeyLabel(key, mac, language === 'zh')}</kbd>)}
       </span>)}</dd>
     </div>)}
   </dl>;
@@ -67,7 +55,7 @@ export default function KeyboardShortcutsDialog({ language, onClose }: Props) {
   const visible = searching ? sections.map(section => ({
     ...section,
     shortcuts: section.shortcuts.filter(entry => {
-      const symbols = entry.keys.map(key => key.split(' + ').map(part => keyLabel(part, true, zh)).join(''));
+      const symbols = entry.keys.map(key => key.split(' + ').map(part => shortcutKeyLabel(part, true, zh)).join(''));
       const keys = [...entry.keys, ...symbols];
       if (isCombination) return keys.some(key => normalize(key) === needle);
       const searchable = [section.title[language], entry.action[language], entry.context?.[language] ?? '', ...keys];
@@ -97,7 +85,7 @@ export default function KeyboardShortcutsDialog({ language, onClose }: Props) {
     <PresenceSurface ref={dialog} className="shortcuts-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId}
       custom={preference} variants={modalVariants} initial={preference.instant ? false : 'hidden'} animate="visible" exit="exit"
       onKeyDown={e => e.stopPropagation()}>
-      <button type="button" className="ui-press shortcuts-close" aria-label={zh ? '關閉快捷鍵' : 'Close shortcuts'} onClick={onClose}><X size={19} aria-hidden="true"/></button>
+      <button type="button" className="ui-press shortcuts-close" aria-label={zh ? '關閉快捷鍵' : 'Close shortcuts'} aria-keyshortcuts="Escape" onClick={onClose}><X size={19} aria-hidden="true"/></button>
       <header className="shortcuts-header">
         <h2 id={titleId}><span className="shortcuts-emblem"><Keyboard size={24} aria-hidden="true"/></span>{title}</h2>
         <label className="shortcuts-search"><Search size={16} aria-hidden="true"/>

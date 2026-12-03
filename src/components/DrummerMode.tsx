@@ -17,7 +17,7 @@ import { useDrummerViewport } from '../hooks/useDrummerViewport';
 import { useDrummerChartVisibility } from '../hooks/useDrummerChartVisibility';
 import { useDrummerMidi } from '../hooks/useDrummerMidi';
 import type { MidiConnector } from '../lib/midiInput';
-import type { KeyboardAction } from '../lib/drummerMidi';
+import { controlKeyLabel, type KeyboardAction } from '../lib/drummerMidi';
 import DrummerMidiSettings from './DrummerMidiSettings';
 import RhythmNotation from './RhythmNotation';
 import { BACH_QUARTER_OUTLINE_METRICS, BACH_NOTE_VERTICAL_OUTLINE_METRICS } from '../lib/bachRhythmMetrics';
@@ -630,7 +630,8 @@ export default function DrummerMode({ id, name, entries, initialId, userId, lang
       onContextMenu: (event: React.MouseEvent<HTMLButtonElement>) => event.preventDefault(),
     };
   };
-  const midi = useDrummerMidi({ settingsOpen: midiOpen || soundOpen || subdivisionOpen || Boolean(rowPicker), connector: midiConnector, onAction: (action, delta, timestamp) => {
+  const settingsOpen = midiOpen || soundOpen || subdivisionOpen || Boolean(rowPicker);
+  const midi = useDrummerMidi({ settingsOpen, connector: midiConnector, onAction: (action, delta, timestamp) => {
     if (action === 'tempo') adjustTempo(delta ?? 0);
     else if (action === 'tempoUp') adjustTempo(1);
     else if (action === 'tempoDown') adjustTempo(-1);
@@ -641,6 +642,23 @@ export default function DrummerMode({ id, name, entries, initialId, userId, lang
     if (action !== 'tempo') pressControl(action);
     else if (delta) pressControl(delta > 0 ? 'tempoUp' : 'tempoDown');
   } });
+  const shortcutFor = (action: KeyboardAction) => {
+    const code = midi.source === 'keyboard' && !settingsOpen ? midi.keyboard[action] : undefined;
+    // The settings screen uses glyphs for some keys. ARIA uses their key names.
+    if (!code || code.startsWith('Arrow')) return code;
+    if (code === 'Minus') return '-';
+    if (code === 'Equal') return '=';
+    return controlKeyLabel(code);
+  };
+  const playbackLabel = busy ? t('停止', 'Stop') : t('播放', 'Play');
+  const previousLabel = t('上一首', 'Previous song');
+  const nextLabel = t('下一首', 'Next song');
+  const previousDisabled = activeIndex <= 0;
+  const nextDisabled = activeIndex >= entries.length - 1;
+  const playShortcut = busy || canPlay ? shortcutFor('playPause') : undefined;
+  const previousShortcut = previousDisabled ? undefined : shortcutFor('previous');
+  const nextShortcut = nextDisabled ? undefined : shortcutFor('next');
+  const escapeShortcut = !settingsOpen && !fullscreen.isFullscreen ? 'Escape' : undefined;
   const beatUnit = grouped ? t('附點四分音符', 'Dotted quarter')
     : meter?.denominator === 8 ? t('八分音符', 'Eighth note')
     : meter?.denominator === 2 ? t('二分音符', 'Half note')
@@ -677,14 +695,16 @@ export default function DrummerMode({ id, name, entries, initialId, userId, lang
     }} onKeyDown={event => event.stopPropagation()} onKeyUp={event => event.stopPropagation()}>
     <div className="drummer-left-panel">
     <header className="drummer-header" inert={midiOpen || soundOpen} aria-hidden={midiOpen || soundOpen || undefined}>
-      <button onClick={requestClose} aria-label={t('退出鼓手模式', 'Exit drummer mode')}><ChevronLeft size={20}/><span>{t('退出', 'Exit')}</span></button>
+      <button onClick={requestClose} aria-label={t('退出鼓手模式', 'Exit drummer mode')}
+        aria-keyshortcuts={!stage ? escapeShortcut : undefined}><ChevronLeft size={20}/><span>{t('退出', 'Exit')}</span></button>
       <div><h1 id="drummer-title">{t('鼓手模式', 'Drummer mode')}</h1><p>{name}</p></div>
       <button ref={soundTrigger} className="drummer-metronome-settings" aria-label={t('節拍器設定', 'Metronome settings')} title={t('節拍器設定', 'Metronome settings')} aria-haspopup="dialog" onClick={() => {
         setDraft(bpm?.toString() ?? ''); setInvalidTempo(false); setSubdivisionOpen(false); setSoundOpen(true);
       }}><Settings2 size={20} aria-hidden="true"/></button>
       <button ref={midiTrigger} className="drummer-midi-button" aria-label={t('設定 MIDI 控制器', 'MIDI controller settings')} aria-haspopup="dialog" data-connected={midi.source === 'keyboard' ? Object.keys(midi.keyboard).length > 0 : Boolean(midi.selectedId)} onClick={() => { setSubdivisionOpen(false); setMidiOpen(true); }}><Cable size={18}/><span>MIDI</span></button>
       {stage && !fullscreen.isFullscreen && fullscreen.canRequestFullscreen && <button className="drummer-fullscreen-retry" onClick={fullscreen.requestFullscreen} aria-label={t('進入全螢幕', 'Enter fullscreen')}><Maximize size={18}/><span>{t('全螢幕', 'Fullscreen')}</span></button>}
-      <button className="drummer-stage-toggle" onClick={stage ? exitStage : enterStage} aria-pressed={stage} aria-label={stage ? t('一般模式', 'Standard mode') : t('演出模式', 'Performance mode')}>
+      <button className="drummer-stage-toggle" onClick={stage ? exitStage : enterStage} aria-pressed={stage} aria-label={stage ? t('一般模式', 'Standard mode') : t('演出模式', 'Performance mode')}
+        aria-keyshortcuts={stage ? escapeShortcut : undefined}>
         {stage ? <Minimize size={18}/> : <Maximize size={18}/>}<span>{stage ? t('一般模式', 'Standard') : t('演出模式', 'Performance mode')}</span>
       </button>
       <div className="drummer-view-switch" aria-label={t('檢視方式', 'View')}>
@@ -725,7 +745,8 @@ export default function DrummerMode({ id, name, entries, initialId, userId, lang
           </div>
           <div className="drummer-tempo">
             <DrummerTempoStep key={`${activeId}-${stage}-tempoDown`} direction={-1} disabled={bpm === undefined || bpm <= 20}
-              label={t('減少 1 BPM', 'Decrease 1 BPM')} hint={t('點一下減少 1 BPM，長按往下跳到整十 BPM', 'Tap to decrease by 1 BPM. Hold for successive lower multiples of ten.')} onStep={adjustTempo}/>
+              label={t('減少 1 BPM', 'Decrease 1 BPM')} hint={t('點一下減少 1 BPM，長按往下跳到整十 BPM', 'Tap to decrease by 1 BPM. Hold for successive lower multiples of ten.')}
+              shortcut={shortcutFor('tempoDown')} onStep={adjustTempo}/>
             <DrummerTempoReadout key={`${activeId}-${stage}-readout`} bpm={bpm} original={isPlayableTempo(active.song.tempo) ? active.song.tempo : undefined}
               zh={zh} beatUnit={beatUnit} onChange={setTempo}
               savedBpm={savedActiveTempo ? bpm : undefined}
@@ -735,7 +756,8 @@ export default function DrummerMode({ id, name, entries, initialId, userId, lang
                 onSave: saveCurrentTempo,
               } : undefined}/>
             <DrummerTempoStep key={`${activeId}-${stage}-tempoUp`} direction={1} disabled={bpm === undefined || bpm >= 400}
-              label={t('增加 1 BPM', 'Increase 1 BPM')} hint={t('點一下增加 1 BPM，長按往上跳到整十 BPM', 'Tap to increase by 1 BPM. Hold for successive higher multiples of ten.')} onStep={adjustTempo}/>
+              label={t('增加 1 BPM', 'Increase 1 BPM')} hint={t('點一下增加 1 BPM，長按往上跳到整十 BPM', 'Tap to increase by 1 BPM. Hold for successive higher multiples of ten.')}
+              shortcut={shortcutFor('tempoUp')} onStep={adjustTempo}/>
           </div>
           <div className="drummer-beats" role="group" aria-label={t('每拍重音', 'Beat accents')} style={{ gridTemplateColumns: `repeat(${Math.min(beats, 6)}, minmax(0, 1fr))` }}>
             {beatLevels.map((strength, index) => <button key={index} className="drummer-beat" data-active={click.beat === index} aria-label={t(`第 ${index + 1} 拍：${strengthNames[strength]}，點按切換`, `Beat ${index + 1}: ${strengthNames[strength]}, tap to change`)}
@@ -745,11 +767,18 @@ export default function DrummerMode({ id, name, entries, initialId, userId, lang
             </button>)}
           </div>
           <div className="drummer-transport">
-            <button data-drummer-action="playPause" className="drummer-play" disabled={!busy && !canPlay} {...pressHandlers('playPause')}>
-              {busy ? <Square size={21}/> : <Play size={23}/>}<span>{busy ? t('停止', 'Stop') : t('播放', 'Play')}</span>
+            <button data-drummer-action="playPause" className="drummer-play" disabled={!busy && !canPlay}
+              aria-keyshortcuts={playShortcut} data-shortcut-label={playShortcut ? playbackLabel : undefined} {...pressHandlers('playPause')}>
+              {busy ? <Square size={21}/> : <Play size={23}/>}<span>{playbackLabel}</span>
             </button>
-            <button data-drummer-action="tap" className="drummer-tap" {...pressHandlers('tap')} aria-label={t('TAP 點按測速', 'Tap tempo')}>TAP<span>{tapCount > 0 ? t(`${tapCount} 次`, `${tapCount} taps`) : t('點按測速', 'Tap tempo')}</span></button>
-            <div className="drummer-song-navigation"><button data-drummer-action="previous" aria-label={t('上一首', 'Previous song')} title={t('上一首', 'Previous song')} disabled={activeIndex <= 0} onClick={() => adjacentSong(-1)}><SkipBack size={23}/></button><button data-drummer-action="next" aria-label={t('下一首', 'Next song')} title={t('下一首', 'Next song')} disabled={activeIndex >= entries.length - 1} onClick={() => adjacentSong(1)}><SkipForward size={23}/></button></div>
+            <button data-drummer-action="tap" className="drummer-tap" {...pressHandlers('tap')}
+              aria-label={t('TAP 點按測速', 'Tap tempo')} aria-keyshortcuts={shortcutFor('tap')}>TAP<span>{tapCount > 0 ? t(`${tapCount} 次`, `${tapCount} taps`) : t('點按測速', 'Tap tempo')}</span></button>
+            <div className="drummer-song-navigation">
+              <button data-drummer-action="previous" aria-label={previousLabel} aria-keyshortcuts={previousShortcut}
+                title={previousShortcut ? undefined : previousLabel} disabled={previousDisabled} onClick={() => adjacentSong(-1)}><SkipBack size={23}/></button>
+              <button data-drummer-action="next" aria-label={nextLabel} aria-keyshortcuts={nextShortcut}
+                title={nextShortcut ? undefined : nextLabel} disabled={nextDisabled} onClick={() => adjacentSong(1)}><SkipForward size={23}/></button>
+            </div>
           </div>
         </div>
         </div>

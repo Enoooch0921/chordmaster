@@ -1111,6 +1111,8 @@ describe('PreviewBarEditor', () => {
     const field = { ...target, field: 'jianpu' as const, cursor: { kind: 'jianpu' as const, beatIndex: 0, unitIndex: 0, noteIndex: null } };
     const { onNavigate } = renderEditor({ session: createPreviewEditSession({ song, target: field }), deviceLayout: 'tablet' });
     const button = screen.getByRole('button', { name: '目前簡譜' });
+    expect(button).toHaveAttribute('aria-keyshortcuts', 'Alt+J');
+    expect(button).not.toHaveAttribute('title');
     button.focus();
     fireEvent.keyDown(button, { key: '2' });
     expect(document.activeElement).toBe(screen.getByRole('dialog', { name: '預覽快捷編輯' }));
@@ -2788,6 +2790,9 @@ describe('input fluency upgrades across rhythm, chords, jianpu, and text', () =>
       session: createPreviewEditSession({ song, target: offbeatTarget, inputMode: 'letters' })
     });
     const capture = screen.getByRole('textbox', { name: '和弦直接輸入' });
+    expect(screen.getByRole('button', { name: '目前和弦' })).toHaveAttribute('aria-keyshortcuts', 'Alt+C');
+    expect(screen.getByRole('button', { name: '切換到節奏' })).toHaveAttribute('aria-keyshortcuts', 'Alt+R');
+    expect(screen.getByRole('button', { name: '文字欄位' })).toHaveAttribute('aria-keyshortcuts', 'Alt+T');
 
     fireEvent.keyDown(capture, { key: 'Backspace' });
     expect(onNotationCursorChange).toHaveBeenLastCalledWith(expect.objectContaining({ slotIndex: 2, editOffset: 0, auditionOffset: 0 }));

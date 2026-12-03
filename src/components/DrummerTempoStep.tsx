@@ -6,10 +6,11 @@ type Props = {
   disabled: boolean;
   label: string;
   hint: string;
+  shortcut?: string;
   onStep: (direction: number, toNextTen?: boolean) => void;
 };
 
-export default function DrummerTempoStep({ direction, disabled, label, hint, onStep }: Props) {
+export default function DrummerTempoStep({ direction, disabled, label, hint, shortcut, onStep }: Props) {
   const press = useRef<{ pointer: number; x: number; y: number } | null>(null);
   const timer = useRef<number | undefined>(undefined);
   const suppressClick = useRef(false);
@@ -53,8 +54,10 @@ export default function DrummerTempoStep({ direction, disabled, label, hint, onS
     timer.current = window.setTimeout(repeat, 450);
   }
   const Icon = direction === 1 ? Plus : Minus;
+  const keyShortcut = disabled ? undefined : shortcut;
   return <button type="button" data-drummer-action={direction === 1 ? 'tempoUp' : 'tempoDown'}
-    aria-label={label} aria-description={hint} title={hint} disabled={disabled}
+    aria-label={label} aria-description={hint} aria-keyshortcuts={keyShortcut}
+    title={keyShortcut ? undefined : hint} disabled={disabled}
     onPointerDown={begin}
     onPointerMove={event => {
       const start = press.current;

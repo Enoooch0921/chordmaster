@@ -177,6 +177,8 @@ import PreviewSectionActionMenu from './components/preview-edit/PreviewSectionAc
 import PreviewBarMenuActions from './components/preview-edit/PreviewBarMenuActions';
 import PreviewSectionTitleEditor from './components/preview-edit/PreviewSectionTitleEditor';
 import KeyboardShortcutsDialog from './components/KeyboardShortcutsDialog';
+import ShortcutTooltip from './components/ui/ShortcutTooltip';
+import { WORKSPACE_SHORTCUTS } from './constants/keyboardShortcuts';
 import KeyPicker from './components/KeyPicker';
 import CapoPicker from './components/CapoPicker';
 import TempoPicker from './components/TempoPicker';
@@ -2731,6 +2733,8 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       {homeScreenInstallMenuItem}
       <button
         type="button"
+        aria-keyshortcuts={WORKSPACE_SHORTCUTS.save}
+        data-shortcut-label={copy.saveChanges}
         onClick={() => {
           handleSaveLibrary();
           setIsToolbarOverflowMenuOpen(false);
@@ -12915,6 +12919,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
 
   return (
     <>
+    <ShortcutTooltip language={language} />
     <AppUpdateNotice language={language} hidden={isPerformanceMode || Boolean(drummerSession)}
       blockedReason={appUpdateBlockedReason} prepare={prepareForAppUpdate} onUpdatingChange={setIsApplyingAppUpdate} />
     {isRestoringWorkspace && <AppLoadingScreen message={startupMessage}
@@ -13191,9 +13196,8 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                           ? 'bg-indigo-600 text-white shadow-sm'
                           : 'bg-gray-100 text-gray-500 hover:bg-gray-200'
                       }`}
-                      title={language === 'zh' ? '快捷鍵（?）' : 'Keyboard shortcuts (?)'}
                       aria-label={language === 'zh' ? '開啟快捷鍵' : 'Open keyboard shortcuts'}
-                      aria-keyshortcuts="Shift+/ Control+/"
+                      aria-keyshortcuts={WORKSPACE_SHORTCUTS.help}
                     >
                       <Keyboard size={18} />
                     </button>
@@ -14466,6 +14470,8 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                     <button
                       type="button"
                       onClick={handleSaveLibrary}
+                      aria-keyshortcuts={WORKSPACE_SHORTCUTS.save}
+                      data-shortcut-label={copy.saveChanges}
                       className={`flex h-11 w-full items-center justify-center gap-2 rounded-xl border px-3 text-sm font-bold shadow-sm transition-colors ${
                         workspaceIsDirty
                           ? 'border-amber-500 bg-amber-500 text-white hover:bg-amber-400'
@@ -15067,8 +15073,11 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                         onClick={handleActiveUndo}
                         disabled={!globalHistory.canUndo}
                         className="ui-press inline-flex h-9 w-9 items-center justify-center rounded-lg text-gray-700 transition-colors hover:bg-gray-100 hover:text-indigo-600 disabled:cursor-not-allowed disabled:opacity-35"
-                        title={globalHistory.undoEntry ? `${copy.undo} · ${globalHistory.undoEntry.label[language]}` : copy.undo}
+                        title={isHandwriting ? (globalHistory.undoEntry ? `${copy.undo} · ${globalHistory.undoEntry.label[language]}` : copy.undo) : undefined}
                         aria-label={copy.undo}
+                        aria-description={globalHistory.undoEntry?.label[language]}
+                        aria-keyshortcuts={isHandwriting ? undefined : WORKSPACE_SHORTCUTS.undo}
+                        data-shortcut-label={[language === 'zh' ? '復原' : 'Undo', globalHistory.undoEntry?.label[language]].filter(Boolean).join(' · ')}
                       >
                         <Undo2 size={16} />
                       </button>
@@ -15078,8 +15087,11 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                         onClick={handleActiveRedo}
                         disabled={!globalHistory.canRedo}
                         className="ui-press inline-flex h-9 w-9 items-center justify-center rounded-lg text-gray-700 transition-colors hover:bg-gray-100 hover:text-indigo-600 disabled:cursor-not-allowed disabled:opacity-35"
-                        title={globalHistory.redoEntry ? `${copy.redo} · ${globalHistory.redoEntry.label[language]}` : copy.redo}
+                        title={isHandwriting ? (globalHistory.redoEntry ? `${copy.redo} · ${globalHistory.redoEntry.label[language]}` : copy.redo) : undefined}
                         aria-label={copy.redo}
+                        aria-description={globalHistory.redoEntry?.label[language]}
+                        aria-keyshortcuts={isHandwriting ? undefined : WORKSPACE_SHORTCUTS.redo}
+                        data-shortcut-label={[language === 'zh' ? '重做' : 'Redo', globalHistory.redoEntry?.label[language]].filter(Boolean).join(' · ')}
                       >
                         <Redo2 size={16} />
                       </button>
@@ -16184,6 +16196,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                 handleExitPerformanceMode();
               }}
 	              onClick={handleExitPerformanceMode}
+                      aria-keyshortcuts={isHandwriting || performanceFullscreen.isFullscreen ? undefined : 'Escape'}
               className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full bg-stone-900/70 px-4 py-2 text-sm font-bold text-stone-50 ring-1 ring-white/10 backdrop-blur-sm transition-colors duration-[160ms] ease-[var(--ease-ui-out)] hover:bg-stone-900/85"
             >
               {copy.exitPerformanceMode}

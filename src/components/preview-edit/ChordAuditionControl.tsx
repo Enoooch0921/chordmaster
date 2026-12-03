@@ -196,7 +196,8 @@ export default function ChordAuditionControl({ language, song, target, identity,
     <div className="chord-audition-split" data-playing={playing || undefined}>
       <button type="button" data-audition-button data-playing={playing || undefined}
         aria-keyshortcuts={editorShortcut ? 'Alt+P' : undefined}
-        title={editorShortcut ? `${actionLabel} (Alt + P)` : actionLabel}
+        data-shortcut-label={editorShortcut ? (zh ? '試聽' : 'Audition') : undefined}
+        title={editorShortcut ? undefined : actionLabel}
         aria-label={actionLabel}
         onMouseDown={event => { if (editorShortcut) event.preventDefault(); }} onClick={event => {
           if (event.detail > 0) {

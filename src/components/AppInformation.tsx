@@ -1,6 +1,7 @@
 import { useId, useState } from 'react';
 import { BookOpen, ChevronDown, ExternalLink, Keyboard } from 'lucide-react';
 import { APP_GITHUB_URL, APP_NAME, APP_VERSION, getLocalizedAppMeta, type ChangelogEntry } from '../constants/appMeta';
+import { WORKSPACE_SHORTCUTS } from '../constants/keyboardShortcuts';
 import type { AppLanguage } from '../types';
 import MeasuredSlidingSelection from './ui/MeasuredSlidingSelection';
 import './AppInformation.css';
@@ -83,7 +84,7 @@ function Help({ language, onOpenShortcuts }: { language: AppLanguage; onOpenShor
           <Notes items={section.bullets}/>
         </section>
         <div className="info-resources">
-          <button type="button" onClick={onOpenShortcuts}><Keyboard size={17} aria-hidden="true"/>{zh ? '查看快捷鍵' : 'View keyboard shortcuts'}</button>
+          <button type="button" onClick={onOpenShortcuts} aria-keyshortcuts={WORKSPACE_SHORTCUTS.help}><Keyboard size={17} aria-hidden="true"/>{zh ? '查看快捷鍵' : 'View keyboard shortcuts'}</button>
           <a href={APP_GITHUB_URL} target="_blank" rel="noreferrer">GitHub <ExternalLink size={14} aria-hidden="true"/></a>
         </div>
       </div>

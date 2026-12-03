@@ -1,5 +1,28 @@
 import type { AppLanguage } from '../types';
 
+export const WORKSPACE_SHORTCUTS = {
+  save: 'Control+S Meta+S',
+  undo: 'Control+Z Meta+Z',
+  redo: 'Control+Shift+Z Meta+Shift+Z Control+Y Meta+Y',
+  help: 'Shift+/ Control+/ Meta+/',
+};
+
+const arrows: Record<string, string> = { ArrowLeft: '←', ArrowRight: '→', ArrowDown: '↓', ArrowUp: '↑' };
+
+export function shortcutKeyLabel(key: string, mac: boolean, zh: boolean) {
+  switch (key) {
+    case 'Ctrl/Cmd': return mac ? '⌘' : 'Ctrl';
+    case 'Meta': return mac ? '⌘' : 'Meta';
+    case 'Control': return mac ? '⌃' : 'Ctrl';
+    case 'Option/Alt': case 'Alt': return mac ? '⌥' : 'Alt';
+    case 'Shift': return mac ? '⇧' : 'Shift';
+    case 'Escape': return 'Esc';
+    case 'Space': return zh ? '空白鍵' : 'Space';
+    case 'click': return zh ? '點選' : 'Click';
+    default: return arrows[key] ?? key;
+  }
+}
+
 export interface KeyboardShortcutEntry {
   keys: string[];
   action: Record<AppLanguage, string>;

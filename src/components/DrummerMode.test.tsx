@@ -705,6 +705,65 @@ const keyboardControls = {tempoUp:'KeyU',tempoDown:'KeyD',tap:'KeyT',playPause:'
 function saveKeyboardControls(keyboard = keyboardControls) {
   localStorage.setItem(MIDI_PROFILE_KEY, JSON.stringify({version:1,activeId:'keys',profiles:[{id:'keys',name:'Keys',device:{id:'keyboard',name:'Computer keyboard',manufacturer:''},bindings:{},keyboard}]}));
 }
+it('advertises current keyboard mappings only where the controls can act', () => {
+  saveKeyboardControls({
+    tempoUp: 'Equal', tempoDown: 'Minus', tap: 'Digit7', playPause: 'Space',
+    previous: 'ArrowLeft', next: 'Period',
+  });
+  mount();
+  const up = screen.getByRole('button', { name: '增加 1 BPM' });
+  const down = screen.getByRole('button', { name: '減少 1 BPM' });
+  const previous = screen.getByRole('button', { name: '上一首' });
+  const next = screen.getByRole('button', { name: '下一首' });
+  expect(up).toHaveAttribute('aria-keyshortcuts', '=');
+  expect(up).toHaveAttribute('aria-description', expect.stringContaining('長按'));
+  expect(up).not.toHaveAttribute('title');
+  expect(down).toHaveAttribute('aria-keyshortcuts', '-');
+  expect(screen.getByRole('button', { name: 'TAP 點按測速' })).toHaveAttribute('aria-keyshortcuts', '7');
+  expect(screen.getByRole('button', { name: '播放' })).toHaveAttribute('aria-keyshortcuts', 'Space');
+  expect(previous).not.toHaveAttribute('aria-keyshortcuts');
+  expect(next).toHaveAttribute('aria-keyshortcuts', '.');
+  expect(next).not.toHaveAttribute('title');
+
+  openSoundSettings();
+  expect(up).not.toHaveAttribute('aria-keyshortcuts');
+  closeSoundSettings();
+  expect(up).toHaveAttribute('aria-keyshortcuts', '=');
+  fireEvent.click(screen.getByRole('button', { name: '設定 MIDI 控制器' }));
+  fireEvent.click(screen.getByRole('button', { name: '設定鍵盤加速 +1 BPM' }));
+  fireEvent.keyDown(window, { code: 'ArrowUp', key: 'ArrowUp' });
+  fireEvent.keyUp(window, { code: 'ArrowUp', key: 'ArrowUp' });
+  fireEvent.click(screen.getByRole('button', { name: '關閉 MIDI 設定' }));
+  expect(up).toHaveAttribute('aria-keyshortcuts', 'ArrowUp');
+
+  fireEvent.click(songs().getByRole('button', { name: /^3 未定速度/ }));
+  expect(screen.getByRole('button', { name: '增加 1 BPM' })).not.toHaveAttribute('aria-keyshortcuts');
+  expect(screen.getByRole('button', { name: '播放' })).not.toHaveAttribute('aria-keyshortcuts');
+  expect(previous).toHaveAttribute('aria-keyshortcuts', 'ArrowLeft');
+  fireEvent.click(screen.getByRole('button', { name: '設定 MIDI 控制器' }));
+  fireEvent.click(screen.getByRole('button', { name: 'MIDI 控制器' }));
+  fireEvent.click(screen.getByRole('button', { name: '關閉 MIDI 設定' }));
+  expect(previous).not.toHaveAttribute('aria-keyshortcuts');
+  expect(next).toHaveAttribute('title', '下一首');
+});
+it('shows Escape on the control it activates in standard and performance modes', () => {
+  const rendered = mount();
+  const exit = screen.getByRole('button', { name: '退出鼓手模式' });
+  const stage = screen.getByRole('button', { name: '演出模式' });
+  expect(exit).toHaveAttribute('aria-keyshortcuts', 'Escape');
+  expect(stage).not.toHaveAttribute('aria-keyshortcuts');
+  fireEvent.click(stage);
+  expect(exit).not.toHaveAttribute('aria-keyshortcuts');
+  expect(screen.getByRole('button', { name: '一般模式' })).toHaveAttribute('aria-keyshortcuts', 'Escape');
+  fullscreen.isFullscreen = true;
+  rendered.rerender(<DrummerMode {...session} language="zh" onClose={vi.fn()}/>);
+  expect(stage).not.toHaveAttribute('aria-keyshortcuts');
+  fullscreen.isFullscreen = false;
+  rendered.rerender(<DrummerMode {...session} language="zh" onClose={vi.fn()}/>);
+  expect(stage).toHaveAttribute('aria-keyshortcuts', 'Escape');
+  fireEvent.click(screen.getByRole('button', { name: /^本曲節拍細分/ }));
+  expect(stage).not.toHaveAttribute('aria-keyshortcuts');
+});
 it('shows immediate press feedback for all mapped keys without delaying their actions', () => {
   vi.useFakeTimers();
   try {
