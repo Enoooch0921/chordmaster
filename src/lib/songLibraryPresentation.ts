@@ -1,18 +1,11 @@
 import type { Song, AppLanguage } from '../types';
 import { getLyricsBlocks } from '../utils/lyricsDocument';
 import { currentKeyMode, formatKeyName } from '../utils/keyMode';
+import { getSongDisplayCredits } from './songCredits';
 
 const formatSongLibraryCredits = (song: Song) => {
-  const lyricist = song.lyricist?.trim();
-  const composer = song.composer?.trim();
-  const translator = song.translator?.trim();
-  const versionNames = Array.from(new Set([lyricist, composer].filter(Boolean)));
-  const parts: string[] = [];
-
-  if (versionNames.length > 0) parts.push(versionNames.join(' / '));
-  if (translator) parts.push(translator);
-
-  return parts;
+  const { version, translator } = getSongDisplayCredits(song);
+  return [version, translator].filter(Boolean);
 };
 
 type Identity = { title: string; authors: string; version: string; language: string };

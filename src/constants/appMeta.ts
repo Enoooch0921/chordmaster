@@ -95,6 +95,12 @@ const localizedMeta: Record<AppLanguage, {
       {
         version: APP_VERSION,
         date: '2026-12-03',
+        title: 'Display matching song credits once',
+        bullets: ['Matching version and translation credits appear once in the song library, setlist summaries, and lyrics sheets.']
+      },
+      {
+        version: '0.12.95',
+        date: '2026-12-03',
         title: 'Fit a fifth bar on the previous line',
         bullets: ['Open Bar actions on the fifth bar and choose Fit on previous line. The fourth and fifth bars share the last slot and can be separated again.']
       },
@@ -1627,6 +1633,12 @@ const localizedMeta: Record<AppLanguage, {
     changelogEntries: [
       {
         version: APP_VERSION,
+        date: '2026-12-03',
+        title: '同名歌曲署名只顯示一次',
+        bullets: ['版本和翻譯的署名相同時，曲庫、歌單摘要及歌詞頁只顯示一次。']
+      },
+      {
+        version: '0.12.95',
         date: '2026-12-03',
         title: '同一行排五個小節',
         bullets: ['在第五小節的「小節操作」選擇「併入上一行」，第四、第五小節就會排在原本第四格的左右兩半。可隨時取消合併排版。']

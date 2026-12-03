@@ -5,6 +5,7 @@ import { LYRICS_BOOK_FONT } from '../utils/lyricsBook';
 import { formatLyricsForDisplay } from '../utils/lyricsDisplay';
 import { getSectionColor } from '../utils/musicUtils';
 import { getSectionBadgeStyle } from '../utils/sectionBadgeStyle';
+import { getSongDisplayCredits } from '../lib/songCredits';
 import React from 'react';
 import type { Song, AppLanguage, LyricsBlock } from '../types';
 import { getLyricsBlocks, getLyricsFields, getLyricsPairLayout, mainLyricsLabel, getLyricsLanguage, newLyricsBlock, paginateLyrics, updateLyricsBlocks, type LyricsFragment, type LyricsLanguage, type LyricsPage } from '../utils/lyricsDocument';
@@ -120,7 +121,7 @@ export default function LyricsSheet({ song, setlistSongNumber, language, onChang
   const textWidth = (728 - 32) / 2;
   const orderedBlocks = React.useMemo(() => sortLyricsSections(blocks), [blocks]);
   const visibleBlocks = orderedBlocks.filter(block => onChange || getLyricsFields(block, display).some(field => block[field].trim()));
-  const source = Array.from(new Set([song.lyricist?.trim(), song.composer?.trim()].filter(Boolean))).join(' / ');
+  const { version: source, translator } = getSongDisplayCredits(song);
 
   const save = (next: LyricsBlock[]) => onChange?.({ ...song, lyricsDoc: updateLyricsBlocks(doc, next) });
   const patchSelected = (patch: Partial<LyricsBlock>) => save(blocks.map(block => block.id === selectedId ? { ...block, ...patch } : block));
@@ -167,13 +168,13 @@ export default function LyricsSheet({ song, setlistSongNumber, language, onChang
     const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
     if (measureRef.current) observer?.observe(measureRef.current);
     return () => { disposed = true; observer?.disconnect(); };
-  }, [blocks, display, fontSize, lineHeight, reading, editing, song.title, setlistSongNumber, source, song.translator, Boolean(onChange)]);
+  }, [blocks, display, fontSize, lineHeight, reading, editing, song.title, setlistSongNumber, source, translator, Boolean(onChange)]);
 
   const header = (measure = false) => <div ref={measure ? headerRef : undefined} className="mb-5 border-b-2 border-stone-800 pb-3">
     <h1 className="break-words text-3xl font-bold tracking-tight">{setlistSongNumber ? `${setlistSongNumber}. ` : ''}《<SongTitle title={song.title}/>》</h1>
-    {(source || song.translator) && <div className="mt-2 text-sm leading-5 text-stone-500">
+    {(source || translator) && <div className="mt-2 text-sm leading-5 text-stone-500">
       {source && <div>{zh ? '出處' : 'Source'}：{source}</div>}
-      {song.translator && <div>{zh ? '翻譯' : 'Translation'}：{song.translator}</div>}
+      {translator && <div>{zh ? '翻譯' : 'Translation'}：{translator}</div>}
     </div>}
   </div>;
 

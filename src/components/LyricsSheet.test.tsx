@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { Song } from '../types';
 import LyricsSheet from './LyricsSheet';
@@ -9,6 +9,18 @@ function Editable() {
   const [current, setCurrent] = React.useState(song);
   return <LyricsSheet song={current} language="zh" onChange={setCurrent} />;
 }
+
+it('omits a repeated credit and keeps distinct or standalone translators on the printable lyrics sheet', () => {
+  const version = { ...song, composer: '讚美之泉' };
+  const { container, rerender } = render(<LyricsSheet song={{ ...version, translator: ' 讚美之泉 ' }} language="zh" exportMode />);
+  const page = () => within(container.querySelector<HTMLElement>('[data-print-page]')!);
+  expect(page().getByText('出處：讚美之泉')).toBeInTheDocument();
+  expect(page().queryByText('翻譯：讚美之泉')).not.toBeInTheDocument();
+  rerender(<LyricsSheet song={{ ...version, translator: '譯者乙' }} language="zh" exportMode />);
+  expect(page().getByText('翻譯：譯者乙')).toBeInTheDocument();
+  rerender(<LyricsSheet song={{ ...song, translator: '讚美之泉' }} language="zh" exportMode />);
+  expect(page().getByText('翻譯：讚美之泉')).toBeInTheDocument();
+});
 
 describe('lyrics in-place editing', () => {
   it('shows grouped verses while an edit still targets the original block and keeps chart order', () => {

@@ -7,6 +7,7 @@ import { useSongLibraryPreferences } from './hooks/useSongLibraryPreferences';
 import { EMPTY_LIBRARY_FILTERS, libraryFilterCount, libraryKey, matchesLibraryFilters, type LibraryFilters, type LibraryScope } from './lib/songLibraryFilters';
 import { searchItemsWithMatches } from './lib/songSearch';
 import { getSongLibraryMeta } from './lib/songLibraryPresentation';
+import { getSongDisplayCredits, getSongVersionText } from './lib/songCredits';
 import SongTitle from './components/SongTitle';
 import { applySheetReview, type SheetReviewEdit } from './lib/sheetReview';
 import { confirmChordTiming, indexTimingReviews, moveChordToBeat, transferChartChord, type ChartTimingControls } from './lib/chordTimingReview';
@@ -643,10 +644,6 @@ const openSystemShareSheet = async (shareUrl: string, title: string) => {
   }
   return false;
 };
-
-const getSongVersionSummary = (song: Song) => (
-  Array.from(new Set([song.lyricist?.trim(), song.composer?.trim()].filter(Boolean))).join(' / ')
-);
 
 const isReferenceOnlySongChange = (previousSong: Song, nextSong: Song): boolean => {
   if (previousSong.sections !== nextSong.sections || previousSong.references === nextSong.references) {
@@ -2909,7 +2906,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   const mobileMetadataCapo = isSetlistMode ? currentSetlistCapo : currentCapo;
   const mobileMetadataTempo = typeof mobileMetadataSong?.tempo === 'number' ? `${mobileMetadataSong.tempo}` : '—';
   const mobileMetadataTime = mobileMetadataSong?.timeSignature?.trim() || '—';
-  const mobileMetadataVersion = mobileMetadataSong ? getSongVersionSummary(mobileMetadataSong) : '';
+  const mobileMetadataVersion = mobileMetadataSong ? getSongVersionText(mobileMetadataSong) : '';
   const mobileMetadataTranslator = mobileMetadataSong?.translator?.trim() || '';
   const activeReferenceSong = isSetlistMode ? activeSetlistPreviewSong : song;
   const activeReferenceCurrentKey = isSetlistMode ? currentSetlistKey : song.currentKey;
@@ -3050,14 +3047,13 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   const getSetlistSongInfoSummary = (item: SetlistSong, sourceSong: Song) => {
     const effectiveKey = item.overrideKey ?? sourceSong.currentKey;
     const displaySong = item.songData ?? sourceSong;
-    const versionSummary = getSongVersionSummary(displaySong);
-    const translator = displaySong.translator?.trim();
+    const { version, translator } = getSongDisplayCredits(displaySong);
 
     return [
       `${copy.key} ${formatKeyName(effectiveKey, currentKeyMode(displaySong))}`,
       typeof displaySong.tempo === 'number' ? `${displaySong.tempo} BPM` : '',
       displaySong.timeSignature,
-      versionSummary,
+      version,
       translator
     ].filter(Boolean).join(' · ');
   };
@@ -11765,7 +11761,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     const translators = new Set<string>();
 
     songs.forEach((item) => {
-      const version = getSongVersionSummary(item).trim();
+      const version = getSongVersionText(item).trim();
       const translator = item.translator?.trim();
 
       if (version) versions.add(version);
@@ -12499,10 +12495,12 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                 ? selectedSetlistSourceStatus : setlistSourceStatuses.get(item.id) ?? 'aligned';
               const sourceStatusLabel = getSetlistSourceStatusLabel(sourceStatus, language);
               const effectiveTempo = activePreviewEditSession?.previewIdentity === item.id ? activePreviewEditSession.draftSong.tempo : displaySong.tempo;
+              const { version, translator } = getSongDisplayCredits(displaySong);
               const songInfoSummary = [
                 !isJoinedSetlist && `${language === 'zh' ? '原調' : 'Original'} ${formatKeyName(displaySong.originalKey, displaySong.originalKeyMode)}`,
                 displaySong.timeSignature,
-                getSongVersionSummary(displaySong), displaySong.translator?.trim()
+                version,
+                translator
               ].filter(Boolean).join(' · ');
               const isDropTarget = dragOverSetlistSongId === item.id;
               const isDragging = draggingSetlistSongId === item.id;
