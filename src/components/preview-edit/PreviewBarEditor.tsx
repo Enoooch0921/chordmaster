@@ -126,7 +126,7 @@ import {
   updateEditableBarFields,
   updateBarById
 } from '../../lib/songEditing';
-import { getTransposeOffset, parseNashvilleToChord, transposeKeyWithPreference } from '../../utils/musicUtils';
+import { getTransposeOffset, isNashville, parseNashvilleToChord, transposeKeyWithPreference } from '../../utils/musicUtils';
 import {
   JianpuInputGlyph,
   JianpuTripletKeyGlyph,
@@ -425,6 +425,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
   const [barText, setBarText] = React.useState('');
   const [composingChord, setComposingChord] = React.useState<string | null>(null);
   const [rejectedChord, setRejectedChord] = React.useState<string | null>(null);
+  const [typingDegree, setTypingDegree] = React.useState(false);
   const chordCompositionActive = React.useRef(false);
   // Immutable chord data is also what Undo/Redo restores. Button boundaries
   // are transient editing information and never become part of a saved song.
@@ -487,7 +488,10 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
     storedKey,
     displayedKey
   });
-  const directChordText = rejectedChord ?? displayedChord;
+  // Keep a typed degree editable as a number even when the score displays its letter name.
+  const acceptedChordText = typingDegree && chordInputMode === 'letters' && isNashville(storedChord)
+    ? storedChord : displayedChord;
+  const directChordText = rejectedChord ?? acceptedChordText;
   const chordParts = parseChordParts(displayedChord, chordInputMode);
   const rootChoices = chordInputMode === 'letters'
     ? ['C', 'D', 'E', 'F', 'G', 'A', 'B']
@@ -574,7 +578,8 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
     setNotationActionError(null);
     setMultiRestActionError(null);
     setRejectedChord(null);
-  }, [deviceLayout, notationMode, session.previewIdentity, session.target.sectionId, session.target.barId, session.target.field, session.target.slotIndex, editOffset]);
+    setTypingDegree(false);
+  }, [deviceLayout, notationMode, chordInputMode, session.previewIdentity, session.target.sectionId, session.target.barId, session.target.field, session.target.slotIndex, editOffset]);
 
   React.useEffect(() => {
     setBassMode(false);
@@ -682,6 +687,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
     const nextBar = findSongBar(draft, session.target)?.bar;
     if (!bar || !nextBar) return;
     setRejectedChord(null);
+    setTypingDegree(false);
     const previousPositions = keySteps.current.get(chordData(bar));
     if (source === 'key' || previousPositions) {
       const positions = new Map(previousPositions);
@@ -739,20 +745,23 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
   }
 
   function applyDirectChordText(value: string) {
-    const parsed = chordInputMode === 'letters' ? parseDirectLetterChord(value) : null;
+    const degreeInput = chordInputMode === 'letters' && /^\s*\/?#?[1-7]/.test(value);
+    const parsed = chordInputMode === 'letters'
+      ? parseDirectLetterChord(degreeInput ? parseNashvilleToChord(value.trim(), displayedKey) : value)
+      : null;
     if (parsed === 'multiple') {
       setRejectedChord(value);
       setMultiRestActionError(language === 'zh' ? '此位置只放一個和弦，請點選下一個拍位。' : 'Select another beat position to add another chord.');
       return;
     }
-    const chord = parsed?.chord ?? value;
-    if (rejectedChord !== null && chord === displayedChord) {
+    const chord = degreeInput ? value : parsed?.chord ?? value;
+    if (rejectedChord !== null && chord === acceptedChordText) {
       setRejectedChord(null);
       setMultiRestActionError(null);
       return;
     }
     const mergeKey = `slot-text:${bar?.id}:${session.target.slotIndex}${editOffset === undefined ? '' : `:${editOffset}`}`;
-    applyDisplayedChord(chord, mergeKey);
+    if (applyDisplayedChord(chord, mergeKey) && degreeInput) setTypingDegree(true);
   }
 
   function insertBeatBefore() {
@@ -2612,6 +2621,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
     setAuditionSelection(null);
     setBassMode(false);
     setRejectedChord(null);
+    setTypingDegree(false);
     setMultiRestActionError(null);
     onNotationCursorChange({kind: 'chord', slotIndex: beat, rawChordIndex: beatSlots[beat]?.rawChordIndex ?? null,
       editOffset: offset, auditionOffset: offset});

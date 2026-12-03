@@ -478,6 +478,37 @@ describe('PreviewBarEditor', () => {
     expect(screen.getByRole('textbox', { name: '和弦直接輸入' })).toHaveValue('b6');
   });
 
+  it.each(['E', 'C'] as const)('finishes a typed flat degree in E with %s as the stored key', async storedKey => {
+    const source: Song = { ...song, originalKey: storedKey, currentKey: 'E', sections: [{ ...song.sections[0], bars: [{
+      id: 'bar-1', chords: ['1', '', '', '5']
+    }] }] };
+    let session = createPreviewEditSession({ song: source, target, inputMode: 'letters' });
+    const { onApplyDraft, rerenderSession } = renderEditor({ session, storedKey, displayedKey: 'E', storageMode: 'nashville' });
+    const user = userEvent.setup();
+    const capture = screen.getByRole('textbox', { name: '和弦直接輸入' });
+
+    for (const [key, token] of [['6', '6'], ['b', '6b']]) {
+      await user.keyboard(key);
+      expect(onApplyDraft.mock.lastCall![0].sections[0].bars[0].chords[1]).toBe(token);
+      session = applyPreviewDraft(session, onApplyDraft.mock.lastCall![0]);
+      rerenderSession(session);
+      expect(capture).toHaveValue(token);
+      expect(screen.queryByText(/一個和弦/)).not.toBeInTheDocument();
+    }
+
+    const bar = session.draftSong.sections[0].bars[0];
+    expect(bar.chords).toEqual(['1', '6b', '', '5']);
+    expect(bar.chordSubdivisions ?? []).toHaveLength(0);
+    onApplyDraft.mockClear();
+    await user.keyboard('B');
+    expect(capture).toHaveValue('6bB');
+    expect(onApplyDraft).not.toHaveBeenCalled();
+    expect(screen.getByText(/一個和弦/)).toBeInTheDocument();
+    rerenderSession({ ...session, target: { ...target, slotIndex: 2, anchorKey: 'song-1|section-1|bar-1|chords|2' } });
+    rerenderSession(session);
+    expect(capture).toHaveValue('C');
+  });
+
   it.each(['phone', 'desktop'] as const)('selects and removes a double barline on %s', async (deviceLayout) => {
     const user = userEvent.setup();
     const source: Song = { ...song, sections: [{ ...song.sections[0], bars: [{ id: 'bar-1', chords: ['C'], repeatStart: true, finalBar: true }] }] };
@@ -1955,6 +1986,28 @@ describe('PreviewBarEditor', () => {
     }
     expect(capture.value).toBe(input[0].toUpperCase() + input.slice(1));
     expect(session.draftSong.sections[0].bars[0].chordSubdivisions ?? []).toHaveLength(0);
+  });
+
+  it('allows an unfinished flat alteration while typing a letter chord', async () => {
+    const source: Song = { ...song, originalKey: 'E', currentKey: 'E', sections: [{ ...song.sections[0], bars: [{
+      id: 'bar-1', chords: ['E', 'E', '', 'B']
+    }] }] };
+    let session = createPreviewEditSession({ song: source, target, inputMode: 'letters' });
+    const { onApplyDraft, rerenderSession } = renderEditor({ session, storedKey: 'E', displayedKey: 'E' });
+    const user = userEvent.setup();
+    const capture = screen.getByRole('textbox', { name: '和弦直接輸入' });
+
+    for (const [key, expected] of [['6', 'E6'], ['b', 'E6b'], ['9', 'E6b9']]) {
+      await user.keyboard(key);
+      session = applyPreviewDraft(session, onApplyDraft.mock.lastCall![0]);
+      rerenderSession(session);
+      expect(capture).toHaveValue(expected);
+      expect(screen.queryByText(/一個和弦/)).not.toBeInTheDocument();
+    }
+
+    const bar = session.draftSong.sections[0].bars[0];
+    expect(bar.chords).toEqual(['E', 'E6b9', '', 'B']);
+    expect(bar.chordSubdivisions ?? []).toHaveLength(0);
   });
 
   it.each([

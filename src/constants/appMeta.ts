@@ -95,6 +95,12 @@ const localizedMeta: Record<AppLanguage, {
       {
         version: APP_VERSION,
         date: '2026-12-03',
+        title: 'Fix typing chord accidentals',
+        bullets: ['Enter chords such as 6b and F#m7b5 one key at a time. A flat sign stays with the chord being edited.']
+      },
+      {
+        version: '0.12.93',
+        date: '2026-12-03',
         title: 'Choose a position for each chord',
         bullets: ['Select a beat position before entering another chord. Press & or open the beat subdivision controls to use the second half of the beat.']
       },
@@ -1615,6 +1621,12 @@ const localizedMeta: Record<AppLanguage, {
     changelogEntries: [
       {
         version: APP_VERSION,
+        date: '2026-12-03',
+        title: '修正和弦降記號輸入',
+        bullets: ['可逐字輸入 6b、F#m7b5 等和弦，降記號會正確接在目前編輯的和弦。']
+      },
+      {
+        version: '0.12.93',
         date: '2026-12-03',
         title: '和弦依選定拍位輸入',
         bullets: ['輸入下一個和弦前先選拍位。按 & 或開啟「拍內和弦」即可選擇後半拍。']
