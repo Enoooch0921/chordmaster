@@ -95,6 +95,17 @@ const localizedMeta: Record<AppLanguage, {
       {
         version: APP_VERSION,
         date: '2026-12-03',
+        title: 'Notation shortcuts and rhythm selection',
+        bullets: [
+          'Hover over or focus a function key to see its shortcut. Chord rests, rhythm and jianpu share duration keys.',
+          'Moving left into the previous bar selects its last rhythm note or rest. Duration edits keep that event selected.',
+          'Fill remaining slashes starts at the selected beat if it is empty and skips occupied beats.',
+          'Save Tempo appears after a BPM change. Chord playback continues across chart refreshes when the playback content stays the same.'
+        ]
+      },
+      {
+        version: '0.12.100',
+        date: '2026-12-03',
         title: 'Chord playback follows the written rhythm',
         bullets: ['The piano plays the written attacks and rests in the main rhythm line, including chords anticipated across a barline.']
       },
@@ -1657,6 +1668,17 @@ const localizedMeta: Record<AppLanguage, {
     changelogEntries: [
       {
         version: APP_VERSION,
+        date: '2026-12-03',
+        title: '編譜快捷鍵與節奏選取',
+        bullets: [
+          '將滑鼠停在功能鍵上或用鍵盤選到功能鍵，就會顯示快捷鍵。和弦休止、節奏與簡譜共用時值鍵。',
+          '往左跨回上一小節會選取最後一個音符或休止符。改變時值後會維持選取。',
+          '補滿延拍斜線會從選中的空拍開始，並跳過已有內容的拍位。',
+          '調整 BPM 後才會顯示「儲存速度」。譜面重新整理時，相同播放內容可繼續試聽。'
+        ]
+      },
+      {
+        version: '0.12.100',
         date: '2026-12-03',
         title: '和弦試聽跟著譜面節奏',
         bullets: ['鋼琴依主節奏列在指定拍位起音和休止，也能在小節線前彈出標記為提前的和弦。']
