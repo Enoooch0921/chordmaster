@@ -95,6 +95,12 @@ const localizedMeta: Record<AppLanguage, {
       {
         version: APP_VERSION,
         date: '2026-12-03',
+        title: 'Chord playback follows the written rhythm',
+        bullets: ['The piano plays the written attacks and rests in the main rhythm line, including chords anticipated across a barline.']
+      },
+      {
+        version: '0.12.99',
+        date: '2026-12-03',
         title: 'Save BPM from Drummer Mode',
         bullets: ['Adjust the metronome, then choose Save Tempo to store the BPM on the active song’s setlist chart.']
       },
@@ -1651,6 +1657,12 @@ const localizedMeta: Record<AppLanguage, {
     changelogEntries: [
       {
         version: APP_VERSION,
+        date: '2026-12-03',
+        title: '和弦試聽跟著譜面節奏',
+        bullets: ['鋼琴依主節奏列在指定拍位起音和休止，也能在小節線前彈出標記為提前的和弦。']
+      },
+      {
+        version: '0.12.99',
         date: '2026-12-03',
         title: '鼓手模式可儲存歌曲速度',
         bullets: ['用 TAP 或加減鍵調好速度後，點「儲存速度」即可把 BPM 寫到當前歌曲的歌單譜面。']

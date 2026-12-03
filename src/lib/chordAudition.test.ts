@@ -202,6 +202,86 @@ it('keeps the upper chord when just the slash bass moves, and cuts it at a rest'
   expect(buildChordAudition(score([{chords:['1']}],{originalKeyUnspecified:true}), target, 'chord').issue?.kind).toBe('key');
 });
 
+it('voices a slash bass on the written eighth-note attack after a rhythm rest', () => {
+  const song = score([{
+    chords: ['B'],
+    chordSubdivisions: [{ beat: 1, offset: .5, chord: 'A/B' }, { beat: 2, offset: .5, chord: 'B' }],
+    rhythm: '/ er e er e /',
+  }]);
+  const plan = buildChordAudition(song, target, 'bar');
+  expect(plan.sounds).toEqual([
+    { start: 0, end: .5, notes: [47, 59, 63, 66] },
+    { start: .75, end: 1, notes: [47, 57, 61, 64] },
+    { start: 1.25, end: 2, notes: [47, 59, 63, 66] },
+  ]);
+  expect([...auditionBeats(plan.bars)].map(beat => beat.at)).toEqual([0, .5, 1, 1.5]);
+});
+
+it('rearticulates a single chord on each written note and keeps a mid-bar rest silent', () => {
+  const song = score([{ chords: ['B'], rhythm: 'q er e er e /' }]);
+  const bMajor = [47, 59, 63, 66];
+  expect(buildChordAudition(song, target, 'bar').sounds).toEqual([
+    { start: 0, end: .5, notes: bMajor },
+    { start: .75, end: 1, notes: bMajor },
+    { start: 1.25, end: 2, notes: bMajor },
+  ]);
+  expect(buildChordAudition(song, { ...target, slotIndex: 1 }, 'section').sounds).toEqual([
+    { start: .25, end: .5, notes: bMajor },
+    { start: .75, end: 1.5, notes: bMajor },
+  ]);
+  expect(buildChordAudition(song, target, 'chord').sounds).toEqual([{ start: 0, end: 1.5, notes: bMajor }]);
+});
+
+it('keeps the newest harmony through a written rest and uses it when playing resumes', () => {
+  const song = score([{ chords: ['C', 'F', 'G', ''], rhythm: 'e hr e q' }]);
+  expect(buildChordAudition(song, target, 'bar').sounds.map(({ start, end, notes }) => [start, end, notes[0] % 12]))
+    .toEqual([[0, .25, 0], [1.25, 1.5, 7], [1.5, 2, 7]]);
+});
+
+it('continues regular harmony in unspecified beats and keeps independent rhythm voices separate', () => {
+  const song = score([{ chords: ['C', '', 'G', ''], rhythm: 'q qx',
+    rhythmVoices: [{ id: 'drums', label: 'Dr', rhythm: 'hr hr' }] }]);
+  expect(buildChordAudition(song, target, 'bar').sounds.map(({ start, end }) => [start, end]))
+    .toEqual([[0, 1], [1, 2]]);
+});
+
+it('plays the pushed eighth before the barline and releases for the next downbeat rest', () => {
+  const first: Bar = { chords: ['B<'], rhythm: '/ / / er e' };
+  const second: Bar = { chords: ['B<'], rhythm: 'er e q qr qr' };
+  const song = score([first, second]);
+  const full = buildChordAudition(song, target, 'song');
+  expect(full.sounds.map(({ start, end }) => [start, end])).toEqual([
+    [0, 1.5], [1.75, 2], [2.25, 2.5], [2.5, 3],
+  ]);
+  expect(full.bars.map(({ start, end }) => [start, end])).toEqual([[0, 2], [2, 4]]);
+  const changed = score([first, { ...second, chords: ['A<'] }]);
+  expect(buildChordAudition(changed, target, 'bar').sounds).toEqual([
+    { start: 0, end: 1.5, notes: [47, 59, 63, 66] },
+    { start: 1.75, end: 2, notes: [45, 57, 61, 64] },
+  ]);
+});
+
+it('sustains a written rhythm tie across the barline only while the harmony matches', () => {
+  const first: Bar = { chords: ['C'], rhythm: 'hr qr q~' };
+  const second: Bar = { chords: ['C'], rhythm: 'q q hr' };
+  expect(buildChordAudition(score([first, second]), target, 'song').sounds.map(({ start, end }) => [start, end]))
+    .toEqual([[1.5, 2.5], [2.5, 3]]);
+  const changed = score([first, { ...second, chords: ['D'] }]);
+  expect(buildChordAudition(changed, target, 'song').sounds.map(({ start, end }) => [start, end]))
+    .toEqual([[1.5, 2], [2, 2.5], [2.5, 3]]);
+});
+
+it('uses dotted-pulse slashes with notated eighth-note chord positions in 6/8 and repeats the rhythm', () => {
+  const song = score([
+    { chords: ['C', '', '', '', 'G', ''], rhythm: '/ er s s e' },
+    { chords: ['%'] },
+  ], { timeSignature: '6/8' });
+  expect(buildChordAudition(song, target, 'song').sounds.map(({ start, end, notes }) => [start, end, notes[0] % 12])).toEqual([
+    [0, .75, 0], [1, 1.125, 7], [1.125, 1.25, 7], [1.25, 1.5, 7],
+    [1.5, 2.25, 0], [2.5, 2.625, 7], [2.625, 2.75, 7], [2.75, 3, 7],
+  ]);
+});
+
 it('plays pushes and pulls half a notated beat away, including decorated chords and repeats', () => {
   const song = score([{chords:['C', 'Dm>^', '(G/B<)^', 'F']}, {chords:['%']}]);
   const section = buildChordAudition(song,target,'section');

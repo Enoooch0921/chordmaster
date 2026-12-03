@@ -6,6 +6,7 @@ import { getParenthesizedChordInner } from '../utils/musicUtils';
 import { CHORD_TIMING_ARROW, QUARTER_BEAT_PUSH, TRAILING_CHORD_MODIFIERS } from '../utils/chordModifiers';
 import { getChordEvents } from '../utils/chordSubdivisions';
 import { isClosedBar } from '../utils/closedBar';
+import { parseRhythmNotation, rhythmUnitsEqual, rhythmUnitsGreater } from '../utils/rhythmUtils';
 import { getSongTempoStates } from '../utils/tempoEvents';
 import { AUDITION_FALLBACK_BPM } from './practiceTuning';
 import { hasUnmeteredChords } from '../utils/unmeteredChords';
@@ -67,6 +68,8 @@ export function* auditionBeats(bars: AuditionBar[]) {
 
 type Attack = { position: number; written: number; harmony: Harmony };
 type TimedAttack = { at: number; harmony: Harmony };
+type RhythmCue = { start: number; end: number; rest: boolean; tieAfter: boolean };
+const TIMELINE_EPSILON = 1e-7;
 
 function chordTimingShift(token: string) {
   const suffix = (value: string) => value.match(TRAILING_CHORD_MODIFIERS)?.[0] ?? '';
@@ -77,8 +80,66 @@ function chordTimingShift(token: string) {
   return arrow === '<' ? -0.5 : arrow === '>' ? 0.5 : 0;
 }
 
+function appendRhythm(cues: RhythmCue[], notation: string | undefined, meter: string, downbeat: number, quarterSeconds: number) {
+  if (!notation) return;
+  const { events, invalidTokens, barUnits } = parseRhythmNotation(notation, meter);
+  // An unrecognized token can occupy time that the parser could not account for.
+  if (invalidTokens.length) return;
+  // Rhythm units are sixteenths, independent of the meter's beat grouping.
+  const secondsAt = (unit: number) => downbeat + unit * quarterSeconds / 4;
+  for (const event of events) {
+    if (!rhythmUnitsGreater(barUnits, event.startUnit)) break;
+    if (event.isHidden || event.isSlash) continue;
+    const endUnit = Math.min(event.endUnit, barUnits);
+    cues.push({ start: secondsAt(event.startUnit), end: secondsAt(endUnit), rest: event.isRest,
+      tieAfter: event.tieAfter && rhythmUnitsEqual(endUnit, event.endUnit) });
+  }
+}
+
+/** Add the rhythm's attacks and silences without losing the harmony carried through them. */
+function applyRhythm(sounds: AuditionNote[], rhythm: RhythmCue[], origin: number): AuditionNote[] {
+  if (!rhythm.length) return sounds;
+  const result: AuditionNote[] = [];
+  let index = 0;
+  for (const sound of sounds) {
+    let start = sound.start;
+    let tied = false;
+    const append = (end: number) => {
+      if (end - start <= TIMELINE_EPSILON) return;
+      const last = result.at(-1);
+      if (tied && last && Math.abs(last.end - start) < TIMELINE_EPSILON
+        && last.notes.length === sound.notes.length && last.notes.every((note, i) => note === sound.notes[i])) {
+        last.end = end;
+      } else {
+        result.push({ ...sound, start, end });
+      }
+    };
+    for (; index < rhythm.length; index++) {
+      const cue = rhythm[index];
+      const at = cue.start - origin;
+      if (at >= sound.end - TIMELINE_EPSILON) break;
+      if (cue.rest) {
+        const end = cue.end - origin;
+        if (end <= start + TIMELINE_EPSILON) continue;
+        append(at);
+        start = end;
+        tied = false;
+        // A rest can span several written chord changes.
+        if (end > sound.end + TIMELINE_EPSILON) break;
+      } else if (at >= start - TIMELINE_EPSILON) {
+        append(at);
+        start = Math.max(start, at);
+        const previous = rhythm[index - 1];
+        tied = Boolean(previous?.tieAfter && Math.abs(previous.end - cue.start) < TIMELINE_EPSILON);
+      }
+    }
+    append(sound.end);
+  }
+  return result;
+}
+
 /** Resolve overlaps on the audio timeline before deriving any note lengths. */
-function renderAttacks(plan: AuditionPlan, events: TimedAttack[], origin: number, melody: AuditionNote[]) {
+function renderAttacks(plan: AuditionPlan, events: TimedAttack[], origin: number, melody: AuditionNote[], rhythm: RhythmCue[]) {
   events.sort((a, b) => a.at - b.at);
   for (const [index, event] of events.entries()) {
     const start = Math.max(0, event.at - origin);
@@ -95,6 +156,7 @@ function renderAttacks(plan: AuditionPlan, events: TimedAttack[], origin: number
     }
     if (event.harmony.notes.length) plan.sounds.push({ start, end, notes: event.harmony.notes });
   }
+  plan.sounds = applyRhythm(plan.sounds, rhythm, origin);
   for (const note of melody) {
     const start = Math.max(0, note.start - origin);
     const end = Math.min(plan.duration, note.end - origin);
@@ -195,9 +257,10 @@ function buildLinearAudition(song: Song, target: AuditionTarget, scope: Exclude<
   let meterKnown = !song.timeSignatureUnspecified;
   let keyKnown = !song.originalKeyUnspecified;
   let current: Harmony = { notes: [] };
-  let previous: { attacks: Attack[]; meter: string } | undefined;
+  let previous: { attacks: Attack[]; meter: string; rhythm?: string } | undefined;
   const timeline: TimedAttack[] = [];
   const melody: AuditionNote[] = [];
+  const rhythmCues: RhythmCue[] = [];
   let tied = false;
   const occurrences = new Map<string, number>();
   let previousQuarterSeconds: number | undefined;
@@ -240,6 +303,7 @@ function buildLinearAudition(song: Song, target: AuditionTarget, scope: Exclude<
       let attacks: Attack[] = [];
       let repeated = false;
       let count = 1;
+      let rhythm = bar.rhythm?.trim();
       const raw = getChordEvents(bar, beats).filter(event => event.beat >= 0 && event.beat < beats);
       const repeat = raw.some(event => event.chord === '%');
 
@@ -250,13 +314,14 @@ function buildLinearAudition(song: Song, target: AuditionTarget, scope: Exclude<
       } else if (!single && (untimed || !known || bar.chords.includes('||'))) {
         if (audible) {
           if (!lookahead) plan.issue = { kind: 'timing' };
-          return renderAttacks(plan, timeline, origin, melody);
+          return renderAttacks(plan, timeline, origin, melody, rhythmCues);
         }
         current = { notes: [] };
         previous = undefined;
         previousQuarterSeconds = undefined;
         timeline.length = 0;
         melody.length = 0;
+        rhythmCues.length = 0;
         tied = false;
         latestAttack = -Infinity;
         continue;
@@ -264,17 +329,19 @@ function buildLinearAudition(song: Song, target: AuditionTarget, scope: Exclude<
         if (!previous || previous.meter !== meter) {
           if (audible) {
             if (!lookahead) plan.issue = { kind: 'repeat' };
-            return renderAttacks(plan, timeline, origin, melody);
+            return renderAttacks(plan, timeline, origin, melody, rhythmCues);
           }
           previous = undefined;
           current = { notes: [] };
           timeline.length = 0;
           melody.length = 0;
+          rhythmCues.length = 0;
           tied = false;
           latestAttack = -Infinity;
           continue;
         }
         attacks = previous.attacks;
+        rhythm ||= previous.rhythm;
         repeated = true;
       } else {
         let preceding = current;
@@ -291,7 +358,7 @@ function buildLinearAudition(song: Song, target: AuditionTarget, scope: Exclude<
           attacks.push({ written, position: written + chordTimingShift(token), harmony });
           preceding = harmony;
         }
-        // A blank measure sustains the preceding harmony. Only a written rest releases it.
+        // Keep the last harmony available for blank measures and rhythm-only attacks.
       }
 
       if (single) {
@@ -324,7 +391,7 @@ function buildLinearAudition(song: Song, target: AuditionTarget, scope: Exclude<
 
       attacks.sort((a, b) => a.position - b.position);
       // Repeat the original opening harmony as well as its later attacks.
-      previous = { meter, attacks: attacks.length && attacks[0].position <= 0 ? attacks
+      previous = { meter, rhythm, attacks: attacks.length && attacks[0].position <= 0 ? attacks
         : [{ position: 0, written: 0, harmony: current }, ...attacks] };
 
       const first = selected && (scope === 'section' || scope === 'song') ? cursor : 0;
@@ -352,7 +419,8 @@ function buildLinearAudition(song: Song, target: AuditionTarget, scope: Exclude<
           current = event.harmony;
         }
       }
-      if (lookahead) return renderAttacks(plan, timeline, origin, melody);
+      if (lookahead) return renderAttacks(plan, timeline, origin, melody, rhythmCues);
+      if (scope !== 'chord') appendRhythm(rhythmCues, rhythm, meter, downbeat, quarterSeconds);
       tied = scope !== 'chord' && keyKnown && Boolean(bar.riff?.trim()) && bar.riff.trim() !== '-'
         && appendMelody(melody, bar.riff, sounding[s][b], meter, downbeat, beatSeconds, tied);
       if (audible) {
@@ -366,5 +434,5 @@ function buildLinearAudition(song: Song, target: AuditionTarget, scope: Exclude<
       previousQuarterSeconds = quarterSeconds;
     }
   }
-  return renderAttacks(plan, timeline, origin, melody);
+  return renderAttacks(plan, timeline, origin, melody, rhythmCues);
 }
