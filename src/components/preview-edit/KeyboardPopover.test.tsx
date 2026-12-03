@@ -20,7 +20,9 @@ it('focuses the visible positioned panel, preserves an input focus on resize, an
     vi.spyOn(trigger, 'getBoundingClientRect').mockReturnValue({ left: 300, right: 350, top: 400, bottom: 440, width: 50, height: 40, x: 300, y: 400, toJSON() {} });
     fireEvent(window, new Event('resize'));
     expect(input).toHaveFocus();
-    fireEvent.click(screen.getByRole('button', { name: 'Close settings' }));
+    const close = screen.getByRole('button', { name: 'Close settings' });
+    expect(close).toHaveAttribute('aria-keyshortcuts', 'Escape');
+    fireEvent.click(close);
     expect(trigger).toHaveFocus();
     expect(panel).toHaveAttribute('inert');
     await waitFor(() => expect(panel).not.toBeInTheDocument());

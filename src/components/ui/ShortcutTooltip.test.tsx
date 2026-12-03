@@ -72,4 +72,16 @@ describe('shortcut tooltip', () => {
     expect(screen.queryByRole('tooltip')).toBeNull();
     expect(button).toHaveAttribute('aria-describedby', 'save-context');
   });
+
+  it('shows literal chord text as input and keeps articulation symbols intact', () => {
+    vi.useFakeTimers();
+    render(<><button data-shortcut-input="F#m7/A^">小七</button><ShortcutTooltip language="zh"/></>);
+    const button = screen.getByRole('button', { name: '小七' });
+    hover(button, 'pointerOver');
+    wait(500);
+    const tooltip = screen.getByRole('tooltip');
+    expect(within(tooltip).getByText('輸入')).toBeVisible();
+    expect(tooltip.querySelector('kbd')).toHaveTextContent('F#m7/A^');
+    expect(button).not.toHaveAttribute('aria-keyshortcuts');
+  });
 });

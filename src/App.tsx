@@ -14831,6 +14831,8 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                   onNavigate={handlePreviewEditNavigate}
                   onStructure={action => action === 'paste-bar-after' && previewClipboardRef.current ? requestPreviewPaste(previewClipboardRef.current.content, null) : handlePreviewEditStructure(action)}
                   hasCopiedBar={Boolean(previewBarClipboard)}
+                  canCopyChordWithShortcut={activePreviewSelectedBars.every(({ sectionId, barId }) =>
+                    sectionId === activePreviewEditSession.target.sectionId && barId === activePreviewEditSession.target.barId)}
                   hasCopiedJianpu={Boolean(previewBarClipboard)}
                   onCopyJianpu={copyPreviewSelectedBars}
                   onPasteJianpu={() => previewClipboardRef.current && requestPreviewPaste(previewClipboardRef.current.content, null)}

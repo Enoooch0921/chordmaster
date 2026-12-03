@@ -5,6 +5,8 @@ export const WORKSPACE_SHORTCUTS = {
   undo: 'Control+Z Meta+Z',
   redo: 'Control+Shift+Z Meta+Shift+Z Control+Y Meta+Y',
   help: 'Shift+/ Control+/ Meta+/',
+  copy: 'Control+C Meta+C',
+  paste: 'Control+V Meta+V',
 };
 
 const arrows: Record<string, string> = { ArrowLeft: '←', ArrowRight: '→', ArrowDown: '↓', ArrowUp: '↑' };

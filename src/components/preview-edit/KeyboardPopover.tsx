@@ -65,7 +65,7 @@ export default function KeyboardPopover({ label, triggerLabel = label, closeLabe
       className="rounded-xl border border-slate-200 bg-[var(--color-surface-raised)] p-2 shadow-xl"
       onKeyDown={event => event.stopPropagation()} onMouseDown={event => event.stopPropagation()}>
       <header className={phoneDock ? "phone-dock-picker-heading" : "mb-2 flex items-center justify-between text-xs font-semibold"}><span>{label}</span>
-        <button type="button" className="flex size-8 items-center justify-center rounded-md" aria-label={closeLabel} onClick={() => { setOpen(false); trigger.current?.focus({ preventScroll: true }); }}><X size={16}/></button>
+        <button type="button" className="flex size-8 items-center justify-center rounded-md" aria-label={closeLabel} aria-keyshortcuts="Escape" onClick={() => { setOpen(false); trigger.current?.focus({ preventScroll: true }); }}><X size={16} aria-hidden="true"/></button>
       </header>{children}
     </AnimatedPopover>, phoneDock ?? document.body)}
   </>;

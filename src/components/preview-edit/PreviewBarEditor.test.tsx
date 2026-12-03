@@ -80,6 +80,41 @@ const renderEditor = ({
   };
 };
 
+it.each([
+  ['letters', 'Em', 'Em7'],
+  ['nashville', '3m', '3m7'],
+] as const)('shows input on %s function keys while keeping basic roots plain', (mode, startingChord, typedChord) => {
+  const source = { ...song, sections: [{ ...song.sections[0], bars: [{ id: 'bar-1', chords: [startingChord] }] }] };
+  const session = createPreviewEditSession({ song: source, target: { ...target, slotIndex: 0 }, inputMode: mode });
+  const editor = renderEditor({ session, storageMode: mode });
+  fireEvent.click(screen.getByRole('button', { name: '顯示字母數字鍵' }));
+  const roots = document.querySelector('[data-chord-key-row="roots"]')!;
+  for (const root of Array.from(roots.querySelectorAll('button')).slice(0, 7)) {
+    expect(root).not.toHaveAttribute('aria-keyshortcuts');
+    expect(root).not.toHaveAttribute('data-shortcut-input');
+  }
+  const seventh = screen.getByRole('button', { name: '加入數字 7' });
+  expect(seventh).toHaveAttribute('data-shortcut-input', typedChord);
+  fireEvent.click(seventh);
+  const clicked = editor.onApplyDraft.mock.lastCall![0].sections[0].bars[0].chords;
+  fireEvent.change(screen.getByRole('textbox', { name: '和弦直接輸入' }), { target: { value: typedChord } });
+  expect(editor.onApplyDraft.mock.lastCall![0].sections[0].bars[0].chords).toEqual(clicked);
+  expect(screen.getByRole('button', { name: '重複前一小節' })).toHaveAttribute('aria-keyshortcuts', '%');
+});
+
+it('shows physical notation aliases in the correct keyboard mode', () => {
+  const session = createPreviewEditSession({ song, target, inputMode: 'letters' });
+  const editor = renderEditor({ session: { ...session, notationMode: 'rhythm' } });
+  expect(screen.getByRole('button', { name: '八分音符' })).toHaveAttribute('aria-keyshortcuts', 'E 8');
+  expect(screen.getByRole('button', { name: '四分休止' })).toHaveAttribute('aria-keyshortcuts', 'Shift+Q R');
+  editor.rerenderSession({ ...session, notationMode: 'jianpu' });
+  for (let pitch = 1; pitch <= 7; pitch++) {
+    expect(document.querySelector(`[data-keyboard-view="jianpu"] button[aria-keyshortcuts="${pitch}"]`)).toBeInTheDocument();
+  }
+  expect(document.querySelector('[data-keyboard-view="jianpu"] button[aria-keyshortcuts="0"]')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '八分音符' })).not.toBeInTheDocument();
+});
+
 describe('chord button backspace', () => {
   const press = (name: string) => fireEvent.click(
     screen.queryByLabelText(name, {selector: 'button'}) ?? screen.getByRole('button', {name})

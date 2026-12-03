@@ -173,6 +173,7 @@ interface PreviewBarEditorProps {
   ) => void;
   onStructure: (action: StructureAction) => void;
   hasCopiedBar?: boolean;
+  canCopyChordWithShortcut?: boolean;
   hasCopiedJianpu?: boolean;
   onCopyJianpu?: () => void;
   onPasteJianpu?: () => void;
@@ -192,6 +193,7 @@ const PICKER_QUALITIES = ['maj7', 'sus2', 'sus4', 'add9', 'm6', 'dim7', 'aug', .
 const TIME_SIGNATURES = ['2/2', '3/2', '2/4', '3/4', '4/4', '5/4', '6/4', '7/4', '3/8', '5/8', '6/8', '7/8', '9/8', '12/8'];
 const ENDINGS = ['1', '2', '3', '1,2'];
 const RHYTHM_NUMBER_MAP: Record<string, 'w' | 'h' | 'q' | 'e' | 's'> = { '1': 'w', '2': 'h', '4': 'q', '8': 'e', '6': 's' };
+const RHYTHM_NUMBER_BY_NOTE = Object.fromEntries(Object.entries(RHYTHM_NUMBER_MAP).map(([digit, note]) => [note, digit]));
 const NOTATION_MODE_SHORTCUTS = { chords: 'Alt+C', rhythm: 'Alt+R', jianpu: 'Alt+J' } as const;
 const RHYTHM_PATTERNS: ReadonlyArray<{ label: string; zh: string; en: string; tokens: string[] }> = [
   { label: '♪ ♩ ♪', zh: '八分、四分、八分切分音', en: 'Syncopated e q e', tokens: ['e', 'q', 'e'] },
@@ -336,6 +338,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
   onNavigate,
   onStructure: onSourceStructure,
   hasCopiedBar = false,
+  canCopyChordWithShortcut = true,
   hasCopiedJianpu: sourceHasCopiedJianpu = false,
   onCopyJianpu: onSourceCopyJianpu,
   onPasteJianpu: onSourcePasteJianpu,
@@ -1251,7 +1254,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
     }));
   };
 
-  const applyAccidental = (accidental: 'b' | '#') => {
+  const chordWithAccidental = (accidental: 'b' | '#') => {
     if (bassMode) {
       const [main, currentBass = rootChoices[0]] = withoutModifiers(displayedChord).split('/');
       const parsedBass = parseChordParts(currentBass, chordInputMode);
@@ -1263,17 +1266,16 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
         modifiers: '',
         mode: chordInputMode
       });
-      applyChordKey(`${main || rootChoices[0]}/${bass}${trailingModifiers(displayedChord)}`);
-      return;
+      return `${main || rootChoices[0]}/${bass}${trailingModifiers(displayedChord)}`;
     }
-    applyChordKey(buildChord({
+    return buildChord({
       ...appendAccidental(chordParts, accidental),
       root: chordParts.root || rootChoices[0],
       mode: chordInputMode
-    }));
+    });
   };
 
-  const appendQualityFragment = (fragment: string) => {
+  const chordWithFragment = (fragment: string) => {
     // Quality choices replace one another; numeric keys still compose 11/13.
     const isQuality = ['m', 'maj', 'dim', 'aug', 'm7b5'].includes(fragment);
     const suffix = chordParts.quality.replace(/^(?:maj|dim|aug|m)/, '');
@@ -1286,25 +1288,29 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
     const quality = fragment === 'm7b5'
       ? fragment
       : isQuality ? `${fragment}${suffix}` : modifier ? modified : `${chordParts.quality}${fragment}`;
-    setBassMode(false);
-    applyChordKey(buildChord({
+    return buildChord({
       ...chordParts,
       root: chordParts.root || rootChoices[0],
       quality,
       mode: chordInputMode
-    }));
+    });
   };
 
-  const applyQuality = (quality: string) => applyChordKey(buildChord({
+  const appendQualityFragment = (fragment: string) => {
+    setBassMode(false);
+    applyChordKey(chordWithFragment(fragment));
+  };
+
+  const chordWithQuality = (quality: string) => buildChord({
     ...chordParts,
     root: chordParts.root || rootChoices[0],
     quality,
     mode: chordInputMode
-  }));
+  });
 
-  const toggleModifier = (modifier: ChordModifier) => {
+  const chordWithModifier = (modifier: ChordModifier) => {
     const clean = withoutModifiers(displayedChord) || rootChoices[0];
-    applyChordKey(toggleChordModifier(clean + trailingModifiers(displayedChord), modifier));
+    return toggleChordModifier(clean + trailingModifiers(displayedChord), modifier);
   };
 
   const applyBarText = () => {
@@ -1490,11 +1496,15 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
     ];
     return choices.map(({ modifier, label, title = label }) => {
       const pressed = modifiers.includes(modifier);
+      const chord = chordWithModifier(modifier);
+      const canType = modifier !== QUARTER_BEAT_PUSH;
       return <button key={modifier} type="button"
         className={`${buttonClass} ${compact ? '!min-h-7' : '!min-h-11'} touch-manipulation px-0 motion-reduce:transition-none motion-reduce:active:translate-y-0 motion-reduce:active:scale-100 ${pressed ? activeButtonClass : ''}`}
         disabled={modifier === QUARTER_BEAT_PUSH && (!movableHarmony(storedChord) || activeChordOffset !== 0)}
-        aria-label={label} aria-pressed={pressed} title={title}
-        onClick={() => toggleModifier(modifier)}>
+        aria-label={label} aria-pressed={pressed} title={canType ? undefined : title}
+        aria-description={title !== label ? title : undefined}
+        data-shortcut-input={canType ? chord : undefined}
+        onClick={() => applyChordKey(chord)}>
         {modifier === '^' ? <span aria-hidden="true" className="text-xl">&gt;</span>
           : modifier === '~' ? <span aria-hidden="true" className="font-rhythm text-[22px] leading-none">ß</span>
           : <ChordTimingArrow marker={modifier} className="h-6 w-8" strokeWidth={1.8} />}
@@ -1507,7 +1517,9 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
     data-preview-keyboard-grip {...keyboardPosition.gripProps}
     className={`${toolbarButtonClass} flex-1 cursor-grab touch-none active:cursor-grabbing focus-visible:outline-2 focus-visible:outline-indigo-500`}
     aria-label={language === 'zh' ? '移動鍵盤（可用方向鍵）' : 'Move keyboard (arrow keys supported)'}
-    title={language === 'zh' ? '拖曳移動鍵盤；方向鍵微調位置' : 'Drag to move; use arrow keys to adjust'}><GripHorizontal size={18} /></button> : null;
+    data-shortcut-label={language === 'zh' ? '移動鍵盤' : 'Move keyboard'}
+    aria-keyshortcuts="ArrowLeft ArrowUp ArrowDown ArrowRight"
+    aria-description={language === 'zh' ? '可拖曳或按方向鍵微調，按住 Shift 移動較遠。' : 'Drag to move or use the arrow keys. Hold Shift for larger steps.'}><GripHorizontal size={18} /></button> : null;
 
   const changeKeyboardScale = (percent: number) => {
     setActivePicker(null);
@@ -1902,7 +1914,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
       <span className="chord-function-label"><span>{language === 'zh' ? '拍內' : 'Split'}</span>{language === 'en' && ' '}<span>{language === 'zh' ? '和弦' : 'beat'}</span></span>
     </button>
   );
-  const slashBassKey = <button type="button" data-key-preview className={`${utilityKeyClass} min-h-0 px-0 ${bassMode ? activeButtonClass : ''}`} onClick={() => {
+  const slashBassKey = <button type="button" data-key-preview data-shortcut-input={chordParts.root ? `${withoutModifiers(displayedChord).split('/')[0]}/` : '/'} className={`${utilityKeyClass} min-h-0 px-0 ${bassMode ? activeButtonClass : ''}`} onClick={() => {
               if (bassMode) setBassMode(false);
               else if (chordParts.root) setBassMode(true);
               else applyDisplayedChord('/');
@@ -1910,6 +1922,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
   const suggestionKeys = quickChordSuggestions.length > 0 && <div className="keyboard-quick-chips" data-chord-suggestions role="group" aria-label={language === 'zh' ? '常用順階和弦' : 'Common in-key chords'}>
             {quickChordSuggestions.map((chord) => (
               <button key={chord} type="button" onClick={() => applyChordKey(chord)}
+                data-shortcut-input={chord}
                 className={displayedChord === chord ? 'keyboard-key-active' : undefined}>
                 {chord}
               </button>
@@ -1945,17 +1958,19 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
           {!compactHardwareMode && (!wideKeyGrid || chordKeyPage === 'input') && (
             <>
               <div className="grid min-h-0 grid-cols-10 gap-1.5" data-chord-key-row="roots" data-key-surface="character">
-                {rootChoices.map((root) => <button key={root} type="button" className={`${characterKeyClass} min-h-0 px-0 text-[15px] ${chordParts.root === root && !bassMode ? activeButtonClass : ''}`} onClick={() => applyRoot(root)}>{root}</button>)}
-                <button type="button" className={`${characterKeyClass} min-h-0 px-0 text-lg ${chordParts.accidental === 'b' && !chordParts.quality ? activeButtonClass : ''}`} onClick={() => applyAccidental('b')} data-chord-symbol="accidental" aria-label={language === 'zh' ? '降記號' : 'Flat'}>♭</button>
-                <button type="button" className={`${characterKeyClass} min-h-0 px-0 text-lg ${chordParts.accidental === '#' && !chordParts.quality ? activeButtonClass : ''}`} onClick={() => applyAccidental('#')} data-chord-symbol="accidental" aria-label={language === 'zh' ? '升記號' : 'Sharp'}>♯</button>
-                <button type="button" className={`${characterKeyClass} min-h-0 px-0 text-base ${/^m(?!aj)/.test(chordParts.quality) ? activeButtonClass : ''}`} onClick={() => appendQualityFragment('m')} aria-label={language === 'zh' ? '加入小和弦 m' : 'Append minor m'}>m</button>
+                {rootChoices.map(root => <button key={root} type="button"
+                  className={`${characterKeyClass} min-h-0 px-0 text-[15px] ${chordParts.root === root && !bassMode ? activeButtonClass : ''}`}
+                  onClick={() => applyRoot(root)}>{root}</button>)}
+                <button type="button" className={`${characterKeyClass} min-h-0 px-0 text-lg ${chordParts.accidental === 'b' && !chordParts.quality ? activeButtonClass : ''}`} onClick={() => applyChordKey(chordWithAccidental('b'))} data-shortcut-input={chordWithAccidental('b')} data-chord-symbol="accidental" aria-label={language === 'zh' ? '降記號' : 'Flat'}>♭</button>
+                <button type="button" className={`${characterKeyClass} min-h-0 px-0 text-lg ${chordParts.accidental === '#' && !chordParts.quality ? activeButtonClass : ''}`} onClick={() => applyChordKey(chordWithAccidental('#'))} data-shortcut-input={chordWithAccidental('#')} data-chord-symbol="accidental" aria-label={language === 'zh' ? '升記號' : 'Sharp'}>♯</button>
+                <button type="button" className={`${characterKeyClass} min-h-0 px-0 text-base ${/^m(?!aj)/.test(chordParts.quality) ? activeButtonClass : ''}`} onClick={() => appendQualityFragment('m')} data-shortcut-input={chordWithFragment('m')} aria-label={language === 'zh' ? '加入小和弦 m' : 'Append minor m'}>m</button>
               </div>
 
               <div className="grid min-h-0 grid-cols-[repeat(12,minmax(0,1fr))] gap-1.5" data-chord-key-row="suffixes" data-key-surface="character">
-                {QUALITY_DIGITS.map((digit) => <button key={digit} type="button" className={`${characterKeyClass} min-h-0 px-0 text-[15px]`} onClick={() => appendQualityFragment(digit)} aria-label={language === 'zh' ? `加入數字 ${digit}` : `Append ${digit}`}>{digit}</button>)}
-                <button type="button" className={`${characterKeyClass} min-h-0 px-0 text-lg`} onClick={() => appendQualityFragment('dim')} data-chord-symbol="quality" aria-label={language === 'zh' ? '加入減和弦符號' : 'Append diminished'}>°</button>
-                <button type="button" className={`${characterKeyClass} min-h-0 px-0 text-lg`} onClick={() => appendQualityFragment('m7b5')} data-chord-symbol="quality" aria-label={language === 'zh' ? '加入半減和弦符號' : 'Append half diminished'}>ø</button>
-                <button type="button" className={`${characterKeyClass} min-h-0 px-0 text-lg`} onClick={() => appendQualityFragment('maj')} data-chord-symbol="quality" aria-label={language === 'zh' ? '加入大和弦符號' : 'Append major'}>△</button>
+                {QUALITY_DIGITS.map((digit) => <button key={digit} type="button" className={`${characterKeyClass} min-h-0 px-0 text-[15px]`} onClick={() => appendQualityFragment(digit)} data-shortcut-input={chordWithFragment(digit)} aria-label={language === 'zh' ? `加入數字 ${digit}` : `Append ${digit}`}>{digit}</button>)}
+                <button type="button" className={`${characterKeyClass} min-h-0 px-0 text-lg`} onClick={() => appendQualityFragment('dim')} data-shortcut-input={chordWithFragment('dim')} data-chord-symbol="quality" aria-label={language === 'zh' ? '加入減和弦符號' : 'Append diminished'}>°</button>
+                <button type="button" className={`${characterKeyClass} min-h-0 px-0 text-lg`} onClick={() => appendQualityFragment('m7b5')} data-shortcut-input={chordWithFragment('m7b5')} data-chord-symbol="quality" aria-label={language === 'zh' ? '加入半減和弦符號' : 'Append half diminished'}>ø</button>
+                <button type="button" className={`${characterKeyClass} min-h-0 px-0 text-lg`} onClick={() => appendQualityFragment('maj')} data-shortcut-input={chordWithFragment('maj')} data-chord-symbol="quality" aria-label={language === 'zh' ? '加入大和弦符號' : 'Append major'}>△</button>
               </div>
             </>
           )}
@@ -1984,12 +1999,12 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
               hideTriggerIcon={deviceLayout === 'phone'}
               panelZIndex={5300}
             />
-            <button type="button" data-keyboard-repeat-key title={repeatBarTitle} className={`${utilityKeyClass} min-h-0 px-0`} onClick={() => applyDisplayedChord('%')} aria-label={language === 'zh' ? '重複前一小節' : 'Repeat previous bar'}><BarRepeatGlyph className="h-7 w-7 shrink-0" /></button>
-            <button type="button" data-key-preview className={`${utilityKeyClass} min-h-0 px-0 ${deviceLayout === 'phone' ? '!text-[10px]' : ''}`} onClick={() => applyChordKey('N.C.')} aria-label="N.C.">N.C.</button>
-            <button type="button" data-key-preview className={`${utilityKeyClass} min-h-0 px-0 ${deviceLayout === 'phone' ? '!text-[10px]' : ''}`} onClick={() => appendQualityFragment('sus')}>sus</button>
-            <button type="button" data-key-preview className={`${utilityKeyClass} min-h-0 px-0 ${deviceLayout === 'phone' ? '!text-[10px]' : ''}`} onClick={() => appendQualityFragment('add')}>add</button>
-            <button type="button" data-key-preview className={`${utilityKeyClass} min-h-0 px-0 ${deviceLayout === 'phone' ? '!text-[10px]' : ''}`} onClick={() => appendQualityFragment('alt')}>alt</button>
-            <button type="button" data-key-preview className={`${utilityKeyClass} min-h-0 px-0 text-lg`} onClick={() => appendQualityFragment('aug')} data-chord-symbol="operator" aria-label={language === 'zh' ? '加入增和弦' : 'Append augmented'}>+</button>
+            <button type="button" data-keyboard-repeat-key aria-keyshortcuts="%" aria-description={repeatBarTitle} className={`${utilityKeyClass} min-h-0 px-0`} onClick={() => applyDisplayedChord('%')} aria-label={language === 'zh' ? '重複前一小節' : 'Repeat previous bar'}><BarRepeatGlyph className="h-7 w-7 shrink-0" /></button>
+            <button type="button" data-key-preview data-shortcut-input="N.C." className={`${utilityKeyClass} min-h-0 px-0 ${deviceLayout === 'phone' ? '!text-[10px]' : ''}`} onClick={() => applyChordKey('N.C.')} aria-label="N.C.">N.C.</button>
+            <button type="button" data-key-preview data-shortcut-input={chordWithFragment('sus')} className={`${utilityKeyClass} min-h-0 px-0 ${deviceLayout === 'phone' ? '!text-[10px]' : ''}`} onClick={() => appendQualityFragment('sus')}>sus</button>
+            <button type="button" data-key-preview data-shortcut-input={chordWithFragment('add')} className={`${utilityKeyClass} min-h-0 px-0 ${deviceLayout === 'phone' ? '!text-[10px]' : ''}`} onClick={() => appendQualityFragment('add')}>add</button>
+            <button type="button" data-key-preview data-shortcut-input={chordWithFragment('alt')} className={`${utilityKeyClass} min-h-0 px-0 ${deviceLayout === 'phone' ? '!text-[10px]' : ''}`} onClick={() => appendQualityFragment('alt')}>alt</button>
+            <button type="button" data-key-preview data-shortcut-input={chordWithFragment('aug')} className={`${utilityKeyClass} min-h-0 px-0 text-lg`} onClick={() => appendQualityFragment('aug')} data-chord-symbol="operator" aria-label={language === 'zh' ? '加入增和弦' : 'Append augmented'}>+</button>
             {slashBassKey}
             <button type="button" data-picker-trigger="quality" className={`${utilityKeyClass} min-h-0 px-0 text-[10px]`} aria-haspopup="dialog" aria-expanded={activePicker === 'quality'} aria-label={pickerTitles.quality} title={pickerTitles.quality} onClick={event => openPicker('quality', event.currentTarget)}>{language === 'zh' ? '種類' : 'Types'}</button>
             <button
@@ -2016,7 +2031,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
             <button type="button" data-picker-trigger="articulation" className={`${utilityKeyClass} min-h-0 px-0 ${trailingModifiers(displayedChord) ? activeButtonClass : ''}`} onClick={(event) => openPicker('articulation', event.currentTarget)} aria-label={language === 'zh' ? '選擇演奏記號' : 'Choose articulation'}><ChordTimingArrow marker="<" className="h-6 w-8" strokeWidth={1.8} /></button>
             <button type="button" data-picker-trigger="ending" className={`${utilityKeyClass} min-h-0 overflow-hidden px-1 ${bar.ending ? activeButtonClass : ''}`} onClick={(event) => openPicker('ending', event.currentTarget)} aria-label={language === 'zh' ? '選擇房子記號' : 'Choose ending'} aria-description={language === 'zh' ? '可用 Alt 加 1 到 9 切換目前小節的房子數字' : 'Use Alt with 1 through 9 to toggle ending numbers for this bar'}><EndingGlyph value={bar.ending || '1'} compact={deviceLayout === 'phone'} /></button>
             <button type="button" data-picker-trigger="navigation" className={`${utilityKeyClass} min-h-0 px-0 ${bar.leftMarker || bar.rightMarker ? activeButtonClass : ''}`} onClick={(event) => openPicker('navigation', event.currentTarget)} aria-label={language === 'zh' ? '選擇導引記號' : 'Choose navigation marker'}><span className="flex min-w-0 w-full items-center justify-center gap-0.5"><SegnoGlyph className="h-4 w-4" /><CodaGlyph className="h-4 w-4" /></span></button>
-            <button type="button" data-barline-cycle={barlineState} className={`${utilityKeyClass} min-h-0 px-0 text-base ${barlineState !== 'off' ? activeButtonClass : ''}`} onClick={cycleBarline} aria-label={language === 'zh' ? `切換小節線（目前：${barlineStateLabel}）` : `Cycle barline (current: ${barlineStateLabel})`} aria-pressed={barlineState !== 'off'} title={language === 'zh' ? '後雙小節線 → 前雙小節線 → 終止小節線 → 正常小節線' : 'Double after → double before → final → normal'}><span className="flex flex-col items-center justify-center leading-none" data-barline-indicator={barlineState}>{barlineState === 'off' ? <svg viewBox="0 0 18 22" width="18" height="22" aria-hidden="true"><path d="M9 3V19" stroke="currentColor" strokeWidth="1.5" /></svg> : <BarlineGlyph final={barlineState === 'final'} />}<span data-key-caption className="text-[9px]">{language === 'zh' ? { off: '一般', double: '後雙', 'double-start': '前雙', final: '終止' }[barlineState] : { off: 'Single', double: 'After', 'double-start': 'Before', final: 'Final' }[barlineState]}</span></span></button>
+            <button type="button" data-barline-cycle={barlineState} className={`${utilityKeyClass} min-h-0 px-0 text-base ${barlineState !== 'off' ? activeButtonClass : ''}`} onClick={cycleBarline} aria-label={language === 'zh' ? `切換小節線（目前：${barlineStateLabel}）` : `Cycle barline (current: ${barlineStateLabel})`} aria-pressed={barlineState !== 'off'} aria-keyshortcuts={'\\ |'} aria-description={language === 'zh' ? '後雙小節線 → 前雙小節線 → 終止小節線 → 正常小節線' : 'Double after → double before → final → normal'}><span className="flex flex-col items-center justify-center leading-none" data-barline-indicator={barlineState}>{barlineState === 'off' ? <svg viewBox="0 0 18 22" width="18" height="22" aria-hidden="true"><path d="M9 3V19" stroke="currentColor" strokeWidth="1.5" /></svg> : <BarlineGlyph final={barlineState === 'final'} />}<span data-key-caption className="text-[9px]">{language === 'zh' ? { off: '一般', double: '後雙', 'double-start': '前雙', final: '終止' }[barlineState] : { off: 'Single', double: 'After', 'double-start': 'Before', final: 'Final' }[barlineState]}</span></span></button>
             <button type="button" data-picker-trigger="barline" className={`${utilityKeyClass} min-h-0 px-0 text-base ${bar.repeatStart || bar.repeatEnd ? activeButtonClass : ''}`} onClick={(event) => openPicker('barline', event.currentTarget)} aria-label={language === 'zh' ? '選擇小節線與反覆' : 'Choose barline and repeat'}>{repeatGlyph}</button>
 
 
@@ -2059,8 +2074,8 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
 
               {activePicker === 'quality' && (
                 <div className="grid min-h-0 flex-1 grid-cols-6 gap-1">
-                  {PICKER_QUALITIES.map((quality) => <button key={quality} type="button" data-key-preview aria-pressed={chordParts.quality === quality} className={`${buttonClass} min-h-0 px-0.5 ${chordParts.quality === quality ? activeButtonClass : ''}`} onClick={() => {
-                    if (!applyQuality(quality)) return;
+                  {PICKER_QUALITIES.map((quality) => <button key={quality} type="button" data-key-preview data-shortcut-input={chordWithQuality(quality)} aria-pressed={chordParts.quality === quality} className={`${buttonClass} min-h-0 px-0.5 ${chordParts.quality === quality ? activeButtonClass : ''}`} onClick={() => {
+                    if (!applyChordKey(chordWithQuality(quality))) return;
                     setActivePicker(null);
                     (chordCaptureRef.current ?? panelRef.current?.querySelector<HTMLButtonElement>('[data-picker-trigger="quality"]'))?.focus({ preventScroll: true });
                   }}>{quality}</button>)}
@@ -2082,7 +2097,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
               {activePicker === 'barline' && (
                 <div className="grid min-h-0 flex-1 grid-cols-5 gap-1.5">
                   <button type="button" className={`${buttonClass} min-h-0 text-xl ${bar.repeatStart ? activeButtonClass : ''}`} onClick={() => { updateFields({ repeatStart: !bar.repeatStart }); setActivePicker(null); }} aria-label="|: Repeat Start" aria-keyshortcuts="[" data-shortcut-label={language === 'zh' ? '反覆開始' : 'Repeat start'}>|:</button>
-                  <button type="button" className={`${buttonClass} min-h-0 text-xl ${bar.repeatEnd ? activeButtonClass : ''}`} onClick={() => { updateFields({ repeatEnd: !bar.repeatEnd }); setActivePicker(null); }} aria-label=":| Repeat End">:|</button>
+                  <button type="button" className={`${buttonClass} min-h-0 text-xl ${bar.repeatEnd ? activeButtonClass : ''}`} onClick={() => { updateFields({ repeatEnd: !bar.repeatEnd }); setActivePicker(null); }} aria-label=":| Repeat End" aria-keyshortcuts={!bar.finalBar || bar.repeatEnd ? ']' : undefined} data-shortcut-label={language === 'zh' ? '反覆結束' : 'Repeat end'}>:|</button>
                   <button type="button" className={`${buttonClass} min-h-0 text-xl ${bar.doubleBarStart ? activeButtonClass : ''}`} onClick={() => { updateFields({ doubleBarStart: !bar.doubleBarStart }); setActivePicker(null); }} aria-label={language === 'zh' ? '前雙小節線 ||' : 'Double barline before ||'} aria-pressed={Boolean(bar.doubleBarStart)}><BarlineGlyph /><span className="text-[10px]">{language === 'zh' ? '前' : 'L'}</span></button>
                   <button type="button" className={`${buttonClass} min-h-0 text-xl ${showsDoubleBar ? activeButtonClass : ''}`} onClick={() => { updateFields({ doubleBar: !showsDoubleBar }); setActivePicker(null); }} aria-label={language === 'zh' ? '雙小節線 ||' : 'Double barline ||'} aria-pressed={showsDoubleBar}><BarlineGlyph /></button>
                   <button type="button" className={`${buttonClass} min-h-0 text-xl ${bar.finalBar ? activeButtonClass : ''}`} onClick={() => { updateFields({ finalBar: !bar.finalBar }); setActivePicker(null); }} aria-label="|| Final"><BarlineGlyph final /></button>
@@ -2091,7 +2106,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
 
               {activePicker === 'ending' && (
                 <div data-picker-layout="ending-list" className="flex min-h-0 flex-1 flex-col gap-1">
-                  {ENDINGS.map((ending) => <button key={ending} type="button" className={`${buttonClass} min-h-0 flex-1 overflow-hidden px-2 ${bar.ending === ending ? activeButtonClass : ''}`} onClick={() => { updateFields({ ending: bar.ending === ending ? undefined : ending }); setActivePicker(null); }} aria-label={`Ending ${ending}`}><EndingGlyph value={ending} /></button>)}
+                  {ENDINGS.map((ending) => <button key={ending} type="button" className={`${buttonClass} min-h-0 flex-1 overflow-hidden px-2 ${bar.ending === ending ? activeButtonClass : ''}`} onClick={() => { updateFields({ ending: bar.ending === ending ? undefined : ending }); setActivePicker(null); }} aria-label={`Ending ${ending}`} aria-keyshortcuts={ending.length === 1 && (!bar.ending || bar.ending === ending) ? `Alt+${ending}` : undefined} data-shortcut-label={language === 'zh' ? `第 ${ending} 房` : undefined}><EndingGlyph value={ending} /></button>)}
                   <button type="button" className={`${buttonClass} min-h-0 flex-1 overflow-hidden px-2`} onClick={() => { updateFields({ ending: undefined }); setActivePicker(null); }} aria-label={language === 'zh' ? '清除房子記號' : 'Clear ending'}><EndingGlyph value="" /></button>
                   <input className="h-8 shrink-0 rounded-lg border border-slate-200 bg-white px-2 text-center text-base font-bold outline-none focus:border-indigo-400 sm:text-xs" value={ENDINGS.includes(bar.ending || '') ? '' : bar.ending || ''} onChange={(event) => updateFields({ ending: event.target.value || undefined }, `ending:${bar.id}`)} placeholder={language === 'zh' ? '自訂' : 'Custom'} aria-label={language === 'zh' ? '自訂 Ending' : 'Custom ending'} />
                 </div>
@@ -2108,13 +2123,13 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
               {activePicker === 'special' && (
                 <div className="flex min-h-0 flex-1 flex-col gap-1.5">
                   <div className="grid min-h-0 flex-1 grid-cols-8 gap-1.5">
-                    <button type="button" className={`${buttonClass} min-h-0 px-0 text-base`} onClick={() => { applyDisplayedChord('/'); setActivePicker(null); }} aria-label={language === 'zh' ? '拍點斜線' : 'Beat slash'}>/</button>
+                    <button type="button" className={`${buttonClass} min-h-0 px-0 text-base`} data-shortcut-input="/" onClick={() => { applyDisplayedChord('/'); setActivePicker(null); }} aria-label={language === 'zh' ? '拍點斜線' : 'Beat slash'}>/</button>
                     <button type="button" className={`${buttonClass} min-h-0 px-0 text-xs`} onClick={() => { fillRemainingSlashes(); setActivePicker(null); }} title={language === 'zh' ? '將此拍後空白拍補滿 /' : 'Fill remaining empty beats with /'} aria-label={language === 'zh' ? '補滿延拍斜線' : 'Fill remaining slashes'}>/…</button>
-                    <button type="button" data-keyboard-repeat-key title={repeatBarTitle} className={`${buttonClass} min-h-0 px-0`} onClick={() => { applyDisplayedChord('%'); setActivePicker(null); }} aria-label={language === 'zh' ? '重複前一小節' : 'Repeat previous bar'}><BarRepeatGlyph className="h-7 w-7 shrink-0" /></button>
-                    <button type="button" className={`${buttonClass} min-h-0 px-0`} onClick={() => { applyChordKey('N.C.'); setActivePicker(null); }} aria-label="N.C.">N.C.</button>
+                    <button type="button" data-keyboard-repeat-key aria-keyshortcuts="%" aria-description={repeatBarTitle} className={`${buttonClass} min-h-0 px-0`} onClick={() => { applyDisplayedChord('%'); setActivePicker(null); }} aria-label={language === 'zh' ? '重複前一小節' : 'Repeat previous bar'}><BarRepeatGlyph className="h-7 w-7 shrink-0" /></button>
+                    <button type="button" data-shortcut-input="N.C." className={`${buttonClass} min-h-0 px-0`} onClick={() => { applyChordKey('N.C.'); setActivePicker(null); }} aria-label="N.C.">N.C.</button>
                     {([['0', 'q', '四分休止'], ['0h', 'h', '二分休止'], ['0w', 'w', '全休止']] as const).map(([value, base, label]) => {
                       const disabled = value === '0h' && Boolean(halfRestPlacementError);
-                      return <button key={value} type="button" disabled={disabled} title={disabled ? halfRestPlacementError ?? undefined : undefined} className={`${buttonClass} min-h-0 px-0 disabled:cursor-not-allowed disabled:opacity-40`} onClick={() => { if (applyDisplayedChord(value)) setActivePicker(null); }} aria-label={language === 'zh' ? label : `${base} rest`}><span className="font-rhythm text-[22px] leading-none" aria-hidden="true">{getRestGlyph(base)}</span></button>;
+                      return <button key={value} type="button" disabled={disabled} title={disabled ? halfRestPlacementError ?? undefined : undefined} data-shortcut-input={disabled ? undefined : value} className={`${buttonClass} min-h-0 px-0 disabled:cursor-not-allowed disabled:opacity-40`} onClick={() => { if (applyDisplayedChord(value)) setActivePicker(null); }} aria-label={language === 'zh' ? label : `${base} rest`}><span className="font-rhythm text-[22px] leading-none" aria-hidden="true">{getRestGlyph(base)}</span></button>;
                     })}
                     <div data-multi-rest-control className={`relative min-h-0 overflow-hidden rounded-[11px] border bg-white/95 shadow-[0_1px_0_rgba(15,23,42,0.18),0_2px_5px_rgba(15,23,42,0.10)] ${multiRestPlacementError ? 'border-slate-200 opacity-45' : 'border-indigo-300'}`}>
                       <button type="button" className="h-full w-full pt-2 text-slate-700 disabled:cursor-not-allowed" disabled={Boolean(multiRestPlacementError)} onClick={() => { multiRestInputRef.current?.focus(); multiRestInputRef.current?.select(); }} aria-label={language === 'zh' ? '輸入多小節休止數量' : 'Enter multi-measure rest count'}><MultiMeasureRestGlyph /></button>
@@ -2180,7 +2195,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
                 <div className="flex min-h-0 flex-1 flex-col justify-center gap-2 px-2">
                   <input {...wholeBarInputProps} className={fieldClass} placeholder="C · G ·" />
                   {barInputHint}
-                  <button type="button" className={`${buttonClass} !border-indigo-500 !bg-indigo-700 !text-white`} onClick={applyBarText}>{language === 'zh' ? '套用整小節' : 'Apply whole bar'}</button>
+                  <button type="button" className={`${buttonClass} !border-indigo-500 !bg-indigo-700 !text-white`} onClick={applyBarText} aria-keyshortcuts="Enter">{language === 'zh' ? '套用整小節' : 'Apply whole bar'}</button>
                   {barTextError && <p role="alert" className="text-[10px] font-bold text-rose-600">{barTextError}</p>}
                 </div>
               )}
@@ -2200,11 +2215,11 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
       {notationMode === 'chords' && mode === 'advanced' && (
         <>
           <div className="grid min-h-0 flex-1 grid-cols-6 gap-1">
-            {EXPANDED_QUALITIES.map((quality) => <button key={quality} type="button" data-key-preview className={`${buttonClass} min-h-0 px-0.5 ${chordParts.quality === quality ? activeButtonClass : ''}`} onClick={() => applyQuality(quality)}>{quality}</button>)}
+            {EXPANDED_QUALITIES.map((quality) => <button key={quality} type="button" data-key-preview data-shortcut-input={chordWithQuality(quality)} className={`${buttonClass} min-h-0 px-0.5 ${chordParts.quality === quality ? activeButtonClass : ''}`} onClick={() => applyChordKey(chordWithQuality(quality))}>{quality}</button>)}
           </div>
           <div className="flex shrink-0 gap-1">
             <input {...wholeBarInputProps} onBlur={applyBarText} className={`${fieldClass} min-w-0 flex-1`} placeholder="C · G ·" />
-            <button type="button" className={buttonClass} onClick={applyBarText} aria-label={language === 'zh' ? '套用整節和弦' : 'Apply whole bar'}><Check size={15} /></button>
+            <button type="button" className={buttonClass} onClick={applyBarText} aria-label={language === 'zh' ? '套用整節和弦' : 'Apply whole bar'} aria-keyshortcuts="Enter"><Check size={15} /></button>
           </div>
           {barInputHint}
           {barTextError && <p role="alert" className="shrink-0 text-[10px] font-bold text-rose-600">{barTextError}</p>}
@@ -2214,11 +2229,11 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
       {notationMode === 'chords' && mode === 'symbols' && (
         <div className="flex min-h-0 flex-1 flex-col justify-between gap-1" data-symbol-page="all">
           <div className="grid grid-cols-8 gap-1">
-            <button type="button" data-keyboard-repeat-key title={repeatBarTitle} className={`${buttonClass} !min-h-8 px-0`} onClick={() => applyDisplayedChord('%')} aria-label={language === 'zh' ? '重複前一小節' : 'Repeat previous bar'}><BarRepeatGlyph className="h-7 w-7 shrink-0" /></button>
-            <button type="button" data-key-preview className={`${buttonClass} !min-h-8 px-0`} onClick={() => applyChordKey('N.C.')} aria-label="N.C.">N.C.</button>
-            <button type="button" className={`${buttonClass} !min-h-8 px-0 text-lg`} onClick={() => applyDisplayedChord('/')} aria-label={language === 'zh' ? '拍點斜線' : 'Beat slash'}>/</button>
+            <button type="button" data-keyboard-repeat-key aria-keyshortcuts="%" aria-description={repeatBarTitle} className={`${buttonClass} !min-h-8 px-0`} onClick={() => applyDisplayedChord('%')} aria-label={language === 'zh' ? '重複前一小節' : 'Repeat previous bar'}><BarRepeatGlyph className="h-7 w-7 shrink-0" /></button>
+            <button type="button" data-key-preview data-shortcut-input="N.C." className={`${buttonClass} !min-h-8 px-0`} onClick={() => applyChordKey('N.C.')} aria-label="N.C.">N.C.</button>
+            <button type="button" data-shortcut-input="/" className={`${buttonClass} !min-h-8 px-0 text-lg`} onClick={() => applyDisplayedChord('/')} aria-label={language === 'zh' ? '拍點斜線' : 'Beat slash'}>/</button>
             {([['0', 'q', '四分休止'], ['0h', 'h', '二分休止'], ['0w', 'w', '全休止']] as const).map(([value, base, label]) => (
-              <button key={value} type="button" className={`${buttonClass} !min-h-8 px-0`} onClick={() => applyDisplayedChord(value)} aria-label={language === 'zh' ? label : `${base} rest`}>
+              <button key={value} type="button" data-shortcut-input={value} className={`${buttonClass} !min-h-8 px-0`} onClick={() => applyDisplayedChord(value)} aria-label={language === 'zh' ? label : `${base} rest`}>
                 <span className="font-rhythm text-[22px] leading-none" aria-hidden="true">{getRestGlyph(base)}</span>
               </button>
             ))}
@@ -2249,11 +2264,11 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
 
           <div className="grid grid-cols-9 gap-1">
             <button type="button" className={`${buttonClass} !min-h-7 px-0 text-base ${bar.repeatStart ? activeButtonClass : ''}`} onClick={() => updateFields({ repeatStart: !bar.repeatStart })} aria-label="|: Repeat Start" aria-keyshortcuts="[" data-shortcut-label={language === 'zh' ? '反覆開始' : 'Repeat start'}>|:</button>
-            <button type="button" className={`${buttonClass} !min-h-7 px-0 text-base ${bar.repeatEnd ? activeButtonClass : ''}`} onClick={() => updateFields({ repeatEnd: !bar.repeatEnd })} aria-label=":| Repeat End">:|</button>
+            <button type="button" className={`${buttonClass} !min-h-7 px-0 text-base ${bar.repeatEnd ? activeButtonClass : ''}`} onClick={() => updateFields({ repeatEnd: !bar.repeatEnd })} aria-label=":| Repeat End" aria-keyshortcuts={!bar.finalBar || bar.repeatEnd ? ']' : undefined} data-shortcut-label={language === 'zh' ? '反覆結束' : 'Repeat end'}>:|</button>
             <button type="button" className={`${buttonClass} !min-h-7 px-0 text-base ${bar.doubleBarStart ? activeButtonClass : ''}`} onClick={() => updateFields({ doubleBarStart: !bar.doubleBarStart })} aria-label={language === 'zh' ? '前雙小節線 ||' : 'Double barline before ||'} aria-pressed={Boolean(bar.doubleBarStart)}><BarlineGlyph /><span className="text-[10px]">{language === 'zh' ? '前' : 'L'}</span></button>
             <button type="button" className={`${buttonClass} !min-h-7 px-0 text-base ${showsDoubleBar ? activeButtonClass : ''}`} onClick={() => updateFields({ doubleBar: !showsDoubleBar })} aria-label={language === 'zh' ? '雙小節線 ||' : 'Double barline ||'} aria-pressed={showsDoubleBar}><BarlineGlyph /></button>
             <button type="button" className={`${buttonClass} !min-h-7 px-0 text-base ${bar.finalBar ? activeButtonClass : ''}`} onClick={() => updateFields({ finalBar: !bar.finalBar })} aria-label="|| Final"><BarlineGlyph final /></button>
-            {ENDINGS.map((ending) => <button key={ending} type="button" className={`${buttonClass} !min-h-7 overflow-hidden px-1 ${bar.ending === ending ? activeButtonClass : ''}`} onClick={() => updateFields({ ending: bar.ending === ending ? undefined : ending })} aria-label={`Ending ${ending}`}><EndingGlyph value={ending} /></button>)}
+            {ENDINGS.map((ending) => <button key={ending} type="button" className={`${buttonClass} !min-h-7 overflow-hidden px-1 ${bar.ending === ending ? activeButtonClass : ''}`} onClick={() => updateFields({ ending: bar.ending === ending ? undefined : ending })} aria-label={`Ending ${ending}`} aria-keyshortcuts={ending.length === 1 && (!bar.ending || bar.ending === ending) ? `Alt+${ending}` : undefined} data-shortcut-label={language === 'zh' ? `第 ${ending} 房` : undefined}><EndingGlyph value={ending} /></button>)}
           </div>
 
           <div className="grid grid-cols-8 gap-1">
@@ -2289,7 +2304,9 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
         <div className={`grid min-h-0 flex-1 ${deviceLayout === 'phone' ? (notationActionError ? 'grid-rows-[1fr_1fr_1.56fr_auto]' : 'grid-rows-[1fr_1fr_1.56fr]') : (notationActionError ? 'grid-rows-[1fr_1fr_0.78fr_auto]' : 'grid-rows-[1fr_1fr_0.78fr]')} gap-1.5`} data-keyboard-view="rhythm" style={{ flex: '0 0 auto', gridTemplateColumns: wideKeyGrid ? 'repeat(12,minmax(0,1fr))' : undefined, gridTemplateRows: wideKeyGrid ? '44px 44px' : phone ? undefined : '48px 48px 44px' }}>
           <div className="grid min-h-0 grid-cols-5 gap-1.5" data-rhythm-key-row="notes" data-key-surface="character" style={wideKeyGrid?{gridColumn:"span 6",gridTemplateColumns:"repeat(6,minmax(0,1fr))"}:{gridTemplateColumns:"repeat(6,minmax(0,1fr))"}}>
             {([['w', '全音符', 'Whole'], ['h', '二分音符', 'Half'], ['q', '四分音符', 'Quarter'], ['e', '八分音符', 'Eighth'], ['s', '十六分音符', 'Sixteenth']] as const).map(([token, zhLabel, enLabel]) => (
-              <button key={token} type="button" className={`${characterKeyClass} min-h-0 px-0 ${selectedRhythmEvent?.base === token && !selectedRhythmEvent.isRest && !selectedRhythmEvent.isSlash && !selectedRhythmEvent.triplet ? activeButtonClass : ''}`} onClick={() => applyRhythmAction({ type: 'insert', token })} aria-label={language === 'zh' ? zhLabel : `${enLabel} note`}>
+              <button key={token} type="button" className={`${characterKeyClass} min-h-0 px-0 ${selectedRhythmEvent?.base === token && !selectedRhythmEvent.isRest && !selectedRhythmEvent.isSlash && !selectedRhythmEvent.triplet ? activeButtonClass : ''}`}
+                onClick={() => applyRhythmAction({ type: 'insert', token })} aria-label={language === 'zh' ? zhLabel : `${enLabel} note`}
+                aria-keyshortcuts={`${token.toUpperCase()} ${RHYTHM_NUMBER_BY_NOTE[token]}`}>
                 <RhythmStaffKeyGlyph base={token} className="!h-full !min-w-0 [&_[data-rhythm-symbol]]:!text-[35px]" />
               </button>
             ))}
@@ -2298,8 +2315,10 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
               closeLabel={language === 'zh' ? '關閉進階' : 'Close rhythm options'}>{rhythmAdvancedKeys}</KeyboardPopover>
           </div>
           <div className="grid min-h-0 grid-cols-5 gap-1.5" data-rhythm-key-row="rests" data-key-surface="character" style={wideKeyGrid?{gridColumn:"span 6"}:undefined}>
-            {([['w', '全休止', 'Whole rest'], ['h', '二分休止', 'Half rest'], ['q', '四分休止', 'Quarter rest'], ['e', '八分休止', 'Eighth rest'], ['s', '十六分休止', 'Sixteenth rest']] as const).map(([base, zhLabel, enLabel]) => (
-              <button key={base} type="button" className={`${characterKeyClass} min-h-0 px-0 ${selectedRhythmEvent?.base === base && selectedRhythmEvent.isRest && !selectedRhythmEvent.triplet ? activeButtonClass : ''}`} onClick={() => applyRhythmAction({ type: 'insert', token: `${base}r` })} aria-label={language === 'zh' ? zhLabel : enLabel}>
+            {([['w', '全休止', 'Whole rest', 'Shift+W'], ['h', '二分休止', 'Half rest', 'Shift+H'], ['q', '四分休止', 'Quarter rest', 'Shift+Q R'], ['e', '八分休止', 'Eighth rest', 'Shift+E'], ['s', '十六分休止', 'Sixteenth rest', 'Shift+S']] as const).map(([base, zhLabel, enLabel, shortcuts]) => (
+              <button key={base} type="button" className={`${characterKeyClass} min-h-0 px-0 ${selectedRhythmEvent?.base === base && selectedRhythmEvent.isRest && !selectedRhythmEvent.triplet ? activeButtonClass : ''}`}
+                onClick={() => applyRhythmAction({ type: 'insert', token: `${base}r` })} aria-label={language === 'zh' ? zhLabel : enLabel}
+                aria-keyshortcuts={shortcuts}>
                 <RhythmStaffKeyGlyph base={base} isRest className="!h-full !min-w-0 [&_[data-rhythm-symbol]]:!text-[35px]" />
               </button>
             ))}
@@ -2322,7 +2341,9 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
         <div className={`grid min-h-0 flex-1 ${notationActionError ? 'grid-rows-[1.08fr_0.92fr_0.78fr_auto]' : 'grid-rows-[1.08fr_0.92fr_0.78fr]'} gap-1.5`} data-keyboard-view="jianpu" style={{ flex: '0 0 auto', gridTemplateColumns: wideKeyGrid ? 'repeat(12,minmax(0,1fr))' : undefined, gridTemplateRows: wideKeyGrid ? '44px 44px' : phone ? undefined : '48px 48px 44px' }}>
           <div className="grid min-h-0 grid-cols-7 gap-1.5" data-jianpu-key-row="pitches" data-key-surface="character" style={wideKeyGrid?{gridColumn:"span 7"}:undefined}>
             {(['1', '2', '3', '4', '5', '6', '7'] as const).map((pitch) => (
-              <button key={pitch} type="button" className={`${characterKeyClass} min-h-0 min-w-0 px-0`} onClick={() => applyJianpuAction({ type: 'insert-pitch', pitch })} aria-label={language === 'zh' ? `輸入簡譜 ${pitch}` : `Insert jianpu ${pitch}`}>
+              <button key={pitch} type="button" className={`${characterKeyClass} min-h-0 min-w-0 px-0`}
+                onClick={() => applyJianpuAction({ type: 'insert-pitch', pitch })}
+                aria-keyshortcuts={pitch} aria-label={language === 'zh' ? `輸入簡譜 ${pitch}` : `Insert jianpu ${pitch}`}>
                 <JianpuInputGlyph
                   pitch={pitch}
                   duration={jianpuInputMode.duration}
@@ -2336,7 +2357,9 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
             ))}
           </div>
           <div className="grid min-h-0 grid-cols-5 gap-1.5" data-jianpu-key-row="format" data-key-surface="utility" style={wideKeyGrid?{gridColumn:"span 5"}:undefined}>
-            <button type="button" className={`${characterKeyClass} min-h-0 min-w-0 px-0`} onClick={() => applyJianpuAction({ type: 'insert-rest' })} data-key-preview aria-label={language === 'zh' ? '輸入簡譜休止 0' : 'Insert jianpu rest 0'}><span className="text-[23px] font-medium leading-none" aria-hidden="true">0</span></button>
+            <button type="button" className={`${characterKeyClass} min-h-0 min-w-0 px-0`}
+              onClick={() => applyJianpuAction({ type: 'insert-rest' })} aria-keyshortcuts="0" data-key-preview
+              aria-label={language === 'zh' ? '輸入簡譜休止 0' : 'Insert jianpu rest 0'}><span className="text-[23px] font-medium leading-none" aria-hidden="true">0</span></button>
             <button type="button" className={`${characterKeyClass} min-h-0 min-w-0 px-0`} onClick={() => applyJianpuAction({ type: 'insert-hold' })} aria-keyshortcuts="-" data-key-preview aria-label={language === 'zh' ? '輸入簡譜延音' : 'Insert jianpu hold'}><span className="text-[26px] font-medium leading-none" aria-hidden="true">−</span></button>
             {([['eighth', '八分', 'E'], ['sixteenth', '十六分', 'S']] as const).map(([duration, label, shortcut]) => (
 		              <button key={duration} type="button" className={`${utilityKeyClass} min-h-0 min-w-0 px-0 ${jianpuInputMode.duration === duration ? activeButtonClass : ''}`} onClick={() => toggleJianpuDuration(duration)} aria-pressed={jianpuInputMode.duration === duration} aria-label={language === 'zh' ? `切換簡譜${label}音符` : `Toggle jianpu ${duration} note`} aria-keyshortcuts={shortcut}><JianpuInputGlyph pitch="5" duration={duration} className="!h-full !min-w-0 [&_[data-jianpu-pitch-symbol]]:!text-[23px] [&_[data-jianpu-pitch-symbol]]:!font-semibold" /></button>
@@ -2415,7 +2438,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
       {mode === 'text' && (
         <div className="flex flex-1 flex-col gap-2 overflow-y-auto" data-text-fields-view="all">
           <div className="flex shrink-0 items-center gap-2">
-            <button type="button" className={utilityKeyClass} onClick={() => { setMode('common'); setActivePicker(null); }} aria-label={language === 'zh' ? `返回${notationMode === 'chords' ? '和弦' : notationMode === 'rhythm' ? '節奏' : '簡譜'}鍵盤` : 'Back to notation keyboard'}>{language === 'zh' ? '返回鍵盤' : 'Back'}</button>
+            <button type="button" className={utilityKeyClass} onClick={() => { setMode('common'); setActivePicker(null); }} aria-keyshortcuts={NOTATION_MODE_SHORTCUTS[notationMode]} aria-label={language === 'zh' ? `返回${notationMode === 'chords' ? '和弦' : notationMode === 'rhythm' ? '節奏' : '簡譜'}鍵盤` : 'Back to notation keyboard'}>{language === 'zh' ? '返回鍵盤' : 'Back'}</button>
             <span className="text-xs font-black text-slate-600">{language === 'zh' ? '小節文字位置' : 'Bar text positions'}</span>
             <span className="ml-auto hidden text-[10px] text-slate-500 sm:inline">{language === 'zh' ? 'Enter 返回 · ⌘/Ctrl+Enter 下一小節' : 'Enter back · ⌘/Ctrl+Enter next bar'}</span>
           </div>
@@ -2516,7 +2539,11 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
   const visibleNotationModes = PREVIEW_NOTATION_MODES.filter(candidate => !isPickup || candidate !== 'chords');
   const headerAudition = mode !== 'text' && audition;
   const phoneAudition = deviceLayout === 'phone' && headerAudition;
-  const previousBeatButton = deviceLayout === 'desktop' && <button type="button" className={toolbarButtonClass} onClick={() => navigateNotation('previous')} aria-label={previousLabel}><ChevronLeft size={16} /></button>;
+  const canUseNavigationShortcuts = mode !== 'text' && !graceDraft && !(notationMode === 'chords' && subdivisionsExpanded);
+  const previousShortcut = canUseNavigationShortcuts ? 'ArrowLeft' : undefined;
+  const nextShortcut = canUseNavigationShortcuts ? 'ArrowRight Space' : undefined;
+  const doneShortcut = !activePicker && !graceDraft && !pendingPhrase && !subdivisionsExpanded ? 'Escape' : undefined;
+  const previousBeatButton = deviceLayout === 'desktop' && <button type="button" className={toolbarButtonClass} onClick={() => navigateNotation('previous')} aria-label={previousLabel} aria-keyshortcuts={previousShortcut}><ChevronLeft size={16} /></button>;
   const selectedModeIndex = mode === 'text' ? visibleNotationModes.length : Math.max(0, visibleNotationModes.indexOf(notationMode));
 
   const beat = session.target.slotIndex;
@@ -2648,12 +2675,12 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
   const footerNavigation = <>
     {wideKeyGrid && <KeyboardPopover label={language === 'zh' ? '設定' : 'Settings'} closeLabel={language === 'zh' ? '關閉設定' : 'Close settings'}>{voiceControls}{tempoControls && React.cloneElement(tempoControls, {open: true})}</KeyboardPopover>}
     {!isPickup && !voiceTarget && <NotationColorControls label={previewColorLabel} language={language} selected={selectedPreviewColor} disabled={previewColorDisabled} persistent={false} onSelect={applyPreviewColor}/>}
-    <button type="button" className="inline-flex min-h-11 flex-1 items-center justify-center rounded-[15px] border border-white/80 bg-white/80 whitespace-nowrap text-xs font-semibold text-indigo-700 sm:text-sm shadow-[0_1px_0_rgba(15,23,42,0.16),0_3px_7px_rgba(15,23,42,0.10)] transition-[transform,box-shadow,background-color] duration-75 active:translate-y-px active:scale-[0.99] active:bg-white active:shadow-none" onClick={() => navigateNotation('previous')} data-beat-navigation="previous" aria-label={previousLabel}><ChevronLeft size={20} className="mr-1 shrink-0" />{phone && language === 'en' ? 'Prev' : previousLabel}</button>
+    <button type="button" className="inline-flex min-h-11 flex-1 items-center justify-center rounded-[15px] border border-white/80 bg-white/80 whitespace-nowrap text-xs font-semibold text-indigo-700 sm:text-sm shadow-[0_1px_0_rgba(15,23,42,0.16),0_3px_7px_rgba(15,23,42,0.10)] transition-[transform,box-shadow,background-color] duration-75 active:translate-y-px active:scale-[0.99] active:bg-white active:shadow-none" onClick={() => navigateNotation('previous')} data-beat-navigation="previous" aria-label={previousLabel} aria-keyshortcuts={previousShortcut}><ChevronLeft size={20} className="mr-1 shrink-0" />{phone && language === 'en' ? 'Prev' : previousLabel}</button>
     <div data-keyboard-beat-position className={phone ? 'sr-only' : 'flex min-w-14 flex-col items-center justify-center rounded-[15px] border border-white/40 bg-slate-300/70 px-1 text-center shadow-inner'}>
       <span className="text-[10px] font-semibold text-slate-500">{footerPositionLabel}</span>
       <span className="text-xs font-bold tabular-nums text-slate-800">{phone && bassMode && notationMode === 'chords' ? <span role="status">{language === 'zh' ? '低音輸入' : 'Bass input'}</span> : footerPositionValue}</span>
     </div>
-    <button type="button" className="inline-flex min-h-11 flex-1 items-center justify-center rounded-[15px] border border-indigo-500/60 bg-indigo-700 whitespace-nowrap text-xs font-semibold text-white sm:text-sm shadow-[0_1px_0_rgba(49,46,129,0.9),0_4px_10px_rgba(79,70,229,0.28)] transition-[transform,box-shadow,background-color] duration-75 active:translate-y-px active:scale-[0.99] active:bg-indigo-700 active:shadow-none" onClick={() => navigateNotation('next')} data-beat-navigation="next" aria-label={nextLabel}>{phone && language === 'en' ? 'Next' : nextLabel}<ChevronRight size={20} className="ml-1 shrink-0" /></button>
+    <button type="button" className="inline-flex min-h-11 flex-1 items-center justify-center rounded-[15px] border border-indigo-500/60 bg-indigo-700 whitespace-nowrap text-xs font-semibold text-white sm:text-sm shadow-[0_1px_0_rgba(49,46,129,0.9),0_4px_10px_rgba(79,70,229,0.28)] transition-[transform,box-shadow,background-color] duration-75 active:translate-y-px active:scale-[0.99] active:bg-indigo-700 active:shadow-none" onClick={() => navigateNotation('next')} data-beat-navigation="next" aria-label={nextLabel} aria-keyshortcuts={nextShortcut}>{phone && language === 'en' ? 'Next' : nextLabel}<ChevronRight size={20} className="ml-1 shrink-0" /></button>
     <button type="button" className="inline-flex min-w-10 items-center justify-center rounded-[15px] border border-white/40 bg-slate-300/70 text-slate-600 shadow-[0_1px_3px_rgba(15,23,42,0.10)] transition-[transform,background-color] duration-75 active:translate-y-px active:bg-slate-300" onClick={() => setCollapsed((value) => !value)} aria-label={collapsed ? (language === 'zh' ? '展開鍵盤' : 'Expand keyboard') : (language === 'zh' ? '收合鍵盤' : 'Collapse keyboard')}>
       {collapsed ? <Plus size={17} /> : <ChevronDown size={17} />}
     </button>
@@ -2662,6 +2689,9 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
     <KeyboardEditActions
       language={language}
       canPaste={notationMode === 'chords' ? hasCopiedBar : notationMode === 'rhythm' ? hasCopiedRhythm : hasCopiedJianpu}
+      copyShortcuts={!isPickup && !voiceTarget && (notationMode !== 'chords' || canCopyChordWithShortcut) ? WORKSPACE_SHORTCUTS.copy : undefined}
+      pasteShortcuts={!isPickup && !voiceTarget ? WORKSPACE_SHORTCUTS.paste : undefined}
+      deleteShortcuts={notationMode === 'chords' || voiceTarget || !isBarCompletelyEmpty(sourceBar) ? 'Backspace' : undefined}
       pasteLabel={notationMode === 'chords'
         ? (language === 'zh' ? '貼上小節' : 'Paste bar')
         : (language === 'zh' ? '選擇貼上內容' : 'Choose what to paste')}
@@ -2768,7 +2798,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
           {headerAudition ? audition
             : <div className="truncate text-xs font-bold text-slate-900">{headerValue}</div>}
         </div>}
-        {deviceLayout === 'desktop' && <button type="button" className={toolbarButtonClass} onClick={() => navigateNotation('next')} aria-label={nextLabel}><ChevronRight size={16} /></button>}
+        {deviceLayout === 'desktop' && <button type="button" className={toolbarButtonClass} onClick={() => navigateNotation('next')} aria-label={nextLabel} aria-keyshortcuts={nextShortcut}><ChevronRight size={16} /></button>}
         {notationMode === 'chords' && (!phone || ((!subdivisionsExpanded && mode !== 'common') || collapsed)) && subdivisionToggle}
         {deviceLayout === 'desktop' && notationMode === 'chords' && (
           <button
@@ -2784,7 +2814,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
         <button type="button" className={toolbarButtonClass} disabled={session.past.length === 0} onClick={onUndo} aria-label="Undo" aria-keyshortcuts={WORKSPACE_SHORTCUTS.undo} data-shortcut-label={language === 'zh' ? '撤銷' : 'Undo'}><Undo2 size={14} /></button>
         <button type="button" className={toolbarButtonClass} disabled={session.future.length === 0} onClick={onRedo} aria-label="Redo" aria-keyshortcuts={WORKSPACE_SHORTCUTS.redo} data-shortcut-label={language === 'zh' ? '重做' : 'Redo'}><Redo2 size={14} /></button>
         <button type="button" className={`${toolbarButtonClass} !text-rose-700`} onClick={onCancel} aria-label="Cancel"><X size={15} /></button>
-        <button type="button" className={`${toolbarButtonClass} !border-indigo-500 !bg-indigo-700 !text-white hover:!bg-indigo-800`} onClick={onDone} aria-label={language === 'zh' ? '完成' : 'Done'} data-keyboard-done>{deviceLayout !== 'phone' && <Check size={15} />}<span className={deviceLayout === 'phone' ? undefined : 'ml-1'}>{language === 'zh' ? '完成' : 'Done'}</span></button>
+        <button type="button" className={`${toolbarButtonClass} !border-indigo-500 !bg-indigo-700 !text-white hover:!bg-indigo-800`} onClick={onDone} aria-label={language === 'zh' ? '完成' : 'Done'} aria-keyshortcuts={doneShortcut} data-keyboard-done>{deviceLayout !== 'phone' && <Check size={15} />}<span className={deviceLayout === 'phone' ? undefined : 'ml-1'}>{language === 'zh' ? '完成' : 'Done'}</span></button>
       </header>
 
       {!phone && editActions}

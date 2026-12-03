@@ -263,7 +263,12 @@ export default function SongMapEditor({ steps, options, language, title, close }
           data-drop={drop?.id === row.id ? drop.after ? 'after' : 'before' : undefined}>
           <button type="button" data-map-step-id={row.id} data-family={blockFamily(row.label)} data-dragging={dragging === row.id || undefined} aria-pressed={row.id === draft.selected}
             aria-label={zh ? `第 ${index + 1} 段 ${row.label}，共 ${row.repeats} 遍` : `Section ${index + 1}, ${row.label}, ${row.repeats} times`}
-            aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight" title={row.label}
+            aria-keyshortcuts={[
+              index > 0 ? 'Alt+ArrowLeft' : '',
+              index < rows.length - 1 ? 'Alt+ArrowRight' : '',
+            ].filter(Boolean).join(' ') || undefined}
+            data-shortcut-label={row.label}
+            title={rows.length === 1 ? row.label : undefined}
             onContextMenu={event => event.preventDefault()}
             onClick={() => { if (!suppressClick.current) { setDraft({ ...draft, selected: row.id }); setRenaming(false); } suppressClick.current = false; }}
             onKeyDown={e => { if (e.altKey && ['ArrowLeft', 'ArrowRight'].includes(e.key)) { e.preventDefault(); move(row.id, index + (e.key === 'ArrowLeft' ? -1 : 1)); } }}

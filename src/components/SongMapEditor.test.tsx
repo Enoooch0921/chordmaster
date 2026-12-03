@@ -159,6 +159,9 @@ it('lets a touch swipe scroll and requires a stationary hold before touch reorde
 });
 it('offers keyboard reordering and leaves edits local until Save', () => {
   const { onSave, close } = setup();
+  expect(sequence()[0]).toHaveAttribute('aria-keyshortcuts', 'Alt+ArrowRight');
+  expect(sequence()[1]).toHaveAttribute('aria-keyshortcuts', 'Alt+ArrowLeft Alt+ArrowRight');
+  expect(sequence()[2]).toHaveAttribute('aria-keyshortcuts', 'Alt+ArrowLeft');
   fireEvent.keyDown(sequence()[2], { key:'ArrowLeft', altKey:true });
   expect(sequence()[1]).toHaveAttribute('aria-label', '第 2 段 Ending，共 1 遍');
   fireEvent.click(button('取消'));

@@ -38,6 +38,12 @@ const SHORT_OFFSETS: Record<Exclude<ChordBeatOffsetValue, 0>, string> = {
   0.75: 'a'
 };
 
+// The nudge keys can also land on subdivisions. These combinations land on the snap buttons' downbeats.
+const SNAP_SHORTCUTS: Record<'left' | 'right', Partial<Record<ChordBeatOffsetValue, string>>> = {
+  left: { 0.25: 'Alt+ArrowLeft Alt+Shift+ArrowLeft', 0.5: 'Alt+ArrowLeft' },
+  right: { 0.5: 'Alt+ArrowRight', 0.75: 'Alt+ArrowRight Alt+Shift+ArrowRight' },
+};
+
 export default function ChordBeatStrip({ bar, beats, beat, offset, language, onSelect, offbeatMove }: Props) {
   const zh = language === 'zh';
   const currentPosition = chordBeatPositionLabel(beat, offset);
@@ -96,6 +102,11 @@ export default function ChordBeatStrip({ bar, beats, beat, offset, language, onS
           const isSelectedOffbeat = isSelectedBeatWithMove && selected;
           const leftAction = isSelectedOffbeat ? offbeatMove!.left : null;
           const rightAction = isSelectedOffbeat && showRight ? offbeatMove!.right! : null;
+          const selectable = position === 0 ? !slot?.covered && !primaryOffset : canSelectOffbeat(slot);
+          const leftShortcuts = leftAction?.swap ? undefined : SNAP_SHORTCUTS.left[position];
+          const rightShortcuts = rightAction?.swap ? undefined : SNAP_SHORTCUTS.right[position];
+          const selectShortcut = selectable && index === beat && position === 0.5 ? '&' : undefined;
+          const positionLabel = chord ? `${label} · ${chord}` : label;
 
           return <Fragment key={position}>{leftAction && (leftAction.available
             ? <button
@@ -103,8 +114,9 @@ export default function ChordBeatStrip({ bar, beats, beat, offset, language, onS
                 className="beat-snap-action"
                 data-swap={leftAction.swap || undefined}
                 onClick={leftAction.run}
-                title={leftAction.label}
+                title={leftShortcuts ? undefined : leftAction.label}
                 aria-label={leftAction.label}
+                aria-keyshortcuts={leftShortcuts}
               >
                 {leftAction.swap ? <ArrowLeftRight size={13} aria-hidden="true" /> : <ArrowLeft size={13} aria-hidden="true" />}
                 <span aria-hidden="true">{leftAction.shortTarget}</span>
@@ -117,8 +129,10 @@ export default function ChordBeatStrip({ bar, beats, beat, offset, language, onS
               aria-label={label}
               aria-description={chord || undefined}
               aria-pressed={selected}
-              title={chord ? `${label} · ${chord}` : label}
-              disabled={position !== 0 ? !canSelectOffbeat(slot) : Boolean(slot?.covered || primaryOffset)}
+              aria-keyshortcuts={selectShortcut}
+              data-shortcut-label={selectShortcut ? positionLabel : undefined}
+              title={selectShortcut ? undefined : positionLabel}
+              disabled={!selectable}
               onClick={() => onSelect(index, position)}
             >
               <span>{selected || position === 0 ? chordBeatPositionLabel(index, position) : SHORT_OFFSETS[position]}</span>
@@ -130,8 +144,9 @@ export default function ChordBeatStrip({ bar, beats, beat, offset, language, onS
                 className="beat-snap-action"
                 data-swap={rightAction.swap || undefined}
                 onClick={rightAction.run}
-                title={rightAction.label}
+                title={rightShortcuts ? undefined : rightAction.label}
                 aria-label={rightAction.label}
+                aria-keyshortcuts={rightShortcuts}
               >
                 <span aria-hidden="true">{rightAction.shortTarget}</span>
                 {rightAction.swap ? <ArrowLeftRight size={13} aria-hidden="true" /> : <ArrowRight size={13} aria-hidden="true" />}

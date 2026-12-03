@@ -1,10 +1,11 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { shortcutKeyLabel } from '../../constants/keyboardShortcuts';
+import { PREVIEW_KEYBOARD_LAYOUT_EVENT } from '../../hooks/usePreviewKeyboardPosition';
 import type { AppLanguage } from '../../types';
 import './ShortcutTooltip.css';
 
-const triggerSelector = 'button[aria-keyshortcuts]:not([title])';
+const triggerSelector = 'button:is([aria-keyshortcuts], [data-shortcut-input]):not([title])';
 const hoverDelay = 350;
 const closeDelay = 150;
 
@@ -14,6 +15,7 @@ interface Hint {
   label: string;
   description: string;
   shortcuts: string;
+  chordInput: string;
 }
 
 function shortcutButton(target: EventTarget | null) {
@@ -21,10 +23,11 @@ function shortcutButton(target: EventTarget | null) {
 }
 
 function readHint(trigger: HTMLButtonElement, source: Hint['source']): Hint | null {
-  const shortcuts = trigger.getAttribute('aria-keyshortcuts')?.trim();
-  if (!shortcuts || !trigger.isConnected || !trigger.matches(triggerSelector) || trigger.closest('[inert]')) return null;
+  const shortcuts = trigger.getAttribute('aria-keyshortcuts')?.trim() ?? '';
+  const chordInput = trigger.dataset.shortcutInput?.trim() ?? '';
+  if ((!shortcuts && !chordInput) || !trigger.isConnected || !trigger.matches(triggerSelector) || trigger.closest('[inert]')) return null;
   const label = trigger.dataset.shortcutLabel || trigger.getAttribute('aria-label') || trigger.textContent?.trim() || '';
-  return { trigger, source, label, description: trigger.getAttribute('aria-description') || '', shortcuts };
+  return { trigger, source, label, description: trigger.getAttribute('aria-description') || '', shortcuts, chordInput };
 }
 
 function keyCombinations(shortcuts: string, mac: boolean) {
@@ -135,16 +138,19 @@ export default function ShortcutTooltip({ language }: { language: AppLanguage })
     position();
     const observer = new MutationObserver(() => {
       const next = readHint(trigger, hint.source);
-      if (!next || next.shortcuts !== hint.shortcuts || next.label !== hint.label || next.description !== hint.description) setHint(next);
+      if (!next || next.shortcuts !== hint.shortcuts || next.chordInput !== hint.chordInput
+        || next.label !== hint.label || next.description !== hint.description) setHint(next);
     });
     observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['inert'] });
-    observer.observe(trigger, { attributes: true, attributeFilter: ['aria-keyshortcuts', 'data-shortcut-label', 'aria-label', 'aria-description', 'title'] });
+    observer.observe(trigger, { attributes: true, attributeFilter: ['aria-keyshortcuts', 'data-shortcut-input', 'data-shortcut-label', 'aria-label', 'aria-description', 'title'] });
     window.addEventListener('scroll', position, { capture: true, passive: true });
     window.addEventListener('resize', position);
+    window.addEventListener(PREVIEW_KEYBOARD_LAYOUT_EVENT, position);
     return () => {
       observer.disconnect();
       window.removeEventListener('scroll', position, true);
       window.removeEventListener('resize', position);
+      window.removeEventListener(PREVIEW_KEYBOARD_LAYOUT_EVENT, position);
       const remaining = descriptionIds().filter(value => value !== id);
       if (remaining.length) trigger.setAttribute('aria-describedby', remaining.join(' '));
       else trigger.removeAttribute('aria-describedby');
@@ -153,16 +159,19 @@ export default function ShortcutTooltip({ language }: { language: AppLanguage })
 
   if (!hint) return null;
   const mac = /Mac|iPhone|iPad|iPod/i.test(navigator.platform);
-  const combos = keyCombinations(hint.shortcuts, mac);
+  const combos = hint.shortcuts ? keyCombinations(hint.shortcuts, mac) : [];
   const fullscreen = document.fullscreenElement ?? (document as Document & { webkitFullscreenElement?: Element }).webkitFullscreenElement;
   const host = hint.trigger.closest('dialog[open]') ?? fullscreen ?? document.body;
   return createPortal(<div id={id} ref={popup} role="tooltip" className="shortcut-tooltip" data-source={hint.source}>
-    {hint.label && <span aria-hidden="true">{hint.label}</span>}
-    <div className="shortcut-tooltip-keys" translate="no">
+    {hint.label && hint.label !== hint.chordInput && <span aria-hidden="true">{hint.label}</span>}
+    {combos.length > 0 && <div className="shortcut-tooltip-keys" translate="no">
       {combos.map(combo => <span className="shortcut-tooltip-combo" key={combo}>
         {(combo === '+' ? ['+'] : combo.split(/\+(?=.)/)).map((key, index) => <kbd key={index}>{shortcutKeyLabel(key, mac, language === 'zh')}</kbd>)}
       </span>)}
-    </div>
+    </div>}
+    {hint.chordInput && <span className="shortcut-tooltip-combo">
+      <span>{language === 'zh' ? '輸入' : 'Type'}</span> <kbd translate="no">{hint.chordInput}</kbd>
+    </span>}
     {hint.description && <span className="sr-only">{hint.description}</span>}
   </div>, host);
 }
