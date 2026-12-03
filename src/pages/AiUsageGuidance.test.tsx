@@ -3,14 +3,16 @@ import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, expect, it, vi } from 'vitest';
 import AiConnectionsPage from './AiConnectionsPage';
 
-const mocks = vi.hoisted(() => ({ rpc: vi.fn() }));
+const mocks = vi.hoisted(() => ({ rpc: vi.fn(), signedIn: true, endpoint: 'https://mcp-unit-test.invalid/mcp' }));
 vi.mock('../lib/supabase', () => ({ supabase: { rpc: mocks.rpc } }));
 vi.mock('../lib/auth', () => ({
-  useSupabaseAuth: () => ({ status: 'authenticated', user: { id: 'owner' } }),
+  useSupabaseAuth: () => mocks.signedIn
+    ? { status: 'authenticated', user: { id: 'owner' } }
+    : { status: 'unauthenticated', user: null },
   signInWithGoogleRedirect: vi.fn(),
 }));
 vi.mock('../lib/aiNavigation', async load => ({
-  ...await load<typeof import('../lib/aiNavigation')>(), aiMcpEndpoint: 'https://mcp.example.invalid/mcp',
+  ...await load<typeof import('../lib/aiNavigation')>(), aiMcpEndpoint: mocks.endpoint,
 }));
 
 const targetFlags = { can_create_setlist: true, can_create_project: true, can_import_score: true };
@@ -21,8 +23,24 @@ const renderPage = () => render(<MemoryRouter><AiConnectionsPage /></MemoryRoute
 
 beforeEach(() => {
   localStorage.clear();
+  mocks.signedIn = true;
   mocks.rpc.mockReset();
   vi.spyOn(window.navigator, 'language', 'get').mockReturnValue('en-US');
+});
+
+it('offers the public client guide without loading account-specific examples for a signed-out reader', () => {
+  mocks.signedIn = false;
+  renderPage();
+  expect(screen.getByRole('textbox', { name: 'Connection URL' })).toHaveValue(mocks.endpoint);
+  const picker = within(screen.getByRole('radiogroup', { name: 'Choose your AI' }));
+  expect(picker.getByRole('radio', { name: 'Claude' })).toBeChecked();
+  expect(picker.getByRole('radio', { name: 'Other AI' })).toBeVisible();
+  fireEvent.click(screen.getByText('Use Claude Code', { selector: 'summary' }));
+  expect(screen.getByText(/^claude mcp add-json/)).toHaveTextContent(mocks.endpoint);
+  expect(screen.getByRole('button', { name: /Sign in to see my drafts and connections/ })).toBeVisible();
+  expect(screen.queryByRole('combobox', { name: 'Library for Examples' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('heading', { name: 'Connected AI assistants' })).not.toBeInTheDocument();
+  expect(mocks.rpc).not.toHaveBeenCalled();
 });
 
 it('offers practical lookup prompts and skips the library request for a read-only account', async () => {

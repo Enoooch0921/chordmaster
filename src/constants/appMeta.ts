@@ -95,6 +95,14 @@ const localizedMeta: Record<AppLanguage, {
       {
         version: APP_VERSION,
         date: '2026-12-03',
+        title: 'Connect the AI you use',
+        bullets: [
+          'Follow the setup for Claude, ChatGPT, Codex, Gemini, Perplexity or another remote MCP client, then test your connection and check which changes you can propose.'
+        ]
+      },
+      {
+        version: '0.12.89',
+        date: '2026-12-03',
         title: 'Setlists in AI project search',
         bullets: [
           'Project listings include session setlists, unassigned setlists and active setlist counts.',
@@ -1586,6 +1594,14 @@ const localizedMeta: Record<AppLanguage, {
     changelogEntries: [
       {
         version: APP_VERSION,
+        date: '2026-12-03',
+        title: '連接你使用的 AI',
+        bullets: [
+          '依 Claude、ChatGPT、Codex、Gemini、Perplexity 或其他遠端 MCP 工具的步驟連線，測試歌單查詢並確認可提交哪些變更。'
+        ]
+      },
+      {
+        version: '0.12.89',
         date: '2026-12-03',
         title: 'AI 搜尋專案與歌單',
         bullets: [

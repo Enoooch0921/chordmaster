@@ -56,9 +56,9 @@
   position: relative;
   isolation: isolate;
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   box-sizing: border-box;
-  max-inline-size: 24rem;
+  max-inline-size: 28rem;
   padding: 3px;
   border: 1px solid var(--line);
   border-radius: .75rem;
@@ -121,6 +121,9 @@
 .ai-setup ol > li + li { margin-block-start: .5rem; border-top: 0; }
 .ai-setup li::marker { color: var(--guide-accent); font-weight: 700; }
 .ai-setup a { color: var(--guide-accent); text-decoration: underline; text-underline-offset: .15em; }
+.ai-setup .ai-client-note { margin-block: .75rem; }
+.ai-client-check { margin-block: 1rem; padding-block-start: .75rem; border-block-start: 1px solid var(--line); }
+.ai-client-check h3 { margin-block: 0 .25rem; font-size: .9375rem; font-weight: 700; }
 .ai-setup details { border-top: 1px solid var(--line); }
 .ai-setup summary {
   box-sizing: border-box;
@@ -132,7 +135,7 @@
   cursor: pointer;
 }
 .ai-setup details[open] { padding-block-end: .75rem; }
-.ai-setup details > p + p { margin-block-start: .5rem; }
+.ai-setup details > :is(p, code) + p { margin-block-start: .5rem; }
 .ai-setup details > code {
   display: block;
   margin-block-start: .5rem;
@@ -148,7 +151,7 @@
 .ai-setlist-guide-content h3 { margin-block: 1rem .25rem; font-size: .9375rem; font-weight: 700; }
 .ai-setlist-guide-content h3:first-child { margin-block-start: .5rem; }
 .ai-setlist-guide-content p + p { margin-block-start: .5rem; }
-.ai-setlist-guide-content blockquote {
+.ai-client-check blockquote, .ai-setlist-guide-content blockquote {
   margin-block: .625rem;
   padding: .5rem .75rem;
   border-inline-start: 2px solid var(--guide-accent);
