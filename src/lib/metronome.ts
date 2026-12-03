@@ -16,8 +16,8 @@ export interface MetronomeConfig {
   muted: boolean;
 }
 
-export type BeatLevel = 0 | 1 | 2 | 3;
-export const defaultBeatLevels = (beats: number): BeatLevel[] => Array.from({ length: beats }, (_, index) => index === 0 ? 3 : 1);
+export type BeatLevel = 0 | 2 | 3;
+export const defaultBeatLevels = (beats: number): BeatLevel[] => Array.from({ length: beats }, (_, index) => index === 0 ? 3 : 2);
 
 export const isPlayableTempo = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value >= 20 && value <= 400;
@@ -204,7 +204,7 @@ export class Metronome {
       const wholeBeat = Math.abs(this.nextPulse - Math.round(this.nextPulse)) < 1e-6;
       const beat = Math.floor(this.nextPulse + 1e-6) % config.beats;
       const strength = config.beatLevels?.[beat] ?? (beat === 0 ? 3 : 2);
-      const level = strength === 0 ? 0 : wholeBeat ? (strength === 3 ? config.accent : config.regular * (strength === 1 ? 0.5 : 1)) : config.subdivisions;
+      const level = strength === 0 ? 0 : wholeBeat ? (strength === 3 ? config.accent : config.regular) : config.subdivisions;
       const source = ctx.createBufferSource(), envelope = ctx.createGain();
       source.buffer = wholeBeat && strength === 3 ? this.samples.accent : this.samples.regular;
       // Preserve the original sample's pitch and full decay. Strength changes gain only.

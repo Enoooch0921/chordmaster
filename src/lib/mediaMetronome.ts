@@ -8,7 +8,7 @@ export function renderClickPcm(config: MetronomeConfig, samples: ClickSamples, r
   for (let tick = 0; tick < config.beats * config.subdivision; tick++) {
     const pulse = tick / config.subdivision, whole = tick % config.subdivision === 0;
     const strength = config.beatLevels?.[Math.floor(pulse)] ?? (tick === 0 ? 3 : 2);
-    const level = strength === 0 ? 0 : whole ? strength === 3 ? config.accent : config.regular * (strength === 1 ? .5 : 1) : config.subdivisions;
+    const level = strength === 0 ? 0 : whole ? (strength === 3 ? config.accent : config.regular) : config.subdivisions;
     const buffer = whole && strength === 3 ? samples.accent : samples.regular;
     const channels = Array.from({ length: buffer.numberOfChannels }, (_, ch) => buffer.getChannelData(ch));
     const onset = Math.round(pulse * 60 / config.bpm * rate);

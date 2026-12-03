@@ -56,7 +56,11 @@
 .drummer-tap > span { font-size: 11px; font-weight: 400; color: var(--color-text-muted); }
 .drummer-song-navigation { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .drummer-song-navigation button { min-width: 0; padding: 8px; }
-.drummer-notice { margin: 10px 0 0; font-size: 13px; color: var(--color-text-muted); line-height: 1.5; }
+.drummer-notice { margin: 0; }
+.drummer-notice:not(:empty) {
+  margin-bottom: 8px; padding: 6px 10px; border: 1px solid var(--color-border); border-radius: 10px;
+  background: var(--color-surface-raised); color: var(--color-text-muted); font-size: 13px; line-height: 1.4;
+}
 .drummer-settings-body { display: grid; gap: 8px; max-height: clamp(100px, calc(100dvh - 640px), 235px); overflow: auto; padding: 4px 8px 16px 4px; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--color-border-strong) transparent; }
 .drummer-settings-body label { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; }
 .drummer-settings-body select { min-height: 44px; max-width: 65%; padding: 8px; border: 1px solid var(--color-border); background: var(--color-surface); border-radius: 8px; color: inherit; }
@@ -107,7 +111,7 @@
 
 .drummer-beats { display: grid; gap: 5px; margin: 0 0 10px; }
 .drummer-beats .drummer-beat { display: flex; flex-direction: column; min-width: 0; gap: 3px; padding: 3px; border-radius: 6px; }
-.drummer-beat-stack { display: grid; width: 100%; gap: 3px; }
+.drummer-beat-stack { display: grid; width: 100%; gap: 5px; }
 .drummer-beat-stack > span { height: 18px; background: var(--color-surface-sunken); border: 1px solid var(--color-border); border-radius: 3px; }
 .drummer-beat-stack > span[data-filled="true"] { background: var(--color-indigo-700); border-color: var(--color-indigo-700); }
 .drummer-beat-number { display: flex; justify-content: center; align-items: center; gap: 3px; height: 18px; font-size: 12px; }
@@ -115,6 +119,7 @@
 .drummer-beat[data-active="true"] .drummer-beat-number { font-weight: 750; color: var(--color-indigo-900); }
 .dark .drummer-beat[data-active="true"] { background: var(--color-indigo-900); outline-color: var(--color-indigo-300); }
 .dark .drummer-beat[data-active="true"] .drummer-beat-number { color: var(--color-indigo-100); }
+.drummer-mode .drummer-beat:focus-visible { outline: 2px solid var(--color-indigo-500); outline-offset: 3px; }
 .drummer-subdivision-picker { flex-shrink: 0; }
 .drummer-tempo-meta .drummer-subdivision-trigger { gap: 0; padding: 0 4px; min-height: 44px; color: var(--color-indigo-700); }
 .dark .drummer-tempo-meta .drummer-subdivision-trigger { color: var(--color-indigo-300); }
@@ -197,7 +202,6 @@
   .drummer-mode .drummer-tap > span { display: none; }
   .drummer-mode .drummer-song-navigation { grid-column: 3; grid-row: 1; align-self: center; min-height: 56px; }
   .drummer-mode .drummer-settings-body { max-height: 160px; padding-top: 8px; }
-  .drummer-mode .drummer-notice { grid-column: 1 / -1; grid-row: 6; margin: 0; }
   .drummer-mode .drummer-song-navigation button { min-height: 56px; }
   .drummer-mode .drummer-song-list { display: flex; grid-column: 1; grid-row: 2; padding: 0 8px 8px; }
   .drummer-mode .drummer-list-heading { border-top: 0; }
@@ -229,7 +233,6 @@
   .drummer-mode .drummer-beats { grid-column: 1 / -1; grid-row: 3; }
   .drummer-mode .drummer-beat-stack > span { height: 6px; }
   .drummer-mode .drummer-song-navigation { grid-column: 1 / 3; grid-row: 4; min-height: 56px; }
-  .drummer-mode .drummer-notice { grid-row: 5; }
   }
   .drummer-mode .drummer-list-heading { padding-top: 4px; }
   .drummer-mode .drummer-song-row { min-height: 56px; }
@@ -284,7 +287,6 @@
   .drummer-beats { order: 2; }
   .drummer-tempo { order: 3; width: 100%; }
   .drummer-transport { order: 4; }
-  .drummer-notice { order: 5; }
 }
 
 /* Performance feedback shares the editor's motion tokens. Sound and beat timing stay immediate. */
@@ -367,8 +369,6 @@
 [data-ui-input="pointer"] .drummer-mode .drummer-row-subdivisions { transform-origin: right top; }
 
 .drummer-controls { position: relative; }
-.drummer-mode .drummer-notice { position: absolute; z-index: 3; bottom: 4px; left: 12px; right: 12px; margin: 0; padding: 8px 12px; border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-surface-raised); box-shadow: 0 3px 12px rgb(0 0 0 / 12%); font-size: 13px; line-height: 20px; }
-.drummer-notice:empty { display: none; }
 .setlist-browser-header .drummer-entry, .drummer-entry { margin-top: 20px; }
 
 /* One left-hand toolbar in both modes; fullscreen must never move its own exit. */
@@ -589,11 +589,12 @@
   .drummer-mode[data-stage] .drummer-song-heading { display: none; }
   .drummer-mode[data-stage] .drummer-controls {
     grid-column: 1; grid-row: 2; align-self: stretch;
+    display: flex; flex-direction: column;
     min-height: 0; max-height: none; padding: 8px 12px;
     border-top: 0; overflow-y: auto;
   }
   .drummer-mode[data-stage] .drummer-console-layout {
-    display: grid; width: 100%; height: 100%; margin: 0;
+    display: grid; width: 100%; flex: 1 0 auto; margin: 0;
     grid-template-columns: repeat(4, minmax(0, 1fr));
     grid-template-rows: minmax(56px, 1fr) 76px 56px;
     gap: 6px 8px;

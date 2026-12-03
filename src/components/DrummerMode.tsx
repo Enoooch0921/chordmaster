@@ -39,6 +39,7 @@ type Preferences = Pick<MetronomeConfig, 'sound' | 'volume' | 'accent' | 'regula
 type Subdivision = MetronomeConfig['subdivision'];
 const PREFERENCE_KEY = 'chordmaster.drummer-preferences.v1';
 const defaults: Preferences = { sound: 'ableton-classic', volume: 0.7, accent: 1, regular: 0.75, subdivisions: 0.4 };
+const nextBeatLevel: Record<BeatLevel, BeatLevel> = { 0: 2, 2: 3, 3: 0 };
 function loadPreferences(): Preferences {
   try {
     const saved = JSON.parse(localStorage.getItem(PREFERENCE_KEY) || '{}');
@@ -54,7 +55,9 @@ function loadPreferences(): Preferences {
 function savedBeatLevels(key: string, beats: number): BeatLevel[] {
   try {
     const value: unknown = JSON.parse(localStorage.getItem(key) ?? 'null');
-    if (Array.isArray(value) && value.length === beats && value.every(level => [0, 1, 2, 3].includes(level))) return value;
+    if (Array.isArray(value) && value.length === beats && value.every(level => [0, 1, 2, 3].includes(level))) {
+      return value.map(level => level === 1 ? 2 : level);
+    }
   } catch { /* Unavailable storage or an invalid preference uses the original accents. */ }
   return defaultBeatLevels(beats);
 }
@@ -356,7 +359,7 @@ export default function DrummerMode({ id, name, entries, initialId, userId, lang
   const patternKey = accentKey(activeId, meterText, grouped);
   const beatLevels = useMemo(() => patterns[patternKey] ?? savedBeatLevels(patternKey, beats), [patterns, patternKey, beats]);
   const cycleAccent = (index: number) => {
-    const next = beatLevels.map((level, i) => i === index ? (level + 1) % 4 as BeatLevel : level);
+    const next = beatLevels.map((level, i) => i === index ? nextBeatLevel[level] : level);
     setPatterns(current => ({ ...current, [patternKey]: next }));
     try { localStorage.setItem(patternKey, JSON.stringify(next)); } catch { /* Keep this session's change. */ }
   };
@@ -604,10 +607,12 @@ export default function DrummerMode({ id, name, entries, initialId, userId, lang
   const divisionLabel = (value: number, signature = meter, compound = grouped) => compound
     ? [t('附點四分', 'Dotted quarter'), t('二等分', 'Two per beat'), t('八分', 'Eighth'), t('四等分', 'Four per beat')][value - 1]
     : value === 3 ? t('三連音', 'Triplets') : noteNames[(signature?.denominator ?? 4) * value];
-  const strengthNames = [t('靜音', 'Silent'), t('輕拍', 'Soft'), t('一般', 'Regular'), t('重音', 'Accent')];
+  const strengthNames: Record<BeatLevel, string> = { 0: t('靜音', 'Silent'), 2: t('一般', 'Regular'), 3: t('重音', 'Accent') };
   const notice = click.notice === 'hidden' ? t('回到畫面後正在恢復 Click。', 'Restoring Click after returning to the page.')
     : click.notice === 'interrupted' ? t('音訊已中斷，請確認輸出後重新播放。', 'Audio was interrupted. Check the output and press play.')
-    : click.notice === 'failed' ? t('音色未能載入或啟動；若原音色仍在播放會繼續保留，否則請再按播放。', 'The sound could not load or start. A playing sound is kept; otherwise press play to retry.') : '';
+    : click.notice === 'failed' ? (click.playing
+      ? t('音色載入失敗，原音色仍在播放。', 'The new sound could not load. The previous sound is still playing.')
+      : t('節拍器無法播放，請再按播放重試。', 'The metronome could not start. Press Play to retry.')) : '';
   if (!active) return createPortal(<div ref={dialog} className="drummer-mode" role="dialog" aria-modal="true" aria-label={t('鼓手模式', 'Drummer mode')}><p>{t('這份歌單還沒有可播放的歌曲。', 'This setlist has no songs.')}</p><button onClick={() => requestClose()}>{t('返回歌單', 'Back to setlist')}</button></div>, document.body);
 
   return createPortal(<div ref={dialog} className="drummer-mode" role="dialog" aria-modal="true" aria-labelledby="drummer-title" data-drummer-mode data-stage={stage} data-fullscreen={fullscreen.isFullscreen} data-view={view}
@@ -648,6 +653,7 @@ export default function DrummerMode({ id, name, entries, initialId, userId, lang
     <div className="drummer-left-body">
     <div className="drummer-workspace" data-view={view} inert={midiOpen || soundOpen} aria-hidden={midiOpen || soundOpen || undefined}>
       <section className="drummer-controls" aria-label={t('節拍器控制', 'Metronome controls')}>
+        <p className="drummer-notice" role="status">{notice || (bpm !== undefined && !meter ? t('請在設定中選擇拍號。', 'Choose a meter in settings.') : '')}</p>
         <div className="drummer-console-layout">
         <div className="drummer-current">
           <div className="drummer-song-heading"><h2><SongTitle compact title={active.song.title || t('未命名歌曲', 'Untitled song')} number={activeIndex >= 0 ? activeIndex + 1 : undefined}/></h2></div>
@@ -685,7 +691,7 @@ export default function DrummerMode({ id, name, entries, initialId, userId, lang
           <div className="drummer-beats" role="group" aria-label={t('每拍重音', 'Beat accents')} style={{ gridTemplateColumns: `repeat(${Math.min(beats, 6)}, minmax(0, 1fr))` }}>
             {beatLevels.map((strength, index) => <button key={index} className="drummer-beat" data-active={click.beat === index} aria-label={t(`第 ${index + 1} 拍：${strengthNames[strength]}，點按切換`, `Beat ${index + 1}: ${strengthNames[strength]}, tap to change`)}
               onClick={() => cycleAccent(index)}>
-              <span className="drummer-beat-stack" aria-hidden="true">{[3, 2, 1].map(level => <span key={level} data-filled={strength >= level}/>)}</span>
+              <span className="drummer-beat-stack" aria-hidden="true">{[3, 2].map(level => <span key={level} data-filled={strength >= level}/>)}</span>
               <span className="drummer-beat-number" aria-hidden="true">{index + 1}{strength === 0 && <VolumeX size={12}/>}</span>
             </button>)}
           </div>
@@ -696,7 +702,6 @@ export default function DrummerMode({ id, name, entries, initialId, userId, lang
             <button data-drummer-action="tap" className="drummer-tap" {...pressHandlers('tap')} aria-label={t('TAP 點按測速', 'Tap tempo')}>TAP<span>{tapCount > 0 ? t(`${tapCount} 次`, `${tapCount} taps`) : t('點按測速', 'Tap tempo')}</span></button>
             <div className="drummer-song-navigation"><button data-drummer-action="previous" aria-label={t('上一首', 'Previous song')} title={t('上一首', 'Previous song')} disabled={activeIndex <= 0} onClick={() => adjacentSong(-1)}><SkipBack size={23}/></button><button data-drummer-action="next" aria-label={t('下一首', 'Next song')} title={t('下一首', 'Next song')} disabled={activeIndex >= entries.length - 1} onClick={() => adjacentSong(1)}><SkipForward size={23}/></button></div>
           </div>
-          <p className="drummer-notice" role="status">{notice || (bpm !== undefined && !meter ? t('請在設定中選擇拍號。', 'Choose a meter in settings.') : '')}</p>
         </div>
         </div>
       </section>

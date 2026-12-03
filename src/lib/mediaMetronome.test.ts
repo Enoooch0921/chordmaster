@@ -166,14 +166,14 @@ it('renders the correct duration, beat strengths, subdivision and mute into a WA
   const BlobOriginal = globalThis.Blob;
   vi.stubGlobal('Blob', class { constructor(parts: ArrayBuffer[]) { bytes = parts[0]; } });
   try {
-    renderClickLoop({ ...config, subdivision: 2, beatLevels: [3, 0, 1, 2] }, samples);
+    renderClickLoop({ ...config, subdivision: 2, beatLevels: [3, 0, 2, 2] }, samples);
     let wave = new DataView(bytes!);
     expect(wave.getUint32(24, true)).toBe(48000);
     expect(wave.getUint32(40, true)).toBe(192000); // 2 seconds, mono PCM16.
     const sample = (seconds: number) => wave.getInt16(44 + Math.round(seconds * 48000) * 2, true);
     expect(sample(0)).toBe(32767); expect(sample(.25)).toBe(8192);
     expect(sample(.5)).toBe(0); expect(sample(.75)).toBe(0);
-    expect(sample(1)).toBe(8192); expect(sample(1.5)).toBe(16384);
+    expect(sample(1)).toBe(16384); expect(sample(1.5)).toBe(16384);
     renderClickLoop({ ...config, muted: true }, samples); wave = new DataView(bytes!);
     expect(sample(0)).toBe(0);
   } finally { vi.stubGlobal('Blob', BlobOriginal); }

@@ -163,7 +163,7 @@ describe('audio clock scheduling', () => {
   it('spaces triplets evenly and silences every subdivision of a muted beat without stopping the count', async () => {
     const { ctx, sources, gains } = audio();
     const engine = new Metronome(undefined, () => ctx as unknown as AudioContext, ctx.loadSamples);
-    await engine.start({ ...config, subdivision: 3, beatLevels: [0, 3, 2, 1] });
+    await engine.start({ ...config, subdivision: 3, beatLevels: [0, 3, 2, 2] });
     for (const time of [.15, .32, .49]) { ctx.currentTime = time; vi.advanceTimersByTime(25); }
     expect(sources.slice(0, 4).map(source => source.start.mock.calls[0][0])).toEqual([.04, .04 + .5 / 3, .04 + 1 / 3, .54]);
     for (const envelope of gains.slice(1, 4)) {
@@ -176,15 +176,17 @@ describe('audio clock scheduling', () => {
     engine.dispose();
   });
   it('schedules on the audio clock, accents first beats and never bursts after a UI stall', async () => {
-    const { ctx, sources } = audio();
+    const { ctx, sources, gains } = audio();
     const engine = new Metronome(undefined, () => ctx as unknown as AudioContext, ctx.loadSamples);
     await engine.start(config);
     expect(sources[0].start).toHaveBeenCalledWith(.04);
     expect(sources[0].buffer).toBe((await ctx.loadSamples()).accent);
+    expect(gains[1].gain.setValueAtTime).toHaveBeenCalledWith(config.accent, .04);
     expect(sources[0].stop).not.toHaveBeenCalled(); // Let the original decay finish naturally.
     ctx.currentTime = .48; vi.advanceTimersByTime(25);
     expect(sources[1].start).toHaveBeenCalledWith(.54);
     expect(sources[1].buffer).toBe((await ctx.loadSamples()).regular);
+    expect(gains[2].gain.setValueAtTime).toHaveBeenCalledWith(config.regular, .54);
     ctx.currentTime = 10.01; vi.advanceTimersByTime(25);
     expect(sources).toHaveLength(3);
     expect(sources[2].start.mock.calls[0][0]).toBeCloseTo(10.04);

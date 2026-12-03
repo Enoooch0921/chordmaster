@@ -1,5 +1,6 @@
 import React from 'react';
 import { act, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import DrummerMode, { type DrummerSession } from './DrummerMode';
 import type { Song } from '../types';
@@ -318,20 +319,33 @@ describe('drummer session controls', () => {
     expect(screen.getByRole('dialog', { name: '鼓手模式' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '本曲節拍細分：四分' })).toHaveFocus();
   });
-  it('changes subdivisions directly and keeps per-beat accents with each setlist entry', () => {
+  it('changes subdivisions and cycles through the three per-beat levels for each entry', async () => {
+    const user = userEvent.setup();
     mount();
     fireEvent.click(screen.getByRole('button', { name: '本曲節拍細分：四分' }));
     fireEvent.click(screen.getByRole('menuitemradio', { name: '三連音' }));
     expect(audio.update).toHaveBeenLastCalledWith(expect.objectContaining({ subdivision: 3 }));
-    fireEvent.click(screen.getByRole('button', { name: '第 1 拍：重音，點按切換' }));
-    expect(audio.update).toHaveBeenLastCalledWith(expect.objectContaining({ beatLevels: [0, 1, 1, 1] }));
+    const beat = screen.getByRole('button', { name: '第 1 拍：重音，點按切換' });
+    expect(beat.querySelectorAll('[data-filled]')).toHaveLength(2);
+    expect(beat.querySelectorAll('[data-filled="true"]')).toHaveLength(2);
+    fireEvent.click(beat);
+    expect(beat).toHaveAccessibleName('第 1 拍：靜音，點按切換');
+    expect(beat.querySelectorAll('[data-filled="true"]')).toHaveLength(0);
+    expect(audio.update).toHaveBeenLastCalledWith(expect.objectContaining({ beatLevels: [0, 2, 2, 2] }));
     fireEvent.click(songs().getByRole('button', { name: /2 第二首/ }));
-    expect(audio.start.mock.calls.at(-1)?.[0]).toEqual(expect.objectContaining({ beatLevels: [3, 1, 1, 1], subdivision: 1 }));
+    expect(audio.start.mock.calls.at(-1)?.[0]).toEqual(expect.objectContaining({ beatLevels: [3, 2, 2, 2], subdivision: 1 }));
     fireEvent.click(songs().getByRole('button', { name: /1 第一首/ }));
-    expect(audio.start.mock.calls.at(-1)?.[0]).toEqual(expect.objectContaining({ beatLevels: [0, 1, 1, 1] }));
-    fireEvent.click(screen.getByRole('button', { name: '第 1 拍：靜音，點按切換' }));
-    fireEvent.click(screen.getByRole('button', { name: '第 1 拍：輕拍，點按切換' }));
-    expect(audio.update).toHaveBeenLastCalledWith(expect.objectContaining({ beatLevels: [2, 1, 1, 1] }));
+    expect(audio.start.mock.calls.at(-1)?.[0]).toEqual(expect.objectContaining({ beatLevels: [0, 2, 2, 2] }));
+
+    beat.focus();
+    await user.keyboard('{Enter}');
+    expect(beat).toHaveAccessibleName('第 1 拍：一般，點按切換');
+    expect(beat.querySelectorAll('[data-filled="true"]')).toHaveLength(1);
+    expect(audio.update).toHaveBeenLastCalledWith(expect.objectContaining({ beatLevels: [2, 2, 2, 2] }));
+    await user.keyboard(' ');
+    expect(beat).toHaveFocus();
+    expect(beat).toHaveAccessibleName('第 1 拍：重音，點按切換');
+    expect(audio.update).toHaveBeenLastCalledWith(expect.objectContaining({ beatLevels: [3, 2, 2, 2] }));
   });
   it('uses setlist metadata, keeps tempo overrides per entry and never mutates shared songs', () => {
     const original = JSON.stringify(session);
@@ -945,24 +959,29 @@ it('cancels a pending tempo hold on a lost touch or song change and clamps at th
 
 it('restores each account’s accents per arrangement on opening and when starting a different entry', () => {
   const open = (userId?: string) => render(<DrummerMode {...session} id="sunday" userId={userId} language="zh" onClose={vi.fn()}/>);
+  localStorage.setItem('chordmaster.drummer-accents.v1:["drummer-a","sunday","a","4/4",false]', '[3,1,0,2]');
+  localStorage.setItem('chordmaster.drummer-accents.v1:["drummer-a","sunday","b","4/4",false]', '[2,0,1,3]');
+
   const first = open('drummer-a');
+  expect(audio.update).toHaveBeenLastCalledWith(expect.objectContaining({ beatLevels: [3, 2, 0, 2] }));
   fireEvent.click(screen.getByRole('button', { name:'第 1 拍：重音，點按切換' }));
-  fireEvent.click(screen.getByRole('button', { name:'第 4 拍：輕拍，點按切換' }));
+  fireEvent.click(screen.getByRole('button', { name:'第 4 拍：一般，點按切換' }));
   fireEvent.click(songs().getByRole('button', { name:/2 第二首/ }));
-  fireEvent.click(screen.getByRole('button', { name:'第 3 拍：輕拍，點按切換' }));
+  expect(audio.start).toHaveBeenLastCalledWith(expect.objectContaining({ beatLevels: [2, 0, 2, 3] }));
+  fireEvent.click(screen.getByRole('button', { name:'第 3 拍：一般，點按切換' }));
   first.unmount();
 
   for (const user of ['drummer-b', undefined]) {
     const other = open(user);
-    expect(audio.update).toHaveBeenLastCalledWith(expect.objectContaining({beatLevels:[3,1,1,1]}));
+    expect(audio.update).toHaveBeenLastCalledWith(expect.objectContaining({ beatLevels: [3, 2, 2, 2] }));
     other.unmount();
   }
   open('drummer-a');
-  expect(audio.update).toHaveBeenLastCalledWith(expect.objectContaining({beatLevels:[0,1,1,2]}));
+  expect(audio.update).toHaveBeenLastCalledWith(expect.objectContaining({ beatLevels: [0, 2, 0, 3] }));
   fireEvent.click(songs().getByRole('button', { name:/2 第二首/ }));
-  expect(audio.start).toHaveBeenLastCalledWith(expect.objectContaining({beatLevels:[3,1,2,1]}));
+  expect(audio.start).toHaveBeenLastCalledWith(expect.objectContaining({ beatLevels: [2, 0, 3, 3] }));
   fireEvent.click(songs().getByRole('button', { name:/4 第一首/ }));
-  expect(audio.start).toHaveBeenLastCalledWith(expect.objectContaining({beatLevels:[3,1,1,1]}));
+  expect(audio.start).toHaveBeenLastCalledWith(expect.objectContaining({ beatLevels: [3, 2, 2, 2] }));
 });
 
 it('scrubs the BPM relative to the press, ignores vertical drags, and restores the arrangement tempo on stage', () => {

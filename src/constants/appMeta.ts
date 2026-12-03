@@ -95,6 +95,15 @@ const localizedMeta: Record<AppLanguage, {
       {
         version: APP_VERSION,
         date: '2026-12-03',
+        title: 'Drummer metronome controls',
+        bullets: [
+          'Audio notices sit above the metronome controls. You can retry playback, tap the tempo or change songs while a notice is visible.',
+          'Each beat cycles through accent, silent and regular. Beats previously set to soft now use the regular level.'
+        ]
+      },
+      {
+        version: '0.12.90',
+        date: '2026-12-03',
         title: 'Connect the AI you use',
         bullets: [
           'Follow the setup for Claude, ChatGPT, Codex, Gemini, Perplexity or another remote MCP client, then test your connection and check which changes you can propose.'
@@ -1594,6 +1603,15 @@ const localizedMeta: Record<AppLanguage, {
     changelogEntries: [
       {
         version: APP_VERSION,
+        date: '2026-12-03',
+        title: '鼓手模式的節拍器控制',
+        bullets: [
+          '節拍器提示移到控制區上方。音訊出錯時仍可點播放重試、用 TAP 測速或切歌。',
+          '每拍可在重音、靜音和一般之間循環。原先設為輕拍的拍點會改用一般檔。'
+        ]
+      },
+      {
+        version: '0.12.90',
         date: '2026-12-03',
         title: '連接你使用的 AI',
         bullets: [
