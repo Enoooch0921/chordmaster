@@ -92,6 +92,7 @@ describe('pickup workflow', () => {
 
     rerender(sheet(true, true));
     expect(lane()).toHaveAttribute('data-pickup-duration-units', '8');
+    expect(lane()).toHaveAttribute('data-preview-only-control');
     expect(screen.getByRole('button', { name: '編輯弱起簡譜' })).toHaveAttribute('data-preview-edit-anchor', anchor);
     expect(lane()?.querySelector('[data-preview-notation-cursor-caret]')).toBeInTheDocument();
 

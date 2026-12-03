@@ -67,10 +67,11 @@ export default function PickupPreview({ pickup, readerAudition, meter, language,
     onSelect?.(event, field, nextCursor);
   };
   return <div ref={ref} data-preview-pickup role="group" aria-label={zh ? '第 0 小節・弱起拍' : 'Bar 0 · Pickup'}
+    data-preview-only-control={!display.hasContent || undefined}
     data-audition-chart={onSelect || readerAudition ? previewIdentity : undefined} data-audition-section={PICKUP_EDITOR_SECTION_ID} data-audition-bar={PICKUP_EDITOR_BAR_ID}
     data-preview-edit-anchor={anchor('lower')}
     data-pickup-duration-units={display.durationUnits}
-    className={`${notationTop === undefined ? 'relative mt-auto self-end' : 'absolute right-0'} flex w-full min-w-0 items-start gap-1 py-1`} style={notationTop === undefined ? undefined : { top: notationTop - 4 }}>
+    className={`${notationTop === undefined ? 'relative mt-auto self-end' : 'absolute right-0'} flex w-full min-w-0 items-start gap-1 py-1 ${display.hasContent ? '' : 'print:hidden'}`} style={notationTop === undefined ? undefined : { top: notationTop - 4 }}>
     {leadingLabel && <div data-preview-pickup-label className="max-w-12 shrink-0" style={{ paddingTop: 3 + (labelLane === 'riff' && pickup.rhythm?.trim() ? (rhythmLaneHeight ?? 18) + 6 : 0) }}>{leadingLabel}</div>}
     <div className={`flex min-w-0 flex-1 flex-col ${notationTop === undefined ? 'gap-0.5' : 'gap-1.5'}`}>
     {(pickup.rhythm?.trim() || rhythmCursor) && <div role={onSelect ? 'button' : undefined} tabIndex={onSelect ? 0 : undefined} className={laneClass} style={rhythmLaneHeight ? { minHeight: rhythmLaneHeight } : undefined}
