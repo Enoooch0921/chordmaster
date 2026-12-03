@@ -74,6 +74,8 @@ export default function ChordAuditionControl({ language, song, target, identity,
   useLayoutEffect(() => piano.current?.setMelodyEnabled(melody), [melody]);
   useLayoutEffect(() => { if (piano.current) piano.current.visualDelayMs = visualDelayMs; }, [visualDelayMs]);
   const run = useRef(0);
+  const previousSong = useRef(song);
+  const playingAudition = useRef<{ plan: AuditionPlan; melody: boolean } | null>(null);
   const loading = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const marked = useRef<HTMLElement | null>(null);
   const clearMark = useCallback(() => {
@@ -82,6 +84,7 @@ export default function ChordAuditionControl({ language, song, target, identity,
   }, []);
   const stop = useCallback(() => {
     run.current++;
+    playingAudition.current = null;
     clearTimeout(loading.current);
     setNotice('');
     setFallbackTempo(false);
@@ -94,7 +97,16 @@ export default function ChordAuditionControl({ language, song, target, identity,
   useLayoutEffect(() => {
     setNotice('');
     return stop;
-  }, [song, identity, target.sectionId, target.sectionOccurrence, target.barId, target.slotIndex, target.offset, target.orderedIndex, scope, stop]);
+  }, [identity, target.sectionId, target.sectionOccurrence, target.barId, target.slotIndex, target.offset, target.orderedIndex, scope, stop]);
+  useLayoutEffect(() => {
+    const previous = previousSong.current;
+    previousSong.current = song;
+    if (previous === song || JSON.stringify(previous) === JSON.stringify(song)) return;
+    // A sync can update the score's metadata while leaving its playback and cursor intact.
+    const audition = playingAudition.current;
+    if (audition && JSON.stringify(audition.plan) === JSON.stringify(buildChordAudition(song, target, scope, audition.melody))) return;
+    stop();
+  }, [song, target, scope, stop]);
   useLayoutEffect(() => {
     const hidden = () => { if (document.hidden) stop(); };
     document.addEventListener('visibilitychange', hidden);
@@ -122,6 +134,7 @@ export default function ChordAuditionControl({ language, song, target, identity,
     const plan = buildChordAudition(song, target, scope, melody);
     const problem = issueText(plan.issue, zh);
     if (plan.duration <= 0) { setNotice(problem || issueText({ kind: 'empty' }, zh)); return; }
+    playingAudition.current = { plan, melody };
     setFallbackTempo(plan.fallbackTempo);
     setNotice('');
     setPlaying(true);
@@ -168,6 +181,7 @@ export default function ChordAuditionControl({ language, song, target, identity,
     try {
       const result = await piano.current.play(plan, paint, () => {
         if (run.current !== request) return;
+        playingAudition.current = null;
         clearTimeout(loading.current);
         clearMark(); setPlaying(false); setMapPosition(null); setNotice(problem);
       }, failed);
