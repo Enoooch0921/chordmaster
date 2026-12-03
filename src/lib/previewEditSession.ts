@@ -382,6 +382,20 @@ export const applyPreviewDraft = (
   };
 };
 
+export function applyWorkspaceTempoToPreview(session: PreviewEditSession, tempo: number): PreviewEditSession {
+  const updateTempo = (song: Song) => song.tempo === tempo ? song : { ...song, tempo };
+  const baseSong = updateTempo(session.baseSong);
+  const draftSong = updateTempo(session.draftSong);
+  return {
+    ...session,
+    baseSong,
+    draftSong,
+    past: session.past.map(entry => ({ ...entry, draftSong: updateTempo(entry.draftSong) })),
+    future: session.future.map(entry => ({ ...entry, draftSong: updateTempo(entry.draftSong) })),
+    dirty: !sameScoreContent(draftSong, baseSong),
+  };
+}
+
 export const undoPreviewDraft = (session: PreviewEditSession): PreviewEditSession => {
   const previous = session.past.at(-1);
   if (!previous) return session;

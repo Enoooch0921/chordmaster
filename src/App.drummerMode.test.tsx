@@ -4,10 +4,12 @@ import { MemoryRouter } from 'react-router-dom';
 import App from './App';
 import { ToastProvider } from './components/Toast';
 import { saveNavigationLocation, getNavigationStorageKey } from './lib/setlistNavigationMemory';
-import type { StoredSong, WorkspaceSnapshot } from './types';
+import type { Setlist, StoredSong, WorkspaceSnapshot } from './types';
 let fixture: WorkspaceSnapshot;
+const saveWorkspace = vi.hoisted(() => vi.fn(async (_songs: StoredSong[], _setlists: Setlist[]) => Date.now()));
 vi.mock('./lib/auth', () => ({ useSupabaseAuth: () => ({ user: null, session: null, status: 'signed-out', isConfigured: false, signInWithGoogle: vi.fn(), signOut: vi.fn() }) }));
-vi.mock('./lib/workspace', async original => ({ ...await original<typeof import('./lib/workspace')>(), loadPersistentWorkspaceSnapshot: async () => fixture }));
+vi.mock('./lib/workspace', async original => ({ ...await original<typeof import('./lib/workspace')>(), loadPersistentWorkspaceSnapshot: async () => fixture,
+  persistPersistentWorkspaceSnapshot: saveWorkspace }));
 vi.mock('./hooks/useLibraryWorkspaceRefresh', () => ({ useLibraryWorkspaceRefresh: () => false }));
 vi.mock('./hooks/useJoinedWorkspaceRefresh', () => ({ useJoinedWorkspaceRefresh: () => false }));
 beforeAll(() => {
@@ -17,6 +19,7 @@ beforeAll(() => {
 });
 beforeEach(() => {
   localStorage.clear();
+  saveWorkspace.mockClear();
   const original: StoredSong = { id: 'original', title: '歌曲庫原曲', tempo: 60, currentKey: 'C', originalKey: 'C', timeSignature: '4/4', updatedAt: 1, sections: [{ id: 'verse', title: 'Verse', bars: [{ id: 'bar', chords: ['C'] }] }] };
   const entry = { id: 'entry', setlistId: 'meeting', songId: original.id, songData: { ...original, title: '本次歌單版本', tempo: 92 }, order: 0, sectionOrder: ['verse'] };
   const setlist = { id: 'meeting', name: '共享歌單測試', displayMode: 'chord-movable-key' as const, createdAt: 1, updatedAt: 1, songs: [entry] };
@@ -38,12 +41,37 @@ it('opens from the setlist using the arrangement tempo, then exits without chang
   expect(within(await screen.findByRole('dialog', { name: '鼓手模式' })).getByRole('slider', { name: '節拍器速度 BPM' })).toHaveTextContent('92');
   expect(fixture.setlists[0].songs[0].songData?.tempo).toBe(92);
 }, 15000);
+it('persists the drummer tempo to this setlist chart and reads it back on reopening', async () => {
+  const [entry] = fixture.setlists[0].songs;
+  fixture.setlists[0].songs.push({ ...entry, id: 'encore', order: 1 });
+  render(<MemoryRouter><ToastProvider><App/></ToastProvider></MemoryRouter>);
+  const trigger = (await screen.findAllByRole('button', { name: '鼓手模式' }))[0];
+  fireEvent.click(trigger);
+  const dialog = await screen.findByRole('dialog', { name: '鼓手模式' });
+  fireEvent.click(within(dialog).getByRole('button', { name: '增加 1 BPM' }));
+  fireEvent.click(within(dialog).getByRole('button', { name: '儲存速度' }));
+
+  await within(dialog).findByRole('button', { name: '已儲存' });
+  expect(saveWorkspace).toHaveBeenCalled();
+  const [sources, lists] = saveWorkspace.mock.lastCall!;
+  expect(sources[0].tempo).toBe(60);
+  expect(lists[0].songs.map(item => [item.id, item.songData?.tempo])).toEqual([['entry', 93], ['encore', 92]]);
+  expect(lists[0].songs[0].songData?.sections).toEqual(lists[0].songs[1].songData?.sections);
+
+  fireEvent.click(within(dialog).getByRole('button', { name: '退出鼓手模式' }));
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '鼓手模式' })).toBeNull());
+  fireEvent.click(trigger);
+  const reopened = await screen.findByRole('dialog', { name: '鼓手模式' });
+  expect(within(reopened).getByRole('slider', { name: '節拍器速度 BPM' })).toHaveAttribute('aria-valuenow', '93');
+}, 15000);
 it('allows a joined read-only setlist to use the metronome without edit permissions', async () => {
   const setlist = fixture.setlists[0];
   fixture = { ...fixture, setlists: [], joinedSetlists: [{ ...setlist, isJoined: true }] };
   render(<MemoryRouter><ToastProvider><App/></ToastProvider></MemoryRouter>);
   fireEvent.click((await screen.findAllByRole('button', { name: '鼓手模式' }))[0]);
-  expect(within(await screen.findByRole('dialog', { name: '鼓手模式' })).getByRole('button', { name: '播放' })).toBeEnabled();
+  const dialog = within(await screen.findByRole('dialog', { name: '鼓手模式' }));
+  expect(dialog.getByRole('button', { name: '播放' })).toBeEnabled();
+  expect(dialog.queryByRole('button', { name: '儲存速度' })).toBeNull();
 }, 15000);
 it('keeps drummer entry and Google sign-in while removing guitarist mode and its saved overlay', async () => {
   localStorage.setItem('chordmaster.guitarist-mode.v1', 'true');

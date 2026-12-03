@@ -54,6 +54,7 @@ export function useDrummerMidi({ settingsOpen, onAction, connector = connectMidi
       const target = event.target instanceof Element ? event.target : null;
       if (target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
       if (target?.closest('[role="slider"]') && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
+      if (event.code === 'Space' && target?.closest('[data-drummer-save-tempo]')) return;
       const learn = keyLearningRef.current;
       if (settingsRef.current && !learn) return;
       if (!isControlKey(event.code)) return;

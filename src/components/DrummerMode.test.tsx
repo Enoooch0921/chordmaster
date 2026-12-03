@@ -30,9 +30,77 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 describe('drummer session controls', () => {
+  it.each(['{Enter}', '[Space]'])('saves the adjusted BPM with %s while the current song keeps playing', async key => {
+    const user = userEvent.setup();
+    saveKeyboardControls({ ...keyboardControls, playPause: 'Space' });
+    let finishSave!: () => void;
+    const onSaveTempo = vi.fn(() => new Promise<void>(resolve => { finishSave = resolve; }));
+    const onClose = vi.fn();
+    const view = (entries = session.entries) => <DrummerMode {...session} entries={entries} language="zh" onClose={onClose} onSaveTempo={onSaveTempo}/>;
+    const mounted = render(view());
+    expect(screen.getByRole('button', { name: '儲存速度' })).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(screen.getByRole('button', { name: '播放' }));
+    audio.playing = true;
+    mounted.rerender(view());
+    fireEvent.click(screen.getByRole('button', { name: '增加 1 BPM' }));
+    expect(tempo()).toHaveAttribute('aria-valuenow', '73');
+    const savesBefore = audio.update.mock.calls.length;
+    const save = screen.getByRole('button', { name: '儲存速度' });
+    save.focus();
+    await user.keyboard(key);
+    expect(onSaveTempo).toHaveBeenCalledExactlyOnceWith('a', 73);
+    expect(screen.getByRole('button', { name: '儲存中…' })).toHaveFocus();
+    await user.keyboard(key);
+    expect(onSaveTempo).toHaveBeenCalledOnce();
+    mounted.rerender(view(session.entries.map(entry => entry.id === 'a'
+      ? { ...entry, song: { ...entry.song, tempo: 73 }, savedTempo: 72 } : entry)));
+    await act(async () => { finishSave(); });
+    expect(screen.getByRole('button', { name: '已儲存' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByText('已儲存 73 BPM 到歌單樂譜')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '停止' })).toBeVisible();
+    expect(tempo()).toHaveAttribute('aria-valuenow', '73');
+    expect(audio.start).toHaveBeenCalledOnce();
+    expect(audio.stop).not.toHaveBeenCalled();
+    expect(audio.update).toHaveBeenCalledTimes(savesBefore);
+  });
+
+  it('keeps retry available after a failed save even when the chart already reflects the draft BPM', async () => {
+    const onSaveTempo = vi.fn().mockRejectedValueOnce(new Error('無法同步歌單。')).mockResolvedValueOnce(undefined);
+    const onClose = vi.fn();
+    const view = (entries = session.entries) => <DrummerMode {...session} entries={entries} language="zh" onClose={onClose} onSaveTempo={onSaveTempo}/>;
+    const mounted = render(view());
+    fireEvent.click(screen.getByRole('button', { name: '增加 1 BPM' }));
+    fireEvent.click(screen.getByRole('button', { name: '儲存速度' }));
+    mounted.rerender(view(session.entries.map(entry => entry.id === 'a'
+      ? { ...entry, song: { ...entry.song, tempo: 73 } } : entry)));
+    const retry = await screen.findByRole('button', { name: '重試儲存' });
+    expect(retry).toHaveAttribute('aria-disabled', 'false');
+    expect(screen.getByText('無法同步歌單。')).toBeVisible();
+    fireEvent.click(retry);
+    expect(await screen.findByRole('button', { name: '已儲存' })).toBeVisible();
+    expect(onSaveTempo.mock.calls).toEqual([['a', 73], ['a', 73]]);
+  });
+
+  it('keeps a pending save bound to its original entry after changing songs', async () => {
+    let finishSave!: () => void;
+    const onSaveTempo = vi.fn(() => new Promise<void>(resolve => { finishSave = resolve; }));
+    render(<DrummerMode {...session} language="zh" onClose={vi.fn()} onSaveTempo={onSaveTempo}/>);
+    fireEvent.click(screen.getByRole('button', { name: '增加 1 BPM' }));
+    fireEvent.click(screen.getByRole('button', { name: '儲存速度' }));
+    fireEvent.click(songs().getByRole('button', { name: /^2 第二首/ }));
+    fireEvent.click(screen.getByRole('button', { name: '增加 1 BPM' }));
+    expect(tempo()).toHaveAttribute('aria-valuenow', '111');
+    expect(screen.getByRole('button', { name: '儲存速度' })).toHaveAttribute('aria-disabled', 'true');
+    await act(async () => { finishSave(); });
+    expect(screen.getByRole('button', { name: '儲存速度' })).toHaveAttribute('aria-disabled', 'false');
+    expect(screen.queryByRole('button', { name: '已儲存' })).not.toBeInTheDocument();
+    expect(onSaveTempo).toHaveBeenCalledExactlyOnceWith('a', 73);
+  });
+
   it('numbers list, active title and chart by entry position even for repeated songs', () => {
     const mounted = mount({ ...session, initialId: 'd' });
     expect(screen.getByRole('heading', { name: '4. 第一首' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '儲存速度' })).not.toBeInTheDocument();
     expect(songs().getByRole('button', { name: /^4 第一首/ })).toHaveTextContent('4. 第一首');
     expect(screen.getByTestId('chart')).toHaveAttribute('data-song-number', '4');
     mounted.rerender(<DrummerMode {...session} entries={[session.entries[3], ...session.entries.slice(0, 3)]} language="zh" onClose={vi.fn()}/>);
@@ -597,8 +665,8 @@ it('keeps direct BPM typing in settings and restores the original tempo there', 
 
 
 const keyboardControls = {tempoUp:'KeyU',tempoDown:'KeyD',tap:'KeyT',playPause:'KeyP',previous:'KeyL',next:'KeyR'};
-function saveKeyboardControls() {
-  localStorage.setItem(MIDI_PROFILE_KEY, JSON.stringify({version:1,activeId:'keys',profiles:[{id:'keys',name:'Keys',device:{id:'keyboard',name:'Computer keyboard',manufacturer:''},bindings:{},keyboard:keyboardControls}]}));
+function saveKeyboardControls(keyboard = keyboardControls) {
+  localStorage.setItem(MIDI_PROFILE_KEY, JSON.stringify({version:1,activeId:'keys',profiles:[{id:'keys',name:'Keys',device:{id:'keyboard',name:'Computer keyboard',manufacturer:''},bindings:{},keyboard}]}));
 }
 it('shows immediate press feedback for all mapped keys without delaying their actions', () => {
   vi.useFakeTimers();

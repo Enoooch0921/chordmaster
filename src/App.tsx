@@ -145,7 +145,7 @@ import { ALL_KEYS, getPlayKey, getSuggestedGuitarCapo, getTransposeOffset, norma
 import { normalizeBarChords } from './utils/barUtils';
 import { getEffectiveTimeSignature, parseTimeSignature } from './utils/rhythmUtils';
 import { hasPlayableReference, normalizeSongReferences } from './utils/referenceUtils';
-import { normalizeTempoBpm } from './utils/tempoUtils';
+import { MAX_TEMPO_BPM, MIN_TEMPO_BPM, normalizeTempoBpm } from './utils/tempoUtils';
 import { useThemeMode } from './hooks/useThemeMode';
 import { useSongHistoryShortcuts } from './hooks/useSongHistoryShortcuts';
 import { rememberPreviewClipboard, usePreviewClipboardShortcuts, type PreviewClipboardTarget, type RememberedPreviewClipboard } from './hooks/usePreviewClipboardShortcuts';
@@ -244,6 +244,7 @@ import { applySongLibraryImport, getSongLibraryImportMode, resolveImportedSongId
 import { hasSupabaseConfig } from './lib/supabase';
 import {
   applyPreviewDraft,
+  applyWorkspaceTempoToPreview,
   createPreviewEditSession,
   getPreviewCursorByModeForBar,
   markPreviewTargetDeleted,
@@ -3946,7 +3947,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     }));
   });
 
-  const handleSetlistSongTempoChange = (itemId: string, tempo: number | undefined) => {
+  const handleSetlistSongTempoChange = (itemId: string, tempo: number | undefined, options?: { updateWorkspace?: boolean }) => {
     if (!canEditSelectedSetlistTempo) return;
     const entry = setlistSongsWithSource.find(({ item }) => item.id === itemId);
     if (!entry) return;
@@ -3954,7 +3955,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       const previous = entry.item.songData ?? entry.sourceSong;
       return saveJoinedSetlistSongSettings(entry.item.setlistId, itemId, { tempo: tempo ?? null }, normalizeTempoBpm(previous.tempo) ?? null);
     }
-    if (activePreviewEditSession?.previewIdentity === itemId) {
+    if (!options?.updateWorkspace && activePreviewEditSession?.previewIdentity === itemId) {
       applyPreviewEditDraft({ ...activePreviewEditSession.draftSong, tempo }, { mergeKey: 'tempo' });
       return;
     }
@@ -10776,9 +10777,56 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   const liveDrummerSession = React.useMemo(() => {
     if (!drummerSession) return null;
     if (effectiveSelectedSetlist?.id !== drummerSession.id) return { ...drummerSession, entries: [] };
+    const savedList = isJoinedSetlist ? effectiveSelectedSetlist : savedSetlists.find(list => list.id === drummerSession.id);
+    const savedEntries = new Map(savedList?.songs.map(item => [item.id, item]));
+    const savedSources = new Map((isJoinedSetlist ? songs : savedSongs).map(song => [song.id, song]));
     return { ...drummerSession, name: effectiveSelectedSetlist.name,
-      entries: setlistPreviewSongs.map(({ item, song }) => ({ id: item.id, song })) };
-  }, [drummerSession, effectiveSelectedSetlist, setlistPreviewSongs]);
+      entries: setlistPreviewSongs.map(({ item, song }) => {
+        const savedEntry = savedEntries.get(item.id);
+        const savedChart = savedEntry && (savedEntry.songData ?? savedSources.get(savedEntry.songId));
+        return { id: item.id, song, savedTempo: savedChart?.tempo ?? null };
+      }) };
+  }, [drummerSession, effectiveSelectedSetlist, isJoinedSetlist, savedSetlists, savedSongs, setlistPreviewSongs, songs]);
+
+  const saveDrummerTempo = useStableEvent(async (entryId: string, value: number) => {
+    const listId = drummerSession?.id;
+    const entry = setlistSongsWithSource.find(({ item }) => item.id === entryId);
+    const tempo = normalizeTempoBpm(value);
+    const unavailable = language === 'zh' ? '這首歌的編輯權限或歌單已變更。' : 'This song or your access to the setlist has changed.';
+    if (!canEditSelectedSetlistTempo || !listId || selectedSetlist?.id !== listId || entry?.item.setlistId !== listId) {
+      throw new Error(unavailable);
+    }
+    if (tempo === undefined || value < MIN_TEMPO_BPM || value > MAX_TEMPO_BPM) {
+      throw new Error(language === 'zh' ? '請輸入 20–400 BPM。' : 'Enter 20–400 BPM.');
+    }
+    if (canArrangeJoinedSetlist) {
+      await handleSetlistSongTempoChange(entryId, tempo);
+      return;
+    }
+    if (historyForwardBusy || globalHistory.busy || libraryTransitionOwnerRef.current) {
+      throw new Error(language === 'zh' ? '請等目前的操作完成後再儲存。' : 'Wait for the current operation to finish before saving.');
+    }
+
+    const previousPersistence = workspacePersistenceInFlightRef.current;
+    const scope = historyScope;
+    const release = beginCloudMutation();
+    setHistoryForwardBusy(true);
+    try {
+      handleSetlistSongTempoChange(entryId, tempo, { updateWorkspace: true });
+      setPreviewEditSession(current => current?.previewIdentity === entryId
+        ? applyWorkspaceTempoToPreview(current, tempo) : current);
+      await previousPersistence?.catch(() => undefined);
+      await waitForWorkspaceStateCommit();
+      const latest = historyLive.current;
+      const updated = latest.setlists.find(list => list.id === listId)?.songs.find(item => item.id === entryId);
+      const chart = updated?.songData ?? latest.songs.find(song => song.id === updated?.songId);
+      if (latest.scope !== scope || !updated || chart?.tempo !== tempo) throw new Error(unavailable);
+      await persistHistoryBaseline.current(latest.songs, latest.setlists, latest.projects, { manual: true });
+    } finally {
+      release();
+      setHistoryForwardBusy(false);
+    }
+  });
 
   const setlistLyricsEntries = React.useMemo(() => setlistSongsWithSource.map(({ item, sourceSong }) => ({
     id: item.id,
@@ -15975,7 +16023,9 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         onToggle={(userId, enabled) => { void handleToggleSetlistAssignment(userId, enabled); }}
       />
 
-      {liveDrummerSession && <DrummerMode key={liveDrummerSession.instanceId ?? liveDrummerSession.id ?? liveDrummerSession.name} {...liveDrummerSession} userId={authenticatedUser?.id} language={language} onClose={closeDrummerMode}/>}
+      {liveDrummerSession && <DrummerMode key={liveDrummerSession.instanceId ?? liveDrummerSession.id ?? liveDrummerSession.name} {...liveDrummerSession}
+        userId={authenticatedUser?.id} language={language} onClose={closeDrummerMode}
+        onSaveTempo={canEditSelectedSetlistTempo ? saveDrummerTempo : undefined}/>}
 
       <AnimatePresence initial={false} custom={uiMotion}>
       {activeReferenceKind && activeReferenceSong && (

@@ -31,10 +31,17 @@ export interface DrummerSession {
   instanceId?: string;
   id?: string;
   name: string;
-  entries: { id: string; song: Song }[];
+  entries: { id: string; song: Song; savedTempo?: number | null }[];
   initialId: string;
 }
-interface Props extends DrummerSession { userId?: string; language: AppLanguage; onClose: (instant?: boolean) => void; midiConnector?: MidiConnector }
+interface Props extends DrummerSession {
+  userId?: string;
+  language: AppLanguage;
+  onClose: (instant?: boolean) => void;
+  onSaveTempo?: (entryId: string, tempo: number) => Promise<void>;
+  midiConnector?: MidiConnector;
+}
+type TempoSaveResult = { tempo: number; status: 'saved' } | { tempo: number; status: 'error'; message: string };
 type Preferences = Pick<MetronomeConfig, 'sound' | 'volume' | 'accent' | 'regular' | 'subdivisions'>;
 type Subdivision = MetronomeConfig['subdivision'];
 const PREFERENCE_KEY = 'chordmaster.drummer-preferences.v1';
@@ -182,7 +189,7 @@ const DrummerScore = React.memo(function DrummerScore({ song, songNumber, langua
   </div>;
 });
 
-export default function DrummerMode({ id, name, entries, initialId, userId, language, onClose, midiConnector }: Props) {
+export default function DrummerMode({ id, name, entries, initialId, userId, language, onClose, onSaveTempo, midiConnector }: Props) {
   useUiMotion();
   const closeInstant = useRef(false);
   const zh = language === 'zh';
@@ -190,6 +197,11 @@ export default function DrummerMode({ id, name, entries, initialId, userId, lang
   const [activeId, setActiveId] = useState(() => entries.find(entry => entry.id === initialId)?.id ?? entries[0]?.id);
   const [playbackEntry, setPlaybackEntry] = useState<DrummerSession['entries'][number] | null>(null);
   const [tempos, setTempos] = useState<Record<string, number>>({});
+  const [tempoSave, setTempoSave] = useState<{ pendingEntryId: string | null; results: Record<string, TempoSaveResult> }>({
+    pendingEntryId: null,
+    results: {},
+  });
+  const tempoSaveInFlight = useRef(false);
   const [meters, setMeters] = useState<Record<string, string>>({});
   const [groupings, setGroupings] = useState<Record<string, boolean>>({});
   const [patterns, setPatterns] = useState<Record<string, BeatLevel[]>>({});
@@ -340,12 +352,39 @@ export default function DrummerMode({ id, name, entries, initialId, userId, lang
   const click = useMetronome();
   const requestClose = useCallback(() => { click.stop(); fullscreen.exitFullscreen(stageActive.current); onClose(closeInstant.current); }, [click.stop, fullscreen.exitFullscreen, onClose]);
   const activeIndex = entries.findIndex(entry => entry.id === activeId);
+  const liveActive = entries[activeIndex];
   const busy = click.playing || click.starting;
   // Sync chart/key/title immediately, but an incoming edit must not retime the
   // native loop. A removed playing entry survives only until playback stops.
-  const active = entries[activeIndex] ?? (busy && playbackEntry?.id === activeId ? playbackEntry : undefined);
+  const active = liveActive ?? (busy && playbackEntry?.id === activeId ? playbackEntry : undefined);
   const timingSong = busy && playbackEntry?.id === activeId ? playbackEntry.song : active?.song;
   const bpm = tempos[activeId] ?? (isPlayableTempo(timingSong?.tempo) ? timingSong.tempo : undefined);
+  const storedBpm = liveActive?.savedTempo === undefined ? liveActive?.song.tempo : liveActive.savedTempo ?? undefined;
+  const entrySaveResult = tempoSave.results[activeId];
+  const currentSaveResult = entrySaveResult?.tempo === bpm ? entrySaveResult : undefined;
+  const savingActiveTempo = tempoSave.pendingEntryId === activeId;
+  const savedActiveTempo = currentSaveResult?.status === 'saved' && (bpm === storedBpm || bpm === liveActive?.song.tempo);
+  const tempoSaveError = !savingActiveTempo && currentSaveResult?.status === 'error' ? currentSaveResult.message : null;
+  const canSaveTempo = Boolean(onSaveTempo && liveActive && isPlayableTempo(bpm) && !tempoSave.pendingEntryId && !savedActiveTempo
+    && (bpm !== storedBpm || currentSaveResult?.status === 'error'));
+  const saveCurrentTempo = async () => {
+    if (!onSaveTempo || !canSaveTempo || bpm === undefined || tempoSaveInFlight.current || activeIdRef.current !== activeId) return;
+    const entryId = activeId;
+    tempoSaveInFlight.current = true;
+    setTempoSave(current => ({ ...current, pendingEntryId: entryId }));
+    let result: TempoSaveResult;
+    try {
+      await onSaveTempo(entryId, bpm);
+      result = { tempo: bpm, status: 'saved' };
+    } catch (error) {
+      const message = error instanceof Error && error.message.trim() ? error.message
+        : t('速度儲存失敗，請再試一次。', 'Could not save the tempo. Try again.');
+      result = { tempo: bpm, status: 'error', message };
+    } finally {
+      tempoSaveInFlight.current = false;
+    }
+    setTempoSave(current => ({ pendingEntryId: null, results: { ...current.results, [entryId]: result } }));
+  };
   const [draft, setDraft] = useState(bpm?.toString() ?? '');
   const [invalidTempo, setInvalidTempo] = useState(false);
   const meterText = meters[activeId] ?? (timingSong?.timeSignatureUnspecified ? '' : timingSong?.timeSignature ?? '');
@@ -654,6 +693,7 @@ export default function DrummerMode({ id, name, entries, initialId, userId, lang
     <div className="drummer-workspace" data-view={view} inert={midiOpen || soundOpen} aria-hidden={midiOpen || soundOpen || undefined}>
       <section className="drummer-controls" aria-label={t('節拍器控制', 'Metronome controls')}>
         <p className="drummer-notice" role="status">{notice || (bpm !== undefined && !meter ? t('請在設定中選擇拍號。', 'Choose a meter in settings.') : '')}</p>
+        {onSaveTempo && <p className="drummer-notice" role="status">{tempoSaveError}</p>}
         <div className="drummer-console-layout">
         <div className="drummer-current">
           <div className="drummer-song-heading"><h2><SongTitle compact title={active.song.title || t('未命名歌曲', 'Untitled song')} number={activeIndex >= 0 ? activeIndex + 1 : undefined}/></h2></div>
@@ -684,7 +724,12 @@ export default function DrummerMode({ id, name, entries, initialId, userId, lang
             <DrummerTempoStep key={`${activeId}-${stage}-tempoDown`} direction={-1} disabled={bpm === undefined || bpm <= 20}
               label={t('減少 1 BPM', 'Decrease 1 BPM')} hint={t('點一下減少 1 BPM，長按往下跳到整十 BPM', 'Tap to decrease by 1 BPM. Hold for successive lower multiples of ten.')} onStep={adjustTempo}/>
             <DrummerTempoReadout key={`${activeId}-${stage}-readout`} bpm={bpm} original={isPlayableTempo(active.song.tempo) ? active.song.tempo : undefined}
-              zh={zh} beatUnit={beatUnit} onChange={setTempo}/>
+              zh={zh} beatUnit={beatUnit} onChange={setTempo}
+              saveAction={onSaveTempo ? {
+                disabled: !canSaveTempo,
+                state: savingActiveTempo ? 'saving' : tempoSaveError ? 'error' : savedActiveTempo ? 'saved' : 'idle',
+                onSave: saveCurrentTempo,
+              } : undefined}/>
             <DrummerTempoStep key={`${activeId}-${stage}-tempoUp`} direction={1} disabled={bpm === undefined || bpm >= 400}
               label={t('增加 1 BPM', 'Increase 1 BPM')} hint={t('點一下增加 1 BPM，長按往上跳到整十 BPM', 'Tap to increase by 1 BPM. Hold for successive higher multiples of ten.')} onStep={adjustTempo}/>
           </div>

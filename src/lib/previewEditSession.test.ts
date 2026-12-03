@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Song } from '../types';
 import {
   applyPreviewDraft,
+  applyWorkspaceTempoToPreview,
   cyclePreviewNotationMode,
   createPreviewEditSession,
   getDefaultPreviewNotationCursor,
@@ -64,6 +65,18 @@ describe('preview edit session', () => {
     const undone = undoPreviewDraft(second);
     expect(undone.draftSong.title).toBe('First');
     expect(redoPreviewDraft(undone).draftSong.title).toBe('Second');
+  });
+
+  it('keeps an externally saved tempo through draft undo and redo', () => {
+    const base = { ...song, tempo: 90 };
+    const session = createPreviewEditSession({ song: base, target, inputMode: 'letters' });
+    const edited = applyPreviewDraft(session, { ...base, title: 'Draft' });
+    const updated = applyWorkspaceTempoToPreview(edited, 101);
+    expect(updated.draftSong).toMatchObject({ title: 'Draft', tempo: 101 });
+    const undone = undoPreviewDraft(updated);
+    expect(undone.draftSong).toMatchObject({ title: 'Base', tempo: 101 });
+    expect(undone.dirty).toBe(false);
+    expect(redoPreviewDraft(undone).draftSong).toMatchObject({ title: 'Draft', tempo: 101 });
   });
 
   it('restores the active voice, bar and insertion position for Undo and Redo', () => {
