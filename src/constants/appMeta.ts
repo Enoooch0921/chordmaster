@@ -95,6 +95,12 @@ const localizedMeta: Record<AppLanguage, {
       {
         version: APP_VERSION,
         date: '2026-12-03',
+        title: 'Thicker metronome beat bars',
+        bullets: ['The two beat bars are slightly thicker, with the original spacing between them.']
+      },
+      {
+        version: '0.12.91',
+        date: '2026-12-03',
         title: 'Drummer metronome controls',
         bullets: [
           'Audio notices sit above the metronome controls. You can retry playback, tap the tempo or change songs while a notice is visible.',
@@ -1603,6 +1609,12 @@ const localizedMeta: Record<AppLanguage, {
     changelogEntries: [
       {
         version: APP_VERSION,
+        date: '2026-12-03',
+        title: '節拍器拍點色條加厚',
+        bullets: ['兩條拍點色條略為加厚，並恢復原本的間距。']
+      },
+      {
+        version: '0.12.91',
         date: '2026-12-03',
         title: '鼓手模式的節拍器控制',
         bullets: [

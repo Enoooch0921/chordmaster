@@ -110,9 +110,9 @@
 }
 
 .drummer-beats { display: grid; gap: 5px; margin: 0 0 10px; }
-.drummer-beats .drummer-beat { display: flex; flex-direction: column; min-width: 0; gap: 3px; padding: 3px; border-radius: 6px; }
-.drummer-beat-stack { display: grid; width: 100%; gap: 5px; }
-.drummer-beat-stack > span { height: 18px; background: var(--color-surface-sunken); border: 1px solid var(--color-border); border-radius: 3px; }
+.drummer-beats .drummer-beat { display: flex; flex-direction: column; min-width: 0; gap: 3px; padding: 2px 3px; border-radius: 6px; }
+.drummer-beat-stack { display: grid; width: 100%; gap: 3px; }
+.drummer-beat-stack > span { height: 20px; background: var(--color-surface-sunken); border: 1px solid var(--color-border); border-radius: 3px; }
 .drummer-beat-stack > span[data-filled="true"] { background: var(--color-indigo-700); border-color: var(--color-indigo-700); }
 .drummer-beat-number { display: flex; justify-content: center; align-items: center; gap: 3px; height: 18px; font-size: 12px; }
 .drummer-beat[data-active="true"] { background: var(--color-indigo-100); outline: 2px solid var(--color-indigo-600); outline-offset: -1px; }
@@ -131,7 +131,7 @@
 .drummer-subdivisions button[aria-checked="true"]::after { content: ''; position: absolute; height: 2px; left: 22%; right: 22%; bottom: -1px; background: currentColor; }
 .dark .drummer-subdivisions button[aria-checked="true"] { color: var(--color-indigo-300); }
 @media (max-height: 650px) {
-  .drummer-beat-stack > span { height: 12px; }
+  .drummer-beat-stack > span { height: 14px; }
   .drummer-subdivisions button { min-height: 44px; padding-top: 0; padding-bottom: 3px; }
   .drummer-subdivisions button > svg { height: 36px; }
 }
@@ -153,7 +153,7 @@
   .drummer-mode .drummer-subdivision-trigger { min-width: 96px; min-height: 56px; background: var(--color-surface-sunken); }
   .drummer-mode .drummer-tempo output { --tempo-font-size: 48px; }
   .drummer-mode .drummer-tempo > button { width: 56px; height: 64px; }
-  .drummer-mode .drummer-beat-stack > span { height: 9px; }
+  .drummer-mode .drummer-beat-stack > span { height: 11px; }
   .drummer-mode .drummer-transport { grid-template-columns: 1fr 1fr 104px; }
   .drummer-mode .drummer-transport button { min-height: 72px; }
   .drummer-mode .drummer-tap { font-size: 24px; }
@@ -197,7 +197,7 @@
   .drummer-mode .drummer-tempo-readout > span { font-size: 11px; }
   .drummer-mode .drummer-play { grid-column: 1 / 3; grid-row: 4; flex-direction: row; min-height: 76px; font-size: 20px; }
   .drummer-mode .drummer-beats { grid-column: 1 / -1; grid-row: 2; margin: 0; }
-  .drummer-mode .drummer-beat-stack > span { height: 10px; }
+  .drummer-mode .drummer-beat-stack > span { height: 12px; }
   .drummer-mode .drummer-tap { grid-column: 3; grid-row: 4; align-self: start; min-height: 76px; padding: 12px; font-size: 26px; }
   .drummer-mode .drummer-tap > span { display: none; }
   .drummer-mode .drummer-song-navigation { grid-column: 3; grid-row: 1; align-self: center; min-height: 56px; }
@@ -231,7 +231,7 @@
   .drummer-mode .drummer-play { grid-column: 2; grid-row: 1 / 3; min-height: 116px; flex-direction: column; font-size: 17px; }
   .drummer-mode .drummer-tap { grid-column: 3; grid-row: 1 / 3; align-self: stretch; min-height: 116px; font-size: 22px; padding: 4px; }
   .drummer-mode .drummer-beats { grid-column: 1 / -1; grid-row: 3; }
-  .drummer-mode .drummer-beat-stack > span { height: 6px; }
+  .drummer-mode .drummer-beat-stack > span { height: 8px; }
   .drummer-mode .drummer-song-navigation { grid-column: 1 / 3; grid-row: 4; min-height: 56px; }
   }
   .drummer-mode .drummer-list-heading { padding-top: 4px; }
@@ -248,7 +248,7 @@
     .drummer-mode .drummer-tempo-meta { grid-column: 1; grid-row: 1; }
     .drummer-mode .drummer-tempo { grid-column: 1; grid-row: 2; grid-template-columns: 64px minmax(0, 1fr) 64px; gap: 4px; }
     .drummer-mode .drummer-beats { grid-column: 2 / 4; grid-row: 1 / 3; align-self: center; }
-    .drummer-mode .drummer-beat-stack > span { height: 18px; }
+    .drummer-mode .drummer-beat-stack > span { height: 20px; }
     .drummer-mode .drummer-play { grid-column: 1; grid-row: 3; }
     .drummer-mode .drummer-tap { grid-column: 2; grid-row: 3; }
     .drummer-mode .drummer-song-navigation { grid-column: 3; grid-row: 3; min-height: 76px; }
@@ -438,7 +438,7 @@
   .drummer-mode[data-stage="true"] .drummer-tempo > button { width: 56px; height: 72px; }
   .drummer-mode[data-stage="true"] .drummer-tempo > button svg { width: 28px; height: 28px; }
   .drummer-mode[data-stage="true"] .drummer-beats { grid-column: 2; grid-row: 2; align-self: center; }
-  .drummer-mode[data-stage="true"] .drummer-beat-stack > span { height: 12px; }
+  .drummer-mode[data-stage="true"] .drummer-beat-stack > span { height: 14px; }
   .drummer-mode[data-stage="true"] .drummer-play { grid-column: 1; grid-row: 3; height: 76px; min-height: 76px; font-size: 24px; }
   .drummer-mode[data-stage="true"] .drummer-tap { grid-column: 2; grid-row: 3; height: 76px; min-height: 76px; font-size: 28px; }
   .drummer-mode[data-stage="true"] .drummer-song-navigation { grid-column: 2; grid-row: 1; justify-self: end; width: 120px; min-height: 56px; }
@@ -618,7 +618,7 @@
     grid-column: 1 / -1; grid-row: 1; align-self: stretch; margin: 0; min-height: 0;
   }
   .drummer-mode[data-stage] .drummer-beat-stack { flex: 1; }
-  .drummer-mode[data-stage] .drummer-beat-stack > span { height: auto; flex: 1; min-height: 5px; }
+  .drummer-mode[data-stage] .drummer-beat-stack > span { height: auto; min-height: 7px; }
   .drummer-mode[data-stage] .drummer-play,
   .drummer-mode[data-stage] .drummer-tap {
     grid-row: 3; width: 100%; height: 56px; min-height: 56px;
