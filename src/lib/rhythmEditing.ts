@@ -393,6 +393,21 @@ export const getDefaultRhythmCursor = (song: Song, target: SongBarIdentity): Rhy
   return { cursorUnit: units.at(-1) ?? 0 };
 };
 
+/** Enter a bar at its first insertion position or at the last written event when moving backward. */
+export const getRhythmNavigationEdgeCursor = (
+  song: Song,
+  target: SongBarIdentity,
+  direction: -1 | 1,
+  notationOverride?: string
+): RhythmCursor => {
+  const context = getRhythmBarContext(song, target, notationOverride);
+  if (!context) return { cursorUnit: 0 };
+  if (direction < 0) return { cursorUnit: context.events.at(-1)?.startUnit ?? 0 };
+
+  const notation = notationOverride ?? context.located.bar.rhythm ?? '';
+  return { cursorUnit: getCursorUnitsForNotation(notation, context.timeSignature)[0] ?? 0 };
+};
+
 /** Resolve the event owned by a cursor, including the event immediately before an end cursor. */
 export const getRhythmEventAtCursor = (
   song: Song,
@@ -624,7 +639,10 @@ export const applyRhythmEdit = (
     nextEvents[targetIndex] = positioned;
     const serialized = serializeEvents(nextEvents, context.timeSignature);
     if (serialized.error) return result(song, safeCursor, serialized.error);
-    return result(writeNotation(song, target, serialized.notation), { cursorUnit: positioned.endUnit }, null, song);
+    // The notation selects attacks by their start. A duration edit must keep
+    // selecting this note even when its new end touches the next attack.
+    const cursorUnit = action.type === 'step-duration' ? positioned.startUnit : positioned.endUnit;
+    return result(writeNotation(song, target, serialized.notation), { cursorUnit }, null, song);
   }
 
   if (targetIndex === -1) return result(song, safeCursor, null);

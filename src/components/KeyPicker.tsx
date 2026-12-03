@@ -37,6 +37,7 @@ interface KeyPickerProps {
   label: string;
   originalKey?: Key | null;
   title?: string;
+  triggerShortcut?: string;
   triggerLabel?: React.ReactNode;
   triggerMetaText?: string;
   panelMetaText?: string;
@@ -86,6 +87,7 @@ const KeyPicker: React.FC<KeyPickerProps> = ({
   label,
   originalKey = null,
   title,
+  triggerShortcut,
   triggerLabel,
   triggerMetaText,
   panelMetaText,
@@ -254,7 +256,10 @@ const KeyPicker: React.FC<KeyPickerProps> = ({
               : 'text-gray-700 hover:border-gray-400'
         } ${buttonClassName}`}
         style={buttonStyle}
-        title={title}
+        title={triggerShortcut ? undefined : title}
+        aria-description={triggerShortcut ? title : undefined}
+        aria-keyshortcuts={triggerShortcut}
+        data-shortcut-label={triggerShortcut ? label : undefined}
         aria-haspopup="dialog"
         aria-expanded={isOpen}
         aria-controls={isOpen ? panelId : undefined}

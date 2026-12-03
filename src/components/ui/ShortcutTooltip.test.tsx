@@ -84,4 +84,38 @@ describe('shortcut tooltip', () => {
     expect(tooltip.querySelector('kbd')).toHaveTextContent('F#m7/A^');
     expect(button).not.toHaveAttribute('aria-keyshortcuts');
   });
+
+  it('shows opted-in symbol descriptions next to the shortcut on hover', () => {
+    vi.useFakeTimers();
+    render(<>
+      <button aria-keyshortcuts="Alt+Shift+F" aria-description="只補目前拍後的空白拍。" data-shortcut-details>補滿延拍斜線</button>
+      <ShortcutTooltip language="zh"/>
+    </>);
+    hover(screen.getByRole('button', { name: '補滿延拍斜線' }), 'pointerOver');
+    wait(500);
+
+    const tooltip = screen.getByRole('tooltip');
+    expect(within(tooltip).getByText('⌥')).toBeVisible();
+    expect(within(tooltip).getByText('只補目前拍後的空白拍。')).not.toHaveClass('sr-only');
+  });
+
+  it('explains a symbol with no assigned shortcut when focused by keyboard', async () => {
+    const user = userEvent.setup();
+    render(<>
+      <button aria-description="標示這段不演奏和弦。" data-shortcut-details>N.C.</button>
+      <ShortcutTooltip language="zh"/>
+    </>);
+    const button = screen.getByRole('button', { name: 'N.C.' });
+    const matches = button.matches.bind(button);
+    // Keep the browser's keyboard focus styling deterministic after pointer tests in JSDOM.
+    vi.spyOn(button, 'matches').mockImplementation(selector =>
+      selector === ':focus-visible' ? document.activeElement === button : matches(selector));
+    await user.tab();
+
+    expect(button).toHaveFocus();
+    const tooltip = screen.getByRole('tooltip');
+    expect(tooltip).toHaveAttribute('data-source', 'keyboard');
+    expect(within(tooltip).getByText('標示這段不演奏和弦。')).not.toHaveClass('sr-only');
+    expect(tooltip.querySelector('kbd')).toBeNull();
+  });
 });

@@ -45,6 +45,11 @@ describe('KeyboardShortcutsDialog', () => {
     fireEvent.change(search, {target:{value:'Ctrl+S'}});
     expect(screen.getByText('儲存歌庫')).toBeInTheDocument();
     expect(screen.queryByText('重做')).toBeNull();
+    fireEvent.change(search, {target:{value:'Alt+R'}});
+    expect(screen.getByText(/快速切換和弦/)).toBeInTheDocument();
+    fireEvent.change(search, {target:{value:'Alt+Shift+R'}});
+    expect(screen.getByText('選擇休止符與整小節符號')).toBeInTheDocument();
+    expect(screen.queryByText(/快速切換和弦/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', {name:'演出模式'}));
     expect(search).toHaveValue('');
     expect(screen.getByText('下一頁')).toBeInTheDocument();
@@ -59,5 +64,30 @@ describe('KeyboardShortcutsDialog', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Close shortcuts' }));
     expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it('finds the symbol and articulation actions by their exact key combinations', () => {
+    render(<KeyboardShortcutsDialog language="zh" onClose={vi.fn()} />);
+    const search = screen.getByRole('searchbox');
+
+    fireEvent.change(search, { target: { value: 'Alt+Shift+F' } });
+    expect(screen.getByText(/補滿延拍斜線/)).toBeInTheDocument();
+    fireEvent.change(search, { target: { value: '⌥⇧,' } });
+    expect(screen.getByText(/提前 ¼ 拍/)).toBeInTheDocument();
+    expect(screen.queryByText(/補滿延拍斜線/)).toBeNull();
+  });
+
+  it('finds direct rest shortcuts and the adjacent-key duration adjustment', () => {
+    render(<KeyboardShortcutsDialog language="zh" onClose={vi.fn()} />);
+    const search = screen.getByRole('searchbox');
+    const list = screen.getByRole('region', { name: '快捷鍵列表' });
+
+    for (const [key, name] of [['Q', '四分休止'], ['H', '二分休止'], ['W', '全休止']]) {
+      fireEvent.change(search, { target: { value: `Shift+${key}` } });
+      expect(list).toHaveTextContent(name);
+    }
+
+    fireEvent.change(search, { target: { value: '=' } });
+    expect(list).toHaveTextContent('調整選取的和弦休止符時值');
   });
 });

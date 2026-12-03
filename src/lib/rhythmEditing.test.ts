@@ -347,6 +347,7 @@ describe('Chinese-friendly rhythm duration stepping, rest/triplet toggles, patte
 
     const longer = edit(toRest.song, toRest.cursor.cursorUnit, { type: 'step-duration', direction: 1 });
     expect(rhythmOf(longer.song)).toBe('qr');
+    expect(longer.cursor).toEqual({ cursorUnit: 0 });
 
     const backToNote = edit(longer.song, longer.cursor.cursorUnit, { type: 'toggle-rest' });
     expect(rhythmOf(backToNote.song)).toBe('q');
@@ -360,6 +361,21 @@ describe('Chinese-friendly rhythm duration stepping, rest/triplet toggles, patte
     // Empty bar toggle-rest inserts qr, toggle-triplet inserts q3
     expect(rhythmOf(edit(makeSong(), 0, { type: 'toggle-rest' }).song)).toBe('qr');
     expect(rhythmOf(edit(makeSong(), 0, { type: 'toggle-triplet' }).song)).toBe('q3');
+  });
+
+  it('keeps repeated duration edits on the same attack when the new ending meets the next note', () => {
+    const song = makeSong({ rhythm: 'q e ex q' });
+    const longer = edit(song, 4, { type: 'step-duration', direction: 1 });
+
+    expect(rhythmOf(longer.song)).toBe('q q q');
+    expect(longer.cursor).toEqual({ cursorUnit: 4 });
+    expect(getRhythmEventAtCursor(longer.song, target, longer.cursor)).toMatchObject({ startUnit: 4, endUnit: 8 });
+
+    const shorter = edit(longer.song, longer.cursor.cursorUnit, { type: 'step-duration', direction: -1 });
+
+    expect(rhythmOf(shorter.song)).toBe('q e ex q');
+    expect(shorter.cursor).toEqual({ cursorUnit: 4 });
+    expect(getRhythmEventAtCursor(shorter.song, target, shorter.cursor)).toMatchObject({ startUnit: 4, endUnit: 6 });
   });
 
   it('inserts rhythm pattern sequences atomically and copies previous bar rhythm', () => {

@@ -4,7 +4,7 @@ import { useState } from 'react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Key, Song } from '../../types';
-import { applyPreviewDraft, createPreviewEditSession, redoPreviewDraft, setPreviewNotationCursor, undoPreviewDraft } from '../../lib/previewEditSession';
+import { applyPreviewDraft, createPreviewEditSession, redoPreviewDraft, retargetPreviewEditSession, setPreviewNotationCursor, undoPreviewDraft } from '../../lib/previewEditSession';
 import type { PreviewEditorDeviceLayout } from '../../lib/previewEditorLayout';
 import PreviewBarEditor from './PreviewBarEditor';
 import { PREVIEW_KEYBOARD_SCALE_KEY } from '../../hooks/usePreviewKeyboardScale';
@@ -105,14 +105,329 @@ it.each([
 it('shows physical notation aliases in the correct keyboard mode', () => {
   const session = createPreviewEditSession({ song, target, inputMode: 'letters' });
   const editor = renderEditor({ session: { ...session, notationMode: 'rhythm' } });
-  expect(screen.getByRole('button', { name: '八分音符' })).toHaveAttribute('aria-keyshortcuts', 'E 8');
-  expect(screen.getByRole('button', { name: '四分休止' })).toHaveAttribute('aria-keyshortcuts', 'Shift+Q R');
+  expect(screen.getByRole('button', { name: '二分音符' })).toHaveAttribute('aria-keyshortcuts', 'H 2');
+  expect(screen.getByRole('button', { name: '八分音符' })).toHaveAttribute('aria-keyshortcuts', 'K E 8');
+  expect(screen.getByRole('button', { name: '四分休止' })).toHaveAttribute('aria-keyshortcuts', 'Shift+J Shift+Q R');
   editor.rerenderSession({ ...session, notationMode: 'jianpu' });
   for (let pitch = 1; pitch <= 7; pitch++) {
     expect(document.querySelector(`[data-keyboard-view="jianpu"] button[aria-keyshortcuts="${pitch}"]`)).toBeInTheDocument();
   }
-  expect(document.querySelector('[data-keyboard-view="jianpu"] button[aria-keyshortcuts="0"]')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '輸入簡譜休止 0' }).getAttribute('aria-keyshortcuts')?.split(' ')).toEqual(
+    expect.arrayContaining(['R', '0'])
+  );
   expect(screen.queryByRole('button', { name: '八分音符' })).not.toBeInTheDocument();
+});
+
+it.each([
+  [{ key: 'g', code: 'KeyG' }, 'w'],
+  [{ key: 'h', code: 'KeyH' }, 'h'],
+  [{ key: 'j', code: 'KeyJ' }, 'q'],
+  [{ key: 'k', code: 'KeyK' }, 'e'],
+  [{ key: 'l', code: 'KeyL' }, 's'],
+  [{ key: 'K', code: 'KeyK', shiftKey: true }, 'er'],
+  [{ key: 'L', code: 'KeyL', shiftKey: true }, 'sr'],
+])('enters rhythm from an adjacent physical key %j', (key, token) => {
+  const session = createPreviewEditSession({ song, target: { ...target, slotIndex: 0, field: 'rhythm' }, inputMode: 'letters' });
+  const { onApplyDraft } = renderEditor({ session });
+  expect(fireEvent.keyDown(document.body, { ...key, metaKey: true })).toBe(true);
+  expect(onApplyDraft).not.toHaveBeenCalled();
+  expect(fireEvent.keyDown(document.body, key)).toBe(false);
+  expect((onApplyDraft.mock.lastCall?.[0] as Song).sections[0].bars[0].rhythm).toBe(token);
+});
+
+it('runs the focused rhythm and jianpu keyboards before app-level duration shortcuts', () => {
+  const rhythmSession = createPreviewEditSession({ song, target: { ...target, slotIndex: 0, field: 'rhythm' }, inputMode: 'letters' });
+  const jianpuSession = createPreviewEditSession({ song, target: { ...target, slotIndex: 0, field: 'jianpu' }, inputMode: 'letters' });
+  const fallback = vi.fn();
+  window.addEventListener('keydown', fallback);
+  try {
+    const { onApplyDraft, rerenderSession } = renderEditor({ session: rhythmSession });
+    const rhythmKey = screen.getByRole('button', { name: '八分音符' });
+    rhythmKey.focus();
+    expect(fireEvent.keyDown(rhythmKey, { key: 'k', code: 'KeyK' })).toBe(false);
+    expect((onApplyDraft.mock.lastCall?.[0] as Song).sections[0].bars[0].rhythm).toBe('e');
+
+    rerenderSession(jianpuSession);
+    const pitch = screen.getByRole('button', { name: '輸入簡譜 4' });
+    pitch.focus();
+    expect(fireEvent.keyDown(pitch, { key: 'k', code: 'KeyK' })).toBe(false);
+    expect(pitch.querySelector('[data-jianpu-input-glyph]')).toHaveAttribute('data-jianpu-duration', 'eighth');
+    expect(fallback).not.toHaveBeenCalled();
+  } finally {
+    window.removeEventListener('keydown', fallback);
+  }
+});
+
+describe('shared rest shortcut', () => {
+  it('keeps G as a chord root while the direct chord field owns focus', async () => {
+    const { onApplyDraft } = renderEditor();
+    fireEvent.click(screen.getByRole('button', { name: '休止符與整小節符號' }));
+    const capture = screen.getByRole('textbox', { name: '和弦直接輸入' });
+    capture.focus();
+    await userEvent.setup().keyboard('G');
+
+    const draft = onApplyDraft.mock.lastCall?.[0] as Song;
+    expect(draft.sections[0].bars[0].chords).toEqual(['C', 'G', '', '']);
+  });
+
+  it.each([
+    ['g', 'KeyG', '全休止', ['0w', '', '', '']],
+    ['h', 'KeyH', '二分休止', ['', '0h', '', '']],
+    ['j', 'KeyJ', '四分休止', ['', '0', '', '']],
+  ] as const)('lets the focused chord rest picker handle %s before app-level listeners', (key, code, label, chords) => {
+    const emptySong = { ...song, sections: [{ ...song.sections[0], bars: [{ id: 'bar-1', chords: [] }] }] };
+    const session = createPreviewEditSession({ song: emptySong, target, inputMode: 'letters' });
+    const fallback = vi.fn();
+    window.addEventListener('keydown', fallback);
+    try {
+      const { onApplyDraft } = renderEditor({ session });
+      const opening = screen.getByRole('button', { name: '休止符與整小節符號' });
+      fireEvent.click(opening);
+      const rest = screen.getByRole('button', { name: label });
+      expect(rest.getAttribute('aria-keyshortcuts')?.split(' ')).toContain(key.toUpperCase());
+      rest.focus();
+
+      expect(fireEvent.keyDown(rest, { key, code, metaKey: true })).toBe(true);
+      expect(fallback).toHaveBeenCalledOnce();
+      expect(onApplyDraft).not.toHaveBeenCalled();
+      fallback.mockClear();
+
+      expect(fireEvent.keyDown(rest, { key, code, isComposing: true })).toBe(true);
+      expect(fallback).toHaveBeenCalledOnce();
+      expect(onApplyDraft).not.toHaveBeenCalled();
+      fallback.mockClear();
+
+      expect(fireEvent.keyDown(rest, { key, code })).toBe(false);
+      expect(fallback).not.toHaveBeenCalled();
+      const draft = onApplyDraft.mock.lastCall?.[0] as Song;
+      expect(draft.sections[0].bars[0].chords).toEqual(chords);
+      expect(rest).toHaveFocus();
+      expect(opening).toHaveAttribute('aria-expanded', 'true');
+    } finally {
+      window.removeEventListener('keydown', fallback);
+    }
+  });
+
+  it('leaves the multi-measure rest count field alone when typing the chord rest keys', () => {
+    const emptySong = { ...song, sections: [{ ...song.sections[0], bars: [{ id: 'bar-1', chords: [] }] }] };
+    const session = createPreviewEditSession({ song: emptySong, target: { ...target, slotIndex: 0 }, inputMode: 'letters' });
+    const { onApplyDraft } = renderEditor({ session });
+    fireEvent.click(screen.getByRole('button', { name: '休止符與整小節符號' }));
+    const count = screen.getByRole('textbox', { name: '多小節休止數量' });
+    expect(count).toBeEnabled();
+    count.focus();
+    expect(fireEvent.keyDown(count, { key: 'g', code: 'KeyG' })).toBe(true);
+    expect(onApplyDraft).not.toHaveBeenCalled();
+    expect(count).toHaveFocus();
+  });
+
+  it.each([
+    ['k', 'KeyK'],
+    ['l', 'KeyL'],
+  ])('keeps %s from entering chord text on a numbered beat while the rest picker is open', (key, code) => {
+    const { onApplyDraft } = renderEditor();
+    fireEvent.click(screen.getByRole('button', { name: '休止符與整小節符號' }));
+    const picker = screen.getByRole('dialog', { name: /休止.*整小節符號/ });
+    expect(picker).toHaveFocus();
+    expect(fireEvent.keyDown(picker, { key, code })).toBe(false);
+    expect(onApplyDraft).not.toHaveBeenCalled();
+  });
+
+  it('uses K for the separate & slot without erasing its downbeat chord', () => {
+    const source: Song = { ...song, sections: [{ ...song.sections[0], bars: [{
+      id: 'bar-1', chords: ['C', 'Am7', '', ''], chordSubdivisions: [{ beat: 1, offset: 0.5, chord: 'G' }]
+    }] }] };
+    const session = createPreviewEditSession({
+      song: source,
+      target: { ...target, cursor: { kind: 'chord', slotIndex: 1, rawChordIndex: null, editOffset: 0.5, auditionOffset: 0.5 } },
+      inputMode: 'letters'
+    });
+    const { onApplyDraft } = renderEditor({ session });
+    fireEvent.click(screen.getByRole('button', { name: '休止符與整小節符號' }));
+    const picker = screen.getByRole('dialog', { name: /休止.*整小節符號/ });
+    expect(picker).toHaveFocus();
+    expect(within(picker).getByRole('button', { name: '八分休止' })).toHaveAttribute('aria-keyshortcuts', 'K');
+    expect(fireEvent.keyDown(picker, { key: 'k', code: 'KeyK' })).toBe(false);
+    const draft = onApplyDraft.mock.lastCall?.[0] as Song;
+    expect(draft.sections[0].bars[0]).toMatchObject({
+      chords: ['C', 'Am7', '', ''],
+      chordSubdivisions: [{ beat: 1, offset: 0.5, chord: '0_' }]
+    });
+  });
+
+  it.each(['desktop', 'tablet'] as const)('inserts the same chord rest as the %s quarter-rest button', deviceLayout => {
+    const { onApplyDraft } = renderEditor({ deviceLayout });
+    const capture = screen.queryByRole('textbox', { name: '和弦直接輸入' });
+    if (deviceLayout === 'desktop') expect(capture).toHaveFocus();
+
+    fireEvent.keyDown(capture ?? document.body, { key: 'r', code: 'KeyR' });
+    const keyboardEdit = onApplyDraft.mock.lastCall?.[0] as Song;
+    expect(keyboardEdit.sections[0].bars[0].chords).toEqual(['C', '0', '', '']);
+
+    const restMenu = screen.getByRole('button', { name: '休止符與整小節符號' });
+    fireEvent.click(restMenu);
+    const quarterRest = () => screen.getByRole('button', { name: '四分休止' });
+    expect(quarterRest().getAttribute('aria-keyshortcuts')?.split(' ')).toContain('R');
+    fireEvent.click(quarterRest());
+    expect(onApplyDraft.mock.lastCall?.[0]).toEqual(keyboardEdit);
+    expect(restMenu).toHaveAttribute('aria-expanded', 'true');
+
+    quarterRest().focus();
+    expect(fireEvent.keyDown(quarterRest(), { key: 'r', code: 'KeyR' })).toBe(false);
+    expect(onApplyDraft).toHaveBeenCalledTimes(3);
+    expect(onApplyDraft.mock.lastCall?.[0]).toEqual(keyboardEdit);
+    expect(quarterRest()).toHaveFocus();
+    expect(restMenu).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('switches rest durations without leaving the open chord rest picker', () => {
+    const emptySong = { ...song, sections: [{ ...song.sections[0], bars: [{ id: 'bar-1', chords: [] }] }] };
+    let session = createPreviewEditSession({ song: emptySong, target, inputMode: 'letters' });
+    const { onApplyDraft, rerenderSession } = renderEditor({ session });
+    const restMenu = screen.getByRole('button', { name: '休止符與整小節符號' });
+    fireEvent.click(restMenu);
+    const quarterRest = screen.getByRole('button', { name: '四分休止' });
+    expect(quarterRest.getAttribute('aria-keyshortcuts')?.split(' ')).toContain('Shift+Q');
+    quarterRest.focus();
+
+    for (const [key, chords] of [
+      [{ key: 'Q', code: 'KeyQ', shiftKey: true }, ['', '0', '', '']],
+      [{ key: 'ArrowUp' }, ['', '0h', '', '']],
+      [{ key: '+', code: 'Equal', shiftKey: true }, ['0w', '', '', '']],
+    ] as const) {
+      expect(fireEvent.keyDown(quarterRest, key)).toBe(false);
+      const [draft, options] = onApplyDraft.mock.lastCall!;
+      expect(draft.sections[0].bars[0].chords).toEqual(chords);
+      session = applyPreviewDraft(session, draft, options);
+      if (key.key === '+') {
+        // The app retargets a full-bar symbol to the beat that owns it.
+        session = retargetPreviewEditSession(session, {
+          ...target,
+          slotIndex: 0,
+          rawChordIndex: 0,
+          cursor: { kind: 'chord', slotIndex: 0, rawChordIndex: 0 },
+          anchorKey: 'song-1|section-1|bar-1|chords|0',
+        });
+      }
+      rerenderSession(session);
+      expect(quarterRest).toHaveFocus();
+      expect(restMenu).toHaveAttribute('aria-expanded', 'true');
+    }
+
+    expect(fireEvent.keyDown(quarterRest, { key: 'ArrowDown', repeat: true })).toBe(false);
+    expect(onApplyDraft).toHaveBeenCalledTimes(3);
+  });
+
+  it('lengthens and shortens the chord rest under the cursor without opening the picker', () => {
+    let session = createPreviewEditSession({
+      song, target: { ...target, slotIndex: 0, rawChordIndex: 0 }, inputMode: 'letters',
+    });
+    const { onApplyDraft, rerenderSession } = renderEditor({ session });
+    const capture = screen.getByRole('textbox', { name: '和弦直接輸入' });
+    const restMenu = screen.getByRole('button', { name: '休止符與整小節符號' });
+
+    for (const [key, token] of [
+      [{ key: 'r', code: 'KeyR' }, '0'],
+      [{ key: '=', code: 'Equal' }, '0h'],
+      [{ key: '+', code: 'NumpadAdd' }, '0w'],
+      [{ key: '-', code: 'Minus' }, '0h'],
+      [{ key: 'ArrowDown' }, '0'],
+    ] as const) {
+      expect(fireEvent.keyDown(capture, key)).toBe(false);
+      const [draft, options] = onApplyDraft.mock.lastCall!;
+      expect(draft.sections[0].bars[0].chords).toEqual([token, '', '', '']);
+      session = applyPreviewDraft(session, draft, options);
+      rerenderSession(session);
+      expect(capture).toHaveFocus();
+      expect(restMenu).toHaveAttribute('aria-expanded', 'false');
+    }
+
+    expect(fireEvent.keyDown(capture, { key: '-', code: 'Minus' })).toBe(false);
+    expect(onApplyDraft).toHaveBeenCalledTimes(5);
+  });
+
+  it.each([
+    ['following chord', ['C', '0', 'G', ''], undefined],
+    ['following offbeat chord', ['C', '0', '', ''], [{ beat: 2, offset: 0.5, chord: 'G' }]],
+    ['earlier chord when filling the bar', ['C', '0h', '', ''], undefined],
+  ] as const)('does not lengthen the selected rest over an unrelated %s', (_label, chords, subdivisions) => {
+    const source: Song = {
+      ...song,
+      sections: [{
+        ...song.sections[0],
+        bars: [{ id: 'bar-1', chords: [...chords], chordSubdivisions: subdivisions?.map(entry => ({ ...entry })) }],
+      }],
+    };
+    const { onApplyDraft } = renderEditor({
+      session: createPreviewEditSession({ song: source, target, inputMode: 'letters' }),
+    });
+    const capture = screen.getByRole('textbox', { name: '和弦直接輸入' });
+    expect(fireEvent.keyDown(capture, { key: '=', code: 'Equal' })).toBe(false);
+    expect(onApplyDraft).not.toHaveBeenCalled();
+    expect(capture).toHaveFocus();
+  });
+
+  it('keeps plus as chord quality input when the selected beat contains a harmony', async () => {
+    const source = { ...song, sections: [{ ...song.sections[0], bars: [{ id: 'bar-1', chords: ['C', '0', '', ''] }] }] };
+    const session = createPreviewEditSession({
+      song: source, target: { ...target, slotIndex: 0, rawChordIndex: 0 }, inputMode: 'letters',
+    });
+    const { onApplyDraft } = renderEditor({ session });
+    const capture = screen.getByRole('textbox', { name: '和弦直接輸入' });
+    expect(capture).toHaveFocus();
+    await userEvent.setup().keyboard('+');
+    expect((onApplyDraft.mock.lastCall?.[0] as Song).sections[0].bars[0].chords).toEqual(['C+', '0', '', '']);
+  });
+
+  it('leaves R to text fields and IME composition during chord editing', () => {
+    const { onApplyDraft } = renderEditor();
+    const capture = screen.getByRole('textbox', { name: '和弦直接輸入' });
+    const key = { key: 'r', code: 'KeyR' };
+    expect(fireEvent.keyDown(capture, { ...key, isComposing: true })).toBe(true);
+    expect(fireEvent.keyDown(capture, { ...key, metaKey: true })).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: '文字欄位' }));
+    const label = screen.getByRole('textbox', { name: '小節標籤' });
+    expect(fireEvent.keyDown(label, key)).toBe(true);
+    expect(onApplyDraft).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['r', false, 'e qr'],
+    ['Q', true, 'e qr'],
+    ['R', true, 'er'],
+    ['0', false, 'er']
+  ] as const)('keeps the rhythm rest behavior of %s with Shift=%s', (key, shiftKey, rhythm) => {
+    const scored = { ...song, sections: [{ ...song.sections[0], bars: [{ id: 'bar-1', chords: ['C'], rhythm: 'e' }] }] };
+    const rhythmTarget = { ...target, field: 'rhythm' as const, cursor: { kind: 'rhythm' as const, cursorUnit: 2 } };
+    const { onApplyDraft } = renderEditor({
+      session: createPreviewEditSession({ song: scored, target: rhythmTarget, inputMode: 'letters' })
+    });
+
+    fireEvent.keyDown(document.body, { key, shiftKey });
+    expect((onApplyDraft.mock.lastCall?.[0] as Song).sections[0].bars[0].rhythm).toBe(rhythm);
+  });
+
+  it('uses the selected jianpu duration for both R and 0', () => {
+    const jianpuTarget = {
+      ...target,
+      field: 'jianpu' as const,
+      cursor: { kind: 'jianpu' as const, beatIndex: 0, unitIndex: 0, noteIndex: null }
+    };
+    const { onApplyDraft, onNotationCursorChange } = renderEditor({
+      session: createPreviewEditSession({ song, target: jianpuTarget, inputMode: 'letters' })
+    });
+
+    fireEvent.keyDown(document.body, { key: 'e' });
+    fireEvent.keyDown(document.body, { key: 'r', code: 'KeyR' });
+    const letterEdit = onApplyDraft.mock.lastCall?.[0] as Song;
+    expect(letterEdit.sections[0].bars[0].riff).toBe('0_ss');
+    expect(onNotationCursorChange).toHaveBeenLastCalledWith(expect.objectContaining({ unitIndex: 2 }));
+
+    fireEvent.keyDown(document.body, { key: '0' });
+    expect(onApplyDraft).toHaveBeenCalledTimes(2);
+    expect(onApplyDraft.mock.lastCall?.[0]).toEqual(letterEdit);
+  });
 });
 
 describe('chord button backspace', () => {
@@ -682,6 +997,68 @@ describe('PreviewBarEditor', () => {
     expect(onApplyDraft.mock.lastCall![0].sections[0].bars[0].chords).toEqual(['Dsus4', 'D^', '', '']);
   });
 
+  it.each([
+    ['搶拍', 'Alt+,', { key: '≤', code: 'Comma' }, '<'],
+    ['提前 ¼ 拍', 'Alt+Shift+,', { key: '¯', code: 'Comma', shiftKey: true }, QUARTER_BEAT_PUSH],
+    ['拖拍', 'Alt+.', { key: '≥', code: 'Period' }, '>'],
+    ['重音', 'Shift+V Alt+Shift+6', { key: 'ﬂ', code: 'Digit6', shiftKey: true }, '^'],
+    ['延長記號', 'Alt+Shift+`', { key: 'Dead', code: 'Backquote', shiftKey: true }, '~'],
+  ] as const)('runs %s from the articulation picker with the displayed key', (label, shortcut, key, marker) => {
+    const source: Song = { ...song, chordTimingVersion: 2, sections: [{ ...song.sections[0], bars: [
+      { ...song.sections[0].bars[0], chords: ['C', 'G', '', ''] }
+    ] }] };
+    const session = createPreviewEditSession({ song: source, target: { ...target, rawChordIndex: 1 }, inputMode: 'letters' });
+    const { onApplyDraft } = renderEditor({ session });
+    fireEvent.click(screen.getByRole('button', { name: '選擇演奏記號' }));
+    const button = screen.getByRole('button', { name: label });
+    expect(button).toHaveAttribute('aria-keyshortcuts', shortcut);
+    expect(button).toHaveAttribute('data-shortcut-details');
+    button.focus();
+
+    expect(fireEvent.keyDown(button, { ...key, altKey: true })).toBe(false);
+    const shortcutDraft = onApplyDraft.mock.lastCall?.[0] as Song;
+    expect(shortcutDraft.sections[0].bars[0].chords).toEqual(['C', `G${marker}`, '', '']);
+    fireEvent.click(screen.getByRole('button', { name: label }));
+    expect(onApplyDraft.mock.lastCall?.[0]).toEqual(shortcutDraft);
+  });
+
+  it('guards the quarter-beat and accent shortcuts when there is no chord', () => {
+    const { onApplyDraft } = renderEditor();
+    const capture = screen.getByRole('textbox', { name: '和弦直接輸入' });
+
+    fireEvent.keyDown(capture, { key: '¯', code: 'Comma', altKey: true, shiftKey: true });
+    expect(fireEvent.keyDown(capture, { key: 'V', code: 'KeyV', shiftKey: true })).toBe(false);
+    fireEvent.keyDown(document.body, { key: 'V', code: 'KeyV', shiftKey: true });
+    expect(onApplyDraft).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '選擇演奏記號' }));
+    const button = screen.getByRole('button', { name: '提前 ¼ 拍' });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute('data-shortcut-details');
+  });
+
+  it('toggles the selected chord accent with Shift+V from chord input and the articulation picker', () => {
+    const session = createPreviewEditSession({
+      song, target: { ...target, slotIndex: 0, rawChordIndex: 0 }, inputMode: 'letters',
+    });
+    const { onApplyDraft, rerenderSession } = renderEditor({ session });
+    const capture = screen.getByRole('textbox', { name: '和弦直接輸入' });
+    const accentKey = { key: 'V', code: 'KeyV', shiftKey: true };
+
+    fireEvent.keyDown(capture, { ...accentKey, metaKey: true });
+    fireEvent.keyDown(capture, { ...accentKey, isComposing: true });
+    expect(onApplyDraft).not.toHaveBeenCalled();
+    expect(fireEvent.keyDown(capture, accentKey)).toBe(false);
+    const [accented, options] = onApplyDraft.mock.lastCall!;
+    expect(accented.sections[0].bars[0].chords[0]).toBe('C^');
+    rerenderSession(applyPreviewDraft(session, accented, options));
+
+    fireEvent.click(screen.getByRole('button', { name: '選擇演奏記號' }));
+    const accentButton = screen.getByRole('button', { name: '重音', pressed: true });
+    accentButton.focus();
+    expect(fireEvent.keyDown(accentButton, accentKey)).toBe(false);
+    expect(onApplyDraft.mock.lastCall?.[0].sections[0].bars[0].chords[0]).toBe('C');
+  });
+
   it('replaces a legacy arrow inside parentheses without dropping the accent', () => {
     const source: Song = { ...song, chordTimingVersion: 2, sections: [{ ...song.sections[0], bars: [
       { ...song.sections[0].bars[0], chords: ['Dsus4', '(D<^)', '', ''] }
@@ -920,8 +1297,7 @@ describe('PreviewBarEditor', () => {
       { id: 'section-1', title: 'Chorus', bars: [{ id: 'bar-1', chords: ['1'] }] }
     ] };
     renderEditor({ session: createPreviewEditSession({ song: source, target, inputMode: 'letters' }), deviceLayout: 'phone' });
-    expect(screen.getByTitle('轉Key：沿用 F#')).toBeInTheDocument();
-    expect(screen.queryByTitle('轉Key：沿用 Gb')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '轉調' })).toHaveAccessibleDescription('轉Key：沿用 F#');
   });
 
   it('auto-focuses the hidden desktop chord capture and expands visual keys on demand', async () => {
@@ -934,6 +1310,49 @@ describe('PreviewBarEditor', () => {
     expect(screen.getByRole('button', { name: '文字欄位' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '顯示字母數字鍵' }));
     expect(screen.getByRole('button', { name: /^G$/ })).toBeInTheDocument();
+  });
+
+  it.each([
+    ['H', '選擇小節拍號', '小節拍號'],
+    ['K', '轉調', '轉調']
+  ] as const)('opens the indicated chord menu with Option+Shift+%s from the chord capture', async (letter, triggerName, pickerName) => {
+    const { onApplyDraft } = renderEditor();
+    const input = screen.getByRole('textbox', { name: '和弦直接輸入' });
+    const button = screen.getByRole('button', { name: triggerName });
+    vi.spyOn(button, 'getBoundingClientRect').mockReturnValue(new DOMRect(24, 48, 44, 36));
+    const shortcut = { key: '˚', code: `Key${letter}`, altKey: true, shiftKey: true };
+
+    expect(input).toHaveFocus();
+    expect(button).toHaveAttribute('aria-keyshortcuts', `Alt+Shift+${letter}`);
+    expect(fireEvent.keyDown(input, { ...shortcut, isComposing: true })).toBe(true);
+    expect(screen.queryByRole('dialog', { name: pickerName })).not.toBeInTheDocument();
+    expect(fireEvent.keyDown(input, shortcut)).toBe(false);
+    expect(await screen.findByRole('dialog', { name: pickerName })).toBeInTheDocument();
+    expect(onApplyDraft).not.toHaveBeenCalled();
+  });
+
+  it('opens the requested chord menu when the desktop keyboard is collapsed', async () => {
+    renderEditor();
+    const capture = screen.getByRole('textbox', { name: '和弦直接輸入' });
+    fireEvent.click(screen.getByRole('button', { name: '收合鍵盤' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: '選擇小節拍號' })).not.toBeInTheDocument());
+
+    expect(fireEvent.keyDown(capture, { key: 'Ó', code: 'KeyH', altKey: true, shiftKey: true })).toBe(false);
+    expect(await screen.findByRole('dialog', { name: '小節拍號' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '收合鍵盤' })).toBeInTheDocument();
+  });
+
+  it('switches chord input with Option+Shift+D only on the chord surface', () => {
+    const { onInputModeChange } = renderEditor();
+    const shortcut = { key: 'Î', code: 'KeyD', altKey: true, shiftKey: true };
+    const input = screen.getByRole('textbox', { name: '和弦直接輸入' });
+    expect(screen.getByRole('button', { name: '切換為數字和弦' })).toHaveAttribute('aria-keyshortcuts', 'Alt+Shift+D');
+    fireEvent.keyDown(input, shortcut);
+    expect(onInputModeChange).toHaveBeenCalledExactlyOnceWith('nashville');
+
+    fireEvent.click(screen.getByRole('button', { name: '文字欄位' }));
+    expect(fireEvent.keyDown(screen.getByRole('textbox', { name: '小節標籤' }), shortcut)).toBe(true);
+    expect(onInputModeChange).toHaveBeenCalledTimes(1);
   });
 
   it('shows a bar key-change button on the chord keyboard', () => {
@@ -1074,6 +1493,28 @@ describe('PreviewBarEditor', () => {
     expect(screen.queryByRole('textbox', { name: '和弦直接輸入' })).not.toBeInTheDocument();
     fireEvent.keyDown(document.body, { key: 'e' });
     expect((onApplyDraft.mock.calls.at(-1)?.[0] as Song).sections[0].bars[0].rhythm).toBe('e');
+  });
+
+  it('toggles the rhythm accent with Shift+V while retaining the caret shortcut', () => {
+    const source: Song = {
+      ...song,
+      sections: [{ ...song.sections[0], bars: [{ ...song.sections[0].bars[0], rhythm: 'q' }] }],
+    };
+    const rhythmTarget = {
+      ...target, field: 'rhythm' as const, slotIndex: 0, cursor: { kind: 'rhythm' as const, cursorUnit: 0 },
+    };
+    const session = createPreviewEditSession({ song: source, target: rhythmTarget });
+    const { onApplyDraft, rerenderSession } = renderEditor({ session });
+    expect(screen.getByRole('button', { name: '切換節奏重音' })).toHaveAttribute('aria-keyshortcuts', 'Shift+V ^');
+
+    expect(fireEvent.keyDown(document.body, { key: 'V', code: 'KeyV', shiftKey: true, repeat: true })).toBe(false);
+    expect(onApplyDraft).not.toHaveBeenCalled();
+    expect(fireEvent.keyDown(document.body, { key: 'V', code: 'KeyV', shiftKey: true })).toBe(false);
+    const [accented, options] = onApplyDraft.mock.lastCall!;
+    expect(accented.sections[0].bars[0].rhythm).toBe('q^');
+    rerenderSession(applyPreviewDraft(session, accented, options));
+    expect(fireEvent.keyDown(document.body, { key: '^', code: 'Digit6', shiftKey: true })).toBe(false);
+    expect(onApplyDraft.mock.lastCall?.[0].sections[0].bars[0].rhythm).toBe('q');
   });
 
   it('uses chord-like space and enter navigation in rhythm mode', () => {
@@ -1502,6 +1943,35 @@ describe('PreviewBarEditor', () => {
     expect(screen.getByRole('button', { name: '切換高八度簡譜' })).not.toHaveClass('!bg-indigo-700');
     fireEvent.keyDown(document.body, { key: 'ArrowDown' });
     expect(screen.getByRole('button', { name: '切換低八度簡譜' })).toHaveClass('!bg-indigo-700');
+  });
+
+  it('selects jianpu durations with J K L while keeping Down for the low octave', () => {
+    const jianpuTarget = {
+      ...target,
+      field: 'jianpu' as const,
+      slotIndex: 0,
+      rawChordIndex: null,
+      cursor: { kind: 'jianpu' as const, beatIndex: 0, unitIndex: 0, noteIndex: null }
+    };
+    renderEditor({ session: createPreviewEditSession({ song, target: jianpuTarget, inputMode: 'letters' }) });
+    const pitchGlyph = screen.getByRole('button', { name: '輸入簡譜 4' }).querySelector('[data-jianpu-input-glyph]');
+    const lowOctave = screen.getByRole('button', { name: '切換低八度簡譜' });
+    expect(screen.getByRole('button', { name: '切換簡譜八分音符' })).toHaveAttribute('aria-keyshortcuts', 'K E');
+    expect(screen.getByRole('button', { name: '切換簡譜十六分音符' })).toHaveAttribute('aria-keyshortcuts', 'L S');
+    expect(lowOctave).toHaveAttribute('aria-keyshortcuts', 'ArrowDown');
+
+    fireEvent.keyDown(document.body, { key: 'k', code: 'KeyK' });
+    expect(pitchGlyph).toHaveAttribute('data-jianpu-duration', 'eighth');
+    fireEvent.keyDown(document.body, { key: 'k', code: 'KeyK' });
+    expect(pitchGlyph).toHaveAttribute('data-jianpu-duration', 'eighth');
+    fireEvent.keyDown(document.body, { key: 'l', code: 'KeyL' });
+    expect(pitchGlyph).toHaveAttribute('data-jianpu-duration', 'sixteenth');
+    expect(lowOctave).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.keyDown(document.body, { key: 'ArrowDown' });
+    expect(lowOctave).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.keyDown(document.body, { key: 'j', code: 'KeyJ' });
+    expect(pitchGlyph).toHaveAttribute('data-jianpu-duration', 'quarter');
+    expect(lowOctave).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('hands cross-bar jianpu navigation back to the App target navigator', async () => {
@@ -1950,7 +2420,8 @@ describe('PreviewBarEditor', () => {
     const firstBeatTarget = { ...target, slotIndex: 0, anchorKey: 'song-1|section-1|bar-1|chords|0' };
     const emptySession = createPreviewEditSession({ song: emptySong, target: firstBeatTarget, inputMode: 'letters' });
     const { onApplyDraft, rerenderSession } = renderEditor({ session: emptySession, deviceLayout: 'phone' });
-    await user.click(screen.getByRole('button', { name: '休止符與整小節符號' }));
+    const restMenu = screen.getByRole('button', { name: '休止符與整小節符號' });
+    await user.click(restMenu);
 
     const countInput = screen.getByRole('textbox', { name: '多小節休止數量' });
     const openCountInput = screen.getByRole('button', { name: '輸入多小節休止數量' });
@@ -1965,15 +2436,64 @@ describe('PreviewBarEditor', () => {
 
     const wrongBeatSession = createPreviewEditSession({ song: emptySong, target, inputMode: 'letters' });
     rerenderSession(wrongBeatSession);
-    await user.click(screen.getByRole('button', { name: '休止符與整小節符號' }));
+    expect(restMenu).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByRole('button', { name: '輸入多小節休止數量' })).toBeDisabled();
     expect(screen.getByRole('status')).toHaveTextContent('只能放在第一拍');
 
     const occupiedFirstBeat = createPreviewEditSession({ song, target: firstBeatTarget, inputMode: 'letters' });
     rerenderSession(occupiedFirstBeat);
-    await user.click(screen.getByRole('button', { name: '休止符與整小節符號' }));
+    expect(restMenu).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByRole('button', { name: '輸入多小節休止數量' })).toBeDisabled();
     expect(screen.getByRole('status')).toHaveTextContent('請先清空');
+  });
+
+  it('focuses the multi-measure rest count from its shortcut without writing a rest', async () => {
+    const emptySong: Song = { ...song, sections: [{ ...song.sections[0], bars: [{ id: 'bar-1', chords: [] }] }] };
+    const session = createPreviewEditSession({ song: emptySong, target: { ...target, slotIndex: 0 }, inputMode: 'letters' });
+    const { onApplyDraft } = renderEditor({ session });
+    const capture = screen.getByRole('textbox', { name: '和弦直接輸入' });
+
+    expect(fireEvent.keyDown(capture, { key: '‚', code: 'Digit0', altKey: true, shiftKey: true })).toBe(false);
+    await waitFor(() => expect(screen.getByRole('textbox', { name: '多小節休止數量' })).toHaveFocus());
+    expect(screen.getByRole('button', { name: '輸入多小節休止數量' })).toHaveAttribute('aria-keyshortcuts', 'Alt+Shift+0');
+    expect(onApplyDraft).not.toHaveBeenCalled();
+  });
+
+  it('uses distinct shortcuts for the current beat slash and the remaining blank beats', () => {
+    const source: Song = { ...song, sections: [{ ...song.sections[0], bars: [{ id: 'bar-1', chords: ['C', '', 'G', ''] }] }] };
+    const session = createPreviewEditSession({ song: source, target, inputMode: 'letters' });
+    const { onApplyDraft } = renderEditor({ session });
+    const capture = screen.getByRole('textbox', { name: '和弦直接輸入' });
+
+    expect(fireEvent.keyDown(capture, { key: '÷', code: 'Slash', altKey: true })).toBe(false);
+    expect((onApplyDraft.mock.lastCall?.[0] as Song).sections[0].bars[0].chords).toEqual(['C', '/', 'G', '']);
+    fireEvent.click(screen.getByRole('button', { name: '休止符與整小節符號' }));
+    const fill = screen.getByRole('button', { name: '補滿延拍斜線' });
+    expect(fill).toHaveAttribute('aria-keyshortcuts', 'Alt+Shift+F');
+    expect(fill).toHaveAttribute('data-shortcut-details');
+    fill.focus();
+    expect(fireEvent.keyDown(fill, { key: 'Ï', code: 'KeyF', altKey: true, shiftKey: true })).toBe(false);
+    expect((onApplyDraft.mock.lastCall?.[0] as Song).sections[0].bars[0].chords).toEqual(['C', '/', 'G', '/']);
+  });
+
+  it.each([
+    { chords: ['C', 'F', '', ''], expected: ['C', 'F', '/', '/'] },
+    { chords: ['0h', '', '', ''], expected: ['0h', '', '/', '/'] },
+    { chords: ['C', '', 'G', ''], expected: ['C', '', 'G', '/'], subdivisions: [{ beat: 1, offset: 0.5 as const, chord: 'D' }] },
+  ])('fills empty beats without changing occupied beats in $chords', ({ chords, expected, subdivisions }) => {
+    const source: Song = {
+      ...song,
+      sections: [{ ...song.sections[0], bars: [{ id: 'bar-1', chords, chordSubdivisions: subdivisions }] }],
+    };
+    const session = createPreviewEditSession({ song: source, target, inputMode: 'letters' });
+    const { onApplyDraft } = renderEditor({ session });
+    fireEvent.click(screen.getByRole('button', { name: '休止符與整小節符號' }));
+    fireEvent.click(screen.getByRole('button', { name: '補滿延拍斜線' }));
+
+    expect(onApplyDraft).toHaveBeenCalledTimes(1);
+    const bar = (onApplyDraft.mock.lastCall?.[0] as Song).sections[0].bars[0];
+    expect(bar.chords).toEqual(expected);
+    expect(bar.chordSubdivisions).toEqual(subdivisions);
   });
 
   it('disables 0h on the final beat and explains that it needs two beats', async () => {
@@ -1983,13 +2503,32 @@ describe('PreviewBarEditor', () => {
       sections: [{ ...song.sections[0], bars: [{ id: 'bar-1', chords: ['', '', '', ''] }] }]
     };
     const lastBeatTarget = { ...target, slotIndex: 3, anchorKey: 'song-1|section-1|bar-1|chords|3' };
-    renderEditor({
+    const { onApplyDraft } = renderEditor({
       session: createPreviewEditSession({ song: emptySong, target: lastBeatTarget, inputMode: 'letters' }),
       deviceLayout: 'phone'
     });
     await user.click(screen.getByRole('button', { name: '休止符與整小節符號' }));
-    expect(screen.getByRole('button', { name: '二分休止' })).toBeDisabled();
+    const halfRest = screen.getByRole('button', { name: '二分休止' });
+    expect(halfRest).toBeDisabled();
+    expect(halfRest).not.toHaveAttribute('aria-keyshortcuts');
+    fireEvent.keyDown(screen.getByRole('button', { name: '四分休止' }), { key: 'H', code: 'KeyH', shiftKey: true });
+    expect(onApplyDraft).not.toHaveBeenCalled();
     expect(screen.getByRole('status')).toHaveTextContent('需要連續兩拍');
+  });
+
+  it.each([
+    ['Q', 1, ['C', '0', '', '']],
+    ['H', 1, ['C', '0h', '', '']],
+    ['W', 0, ['0w', '', '', '']],
+  ] as const)('uses rhythm Shift+%s on the chord capture', (letter, slotIndex, expected) => {
+    const session = createPreviewEditSession({ song, target: { ...target, slotIndex }, inputMode: 'letters' });
+    const { onApplyDraft } = renderEditor({ session });
+    const capture = screen.getByRole('textbox', { name: '和弦直接輸入' });
+
+    expect(fireEvent.keyDown(capture, { key: letter, code: `Key${letter}`, shiftKey: true })).toBe(false);
+    expect((onApplyDraft.mock.lastCall?.[0] as Song).sections[0].bars[0].chords).toEqual(expected);
+    expect(capture).toHaveFocus();
+    expect(screen.getByRole('button', { name: '休止符與整小節符號' })).toHaveAttribute('aria-expanded', 'false');
   });
 
   it('shows all four text positions together without nested tabs', async () => {
@@ -2180,6 +2719,57 @@ describe('PreviewBarEditor', () => {
     fireEvent.compositionEnd(input, { data: 'Dm' });
     expect(editor.onApplyDraft).toHaveBeenCalledTimes(1);
     expect(editor.onApplyDraft.mock.lastCall![0].sections[0].bars[0].chords[1]).toBe('Dm');
+  });
+
+  it('types a flat degree in E from physical keys even if the browser starts an IME composition', () => {
+    const source: Song = { ...song, originalKey: 'E', currentKey: 'E', sections: [{ ...song.sections[0], bars: [{
+      id: 'bar-1', chords: ['1', '', '', '5']
+    }] }] };
+    let session = createPreviewEditSession({ song: source, target, inputMode: 'letters' });
+    const { onApplyDraft, rerenderSession } = renderEditor({ session, storedKey: 'E', displayedKey: 'E', storageMode: 'nashville' });
+    const input = screen.getByRole('textbox', { name: '和弦直接輸入' });
+
+    expect(fireEvent.keyDown(input, { key: 'Process', code: 'Digit6', keyCode: 229 })).toBe(false);
+    session = applyPreviewDraft(session, onApplyDraft.mock.lastCall![0]);
+    rerenderSession(session);
+    fireEvent.compositionStart(input);
+    fireEvent.change(input, { target: { value: 'ㄊ' } });
+    expect(onApplyDraft).toHaveBeenCalledTimes(1);
+
+    expect(fireEvent.keyDown(input, { key: 'Process', code: 'KeyB', keyCode: 229, isComposing: true })).toBe(false);
+    session = applyPreviewDraft(session, onApplyDraft.mock.lastCall![0]);
+    rerenderSession(session);
+    fireEvent.change(input, { target: { value: '特' } });
+    fireEvent.compositionEnd(input, { data: '特' });
+    fireEvent.input(input, { inputType: 'insertFromComposition', data: '特', target: { value: '特' } });
+
+    expect(input).toHaveValue('6b');
+    expect(session.draftSong.sections[0].bars[0].chords).toEqual(['1', '6b', '', '5']);
+    expect(onApplyDraft).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText(/一個和弦/)).not.toBeInTheDocument();
+  });
+
+  it('uses the selection from before the IME preedit, and leaves modified and unknown keys to the browser', () => {
+    const source: Song = { ...song, sections: [{ ...song.sections[0], bars: [{
+      id: 'bar-1', chords: ['C', 'D/F', '', 'G']
+    }] }] };
+    let session = createPreviewEditSession({ song: source, target, inputMode: 'letters' });
+    const { onApplyDraft, rerenderSession } = renderEditor({ session });
+    const input = screen.getByRole('textbox', { name: '和弦直接輸入' }) as HTMLInputElement;
+    input.setSelectionRange(2, 3);
+    fireEvent.compositionStart(input);
+    fireEvent.change(input, { target: { value: 'D/ㄋ' } });
+    expect(fireEvent.keyDown(input, { key: 'Process', code: 'KeyV', keyCode: 229, metaKey: true })).toBe(true);
+    expect(fireEvent.keyDown(input, { key: 'Process', code: 'Unidentified', keyCode: 229 })).toBe(true);
+    expect(onApplyDraft).not.toHaveBeenCalled();
+
+    expect(fireEvent.keyDown(input, { key: 'Process', code: 'KeyA', keyCode: 229, shiftKey: true })).toBe(false);
+    session = applyPreviewDraft(session, onApplyDraft.mock.lastCall![0]);
+    rerenderSession(session);
+    fireEvent.compositionEnd(input, { data: 'ㄇ' });
+    expect(input).toHaveValue('D/A');
+    expect(session.draftSong.sections[0].bars[0].chords[1]).toBe('D/A');
+    expect(onApplyDraft).toHaveBeenCalledTimes(1);
   });
 
   it('moves between beats with plain arrows while the desktop chord capture owns focus', () => {

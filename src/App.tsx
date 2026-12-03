@@ -307,7 +307,8 @@ import { getPreviewZoomContentRatio, resolvePreviewZoomLayout } from './lib/prev
 import { isLocalOnlySymbolTestSong } from './lib/symbolTestSongs';
 import { getChordDisplaySlotOwnership } from './utils/chordSlots';
 import { canSharePreviousBarWidth, getScoreRows } from './utils/scoreRows';
-import { getDefaultRhythmCursor, getRhythmCursorUnits } from './lib/rhythmEditing';
+import { getDefaultRhythmCursor, getRhythmNavigationEdgeCursor } from './lib/rhythmEditing';
+import { matchingNotationVoice } from './utils/matchingNotationVoice';
 import {
   buildJianpuPitchContext,
   deleteBarWithJianpuLinks,
@@ -9365,14 +9366,20 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         if (!targetBar?.id) return current;
 
         const targetIdentity = { sectionId: targetSectionId, barId: targetBar.id };
+        const sourceRhythmVoices = located.bar.rhythmVoices ?? [];
+        const sourceRhythmVoice = mode === 'rhythm'
+          ? sourceRhythmVoices.find(voice => voice.id === current.cursorByMode.rhythm.voiceId)
+          : undefined;
+        const targetRhythmVoice = sourceRhythmVoice
+          ? matchingNotationVoice(targetBar.rhythmVoices, sourceRhythmVoice, sourceRhythmVoices)
+          : undefined;
         const cursor: PreviewNotationCursor = mode === 'rhythm'
           ? requestedCursor?.kind === 'rhythm'
             ? requestedCursor
             : {
                 kind: 'rhythm',
-                cursorUnit: direction === 'next'
-                  ? getRhythmCursorUnits(draftSong, targetIdentity)[0] ?? 0
-                  : getDefaultRhythmCursor(draftSong, targetIdentity).cursorUnit
+                voiceId: targetRhythmVoice?.id,
+                ...getRhythmNavigationEdgeCursor(draftSong, targetIdentity, direction === 'next' ? 1 : -1, targetRhythmVoice?.rhythm)
               }
           : requestedCursor?.kind === 'jianpu'
             ? requestedCursor
@@ -9381,7 +9388,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                 ...getJianpuNavigationEdgeCursor(draftSong, targetIdentity, direction === 'next' ? 1 : -1)
               };
         const hasNotation = mode === 'rhythm'
-          ? Boolean(targetBar.rhythm?.trim())
+          ? Boolean(targetBar.rhythm?.trim() || (cursor.kind === 'rhythm' && cursor.voiceId))
           : Boolean(targetBar.riff?.trim());
         const anchorField = hasNotation ? mode : 'lower';
         const anchorKey = `${current.previewIdentity}|${targetSectionId}|${targetBar.id}|${anchorField}|all`;

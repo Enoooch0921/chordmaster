@@ -345,6 +345,72 @@ it('retains chord and rhythm selection across the subdivision editor and mode sw
   expect(within(bar(0)).getByRole('button', { name: 'Select rhythm note 4' })).toHaveAttribute('aria-pressed', 'true');
 }, 15000);
 
+it('keeps the rhythm triangle and selection on the edited note when stepping its duration', async () => {
+  fixture.songs[0].sections[0].bars[0].rhythm = 'q e ex q';
+  await start();
+  const selectedNote = () => within(bar(0)).getByRole('button', { name: 'Select rhythm note 2' });
+  const triangle = () => bar(0).querySelector('[data-preview-notation-cursor-caret]');
+  fireEvent.click(selectedNote());
+
+  fireEvent.keyDown(document.body, { key: 'ArrowUp' });
+  expect(selectedNote()).toHaveAttribute('aria-pressed', 'true');
+  expect(triangle()).toHaveAttribute('data-rhythm-cursor-unit', '4');
+  expect(triangle()).toHaveStyle({ left: '37.5%' });
+
+  fireEvent.keyDown(document.body, { key: 'ArrowDown' });
+  expect(selectedNote()).toHaveAttribute('aria-pressed', 'true');
+  expect(triangle()).toHaveAttribute('data-rhythm-cursor-unit', '4');
+  expect(triangle()).toHaveStyle({ left: '31.25%' });
+}, 15000);
+
+it.each([
+  ['h h', 2, '8', ['50%', '25%', '12.5%']],
+  ['w', 1, '0', ['100%', '50%', '25%']],
+  ['q q', 2, '4', ['25%', '12.5%', '6.25%']]
+] as const)('selects the last written rhythm after returning to a bar with %s', async (rhythm, noteNumber, onset, [startWidth, ...shorterWidths]) => {
+  fixture.songs[0].sections[0].bars[0].rhythm = rhythm;
+  await start();
+  const note = () => within(bar(0)).getByRole('button', { name: `Select rhythm note ${noteNumber}` });
+  const caret = (barIndex: number) => bar(barIndex).querySelector('[data-rhythm-cursor-unit]');
+
+  fireEvent.click(note());
+  fireEvent.keyDown(document.body, { key: 'Enter' });
+  expect(caret(1)).toHaveAttribute('data-rhythm-cursor-unit', '0');
+
+  fireEvent.keyDown(document.body, { key: 'ArrowLeft' });
+  expect(caret(1)).not.toBeInTheDocument();
+  expect(caret(0)).toHaveAttribute('data-rhythm-cursor-unit', onset);
+  expect(note()).toHaveAttribute('aria-pressed', 'true');
+  expect(note()).toHaveStyle({ width: startWidth });
+
+  for (const width of shorterWidths) {
+    fireEvent.keyDown(document.body, { key: 'ArrowDown' });
+    expect(caret(0)).toHaveAttribute('data-rhythm-cursor-unit', onset);
+    expect(note()).toHaveAttribute('aria-pressed', 'true');
+    expect(note()).toHaveStyle({ width });
+  }
+}, 15000);
+
+it('returns to the last written rhythm in the same auxiliary voice across measures', async () => {
+  const bars = fixture.songs[0].sections[0].bars;
+  bars[0].rhythmVoices = [{ id: 'first-kick', label: 'Kick', rhythm: 'qx q qx' }];
+  bars[1].rhythmVoices = [{ id: 'next-kick', label: 'Kick', rhythm: 'q' }];
+  await start();
+  const firstVoice = () => bar(0).querySelector<HTMLElement>('[data-rhythm-voice="first-kick"]')!;
+  const lastNote = () => within(firstVoice()).getByRole('button', { name: 'Select rhythm note 2' });
+  fireEvent.click(lastNote());
+  fireEvent.keyDown(document.body, { key: 'Enter' });
+  expect(bar(1).querySelector('[data-rhythm-voice="next-kick"] [data-rhythm-cursor-unit]'))
+    .toHaveAttribute('data-rhythm-cursor-unit', '0');
+
+  fireEvent.keyDown(document.body, { key: 'ArrowLeft' });
+  expect(firstVoice().querySelector('[data-rhythm-cursor-unit]')).toHaveAttribute('data-rhythm-cursor-unit', '4');
+  expect(lastNote()).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.keyDown(document.body, { key: 'ArrowDown' });
+  expect(lastNote()).toHaveStyle({ width: '12.5%' });
+  expect(bar(0).querySelector('[data-rhythm-voice="primary"] [data-rhythm-cursor-unit]')).toBeNull();
+}, 15000);
+
 it.each(['songs', 'setlists'])('inserts one blank bar before the right-clicked bar and restores it with undo in %s', async mode => {
   await start(mode);
   const originalOrder = [...document.querySelectorAll<HTMLElement>('[data-preview-clipboard-bar]')].map(node => node.dataset.previewClipboardBar);

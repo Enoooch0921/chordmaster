@@ -5,7 +5,7 @@ import { PREVIEW_KEYBOARD_LAYOUT_EVENT } from '../../hooks/usePreviewKeyboardPos
 import type { AppLanguage } from '../../types';
 import './ShortcutTooltip.css';
 
-const triggerSelector = 'button:is([aria-keyshortcuts], [data-shortcut-input]):not([title])';
+const triggerSelector = 'button:is([aria-keyshortcuts], [data-shortcut-input], [data-shortcut-details]):not([title])';
 const hoverDelay = 350;
 const closeDelay = 150;
 
@@ -14,6 +14,7 @@ interface Hint {
   source: 'pointer' | 'keyboard';
   label: string;
   description: string;
+  showDescription: boolean;
   shortcuts: string;
   chordInput: string;
 }
@@ -25,9 +26,12 @@ function shortcutButton(target: EventTarget | null) {
 function readHint(trigger: HTMLButtonElement, source: Hint['source']): Hint | null {
   const shortcuts = trigger.getAttribute('aria-keyshortcuts')?.trim() ?? '';
   const chordInput = trigger.dataset.shortcutInput?.trim() ?? '';
-  if ((!shortcuts && !chordInput) || !trigger.isConnected || !trigger.matches(triggerSelector) || trigger.closest('[inert]')) return null;
+  const description = trigger.getAttribute('aria-description')?.trim() ?? '';
+  const showDescription = trigger.hasAttribute('data-shortcut-details');
+  if ((!shortcuts && !chordInput && !(showDescription && description))
+    || !trigger.isConnected || !trigger.matches(triggerSelector) || trigger.closest('[inert]')) return null;
   const label = trigger.dataset.shortcutLabel || trigger.getAttribute('aria-label') || trigger.textContent?.trim() || '';
-  return { trigger, source, label, description: trigger.getAttribute('aria-description') || '', shortcuts, chordInput };
+  return { trigger, source, label, description, showDescription, shortcuts, chordInput };
 }
 
 function keyCombinations(shortcuts: string, mac: boolean) {
@@ -139,10 +143,10 @@ export default function ShortcutTooltip({ language }: { language: AppLanguage })
     const observer = new MutationObserver(() => {
       const next = readHint(trigger, hint.source);
       if (!next || next.shortcuts !== hint.shortcuts || next.chordInput !== hint.chordInput
-        || next.label !== hint.label || next.description !== hint.description) setHint(next);
+        || next.label !== hint.label || next.description !== hint.description || next.showDescription !== hint.showDescription) setHint(next);
     });
     observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['inert'] });
-    observer.observe(trigger, { attributes: true, attributeFilter: ['aria-keyshortcuts', 'data-shortcut-input', 'data-shortcut-label', 'aria-label', 'aria-description', 'title'] });
+    observer.observe(trigger, { attributes: true, attributeFilter: ['aria-keyshortcuts', 'data-shortcut-input', 'data-shortcut-label', 'data-shortcut-details', 'aria-label', 'aria-description', 'title'] });
     window.addEventListener('scroll', position, { capture: true, passive: true });
     window.addEventListener('resize', position);
     window.addEventListener(PREVIEW_KEYBOARD_LAYOUT_EVENT, position);
@@ -172,6 +176,6 @@ export default function ShortcutTooltip({ language }: { language: AppLanguage })
     {hint.chordInput && <span className="shortcut-tooltip-combo">
       <span>{language === 'zh' ? '輸入' : 'Type'}</span> <kbd translate="no">{hint.chordInput}</kbd>
     </span>}
-    {hint.description && <span className="sr-only">{hint.description}</span>}
+    {hint.description && <span className={hint.showDescription ? 'shortcut-tooltip-description' : 'sr-only'}>{hint.description}</span>}
   </div>, host);
 }

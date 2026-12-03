@@ -2,6 +2,7 @@ import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } f
 import { createPortal } from 'react-dom';
 import { Headphones, ChevronDown, ChevronLeft, ChevronRight, X } from 'lucide-react';
 import type { AppLanguage, Bar, Song } from '../types';
+import { isAuditionShortcut } from '../constants/keyboardShortcuts';
 import { useAuditionPreferences } from '../hooks/useAuditionPreferences';
 import type { PlaybackTuning } from '../hooks/usePlaybackTuning';
 import { getSongTimeSignatureStates } from '../lib/songEditing';
@@ -110,6 +111,31 @@ export default function ReaderAudition({ song, identity, language, chartRef, tri
     return () => chart.removeEventListener('click', pick, true);
   }, [open, chartRef, chartVisible, identity, measures, byMap]);
 
+  const readerShortcut = open && chartVisible && !hidePanel;
+  useEffect(() => {
+    if (!readerShortcut) return;
+
+    const handleAuditionShortcut = (event: KeyboardEvent) => {
+      if (!isAuditionShortcut(event)) return;
+      const target = event.target;
+      if (!(target instanceof HTMLElement) || target.isContentEditable
+        || target.closest('input, textarea, select, [role="textbox"], [role="slider"], [role="menu"], [inert]')) return;
+      if (document.querySelector('dialog[open], [aria-modal="true"]:not([inert]):not([aria-hidden="true"]), [data-performance-overlay]')) return;
+
+      const panel = panelRef.current;
+      if (!panel || panel.closest('[inert]')) return;
+      if (target !== document.body && !panel.contains(target) && !chartRef.current?.contains(target)) return;
+
+      const playButton = panel.querySelector<HTMLButtonElement>('[data-audition-button]');
+      if (!playButton) return;
+      event.preventDefault();
+      if (!event.repeat) playButton.click();
+    };
+
+    window.addEventListener('keydown', handleAuditionShortcut);
+    return () => window.removeEventListener('keydown', handleAuditionShortcut);
+  }, [chartRef, readerShortcut]);
+
   if (!measure) return null;
   const position = positions[selection.position] ?? positions[0];
   const sectionName = (index: number) => measures[index].sectionTitle.trim()
@@ -139,7 +165,7 @@ export default function ReaderAudition({ song, identity, language, chartRef, tri
           <ChordAuditionControl song={song} identity={identity} language={language} selectionLabel=""
             target={{ sectionId: measure.sectionId, sectionOccurrence: measure.sectionOccurrence, barId: measure.barId,
               slotIndex: position?.beat ?? 0, offset: position?.offset, orderedIndex: position?.orderedIndex }}
-            {...preferences} playbackTuning={playbackTuning} settingsHidden={hidePanel}
+            {...preferences} playbackTuning={playbackTuning} settingsHidden={hidePanel} readerShortcut={readerShortcut}
             onPlaybackChange={onPlaybackChange} feedbackHost={feedbackHost}/>
           {byMap ? <div ref={setFeedbackHost} /> : <button type="button" className="reader-start" aria-expanded={choosingStart} aria-controls={pickerId}
             aria-label={`${changeStart} · ${location}`} title={zh ? `更換起點（也可點譜） · ${location}` : `Change start or tap the score · ${location}`} onClick={() => setChoosingStart(value => !value)}>

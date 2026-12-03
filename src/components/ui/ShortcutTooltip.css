@@ -21,6 +21,11 @@
 
 .shortcut-tooltip-keys { display: flex; flex-wrap: wrap; gap: 3px 7px; }
 .shortcut-tooltip-combo { display: inline-flex; align-items: center; gap: 2px; }
+.shortcut-tooltip-description {
+  flex-basis: 100%;
+  color: var(--color-text-muted);
+  font-weight: 500;
+}
 .shortcut-tooltip kbd {
   display: inline-grid;
   min-width: 18px;

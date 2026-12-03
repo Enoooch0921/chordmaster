@@ -2,6 +2,7 @@ import React, { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Play, Square } from 'lucide-react';
 import type { AppLanguage, Song } from '../../types';
+import { AUDITION_SHORTCUT } from '../../constants/keyboardShortcuts';
 import { AuditionPiano } from '../../lib/auditionPiano';
 import { buildChordAudition, type AuditionPlan, type AuditionScope, type AuditionTarget } from '../../lib/chordAudition';
 import { DEFAULT_PRACTICE_TUNING, practiceTempo } from '../../lib/practiceTuning';
@@ -20,6 +21,7 @@ interface Props {
   selectionLabel: string;
   prominent?: boolean;
   editorShortcut?: boolean;
+  readerShortcut?: boolean;
   playbackTuning?: PlaybackTuning;
   settingsHidden?: boolean;
   feedbackHost: HTMLElement | null;
@@ -46,8 +48,9 @@ export function issueText(issue: AuditionPlan['issue'], zh: boolean) {
   }
 }
 
-export default function ChordAuditionControl({ language, song, target, identity, scope, setScope, selectionLabel, prominent = false, editorShortcut = false, playbackTuning, settingsHidden, feedbackHost, visualDelayMs, setVisualDelayMs, metronome, setMetronome, melody, setMelody, onPlaybackChange }: Props) {
+export default function ChordAuditionControl({ language, song, target, identity, scope, setScope, selectionLabel, prominent = false, editorShortcut = false, readerShortcut = false, playbackTuning, settingsHidden, feedbackHost, visualDelayMs, setVisualDelayMs, metronome, setMetronome, melody, setMelody, onPlaybackChange }: Props) {
   const zh = language === 'zh';
+  const showShortcut = editorShortcut || readerShortcut;
   const labels = zh ? { chord: '這個和弦', bar: '這個小節', section: '從這裡到段尾', song: '從這裡到曲尾', map: '按曲序播完整首', practice: '練唱模式' }
     : { chord: 'This Chord', bar: 'This Bar', section: 'To Section End', song: 'To Song End', map: 'Whole Song in Map Order', practice: 'Sing-along practice' };
   const compactLabel = (zh
@@ -195,9 +198,9 @@ export default function ChordAuditionControl({ language, song, target, identity,
   return <div className="chord-audition" data-prominent={prominent || undefined} role="group" aria-label={zh ? '和弦試聽' : 'Chord audition'}>
     <div className="chord-audition-split" data-playing={playing || undefined}>
       <button type="button" data-audition-button data-playing={playing || undefined}
-        aria-keyshortcuts={editorShortcut ? 'Alt+P' : undefined}
+        aria-keyshortcuts={showShortcut ? AUDITION_SHORTCUT : undefined}
         data-shortcut-label={editorShortcut ? (zh ? '試聽' : 'Audition') : undefined}
-        title={editorShortcut ? undefined : actionLabel}
+        title={showShortcut ? undefined : actionLabel}
         aria-label={actionLabel}
         onMouseDown={event => { if (editorShortcut) event.preventDefault(); }} onClick={event => {
           if (event.detail > 0) {
