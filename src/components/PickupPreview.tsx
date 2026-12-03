@@ -82,7 +82,8 @@ export default function PickupPreview({ pickup, readerAudition, meter, language,
       {/* The pickup gutter and the wider first bar each draw their half of a continuing arc. */}
       <JianpuVoiceStack voices={voices} primaryLabel={zh ? '主聲部' : 'Main'} showPrimary={hasPrimary || Boolean(jianpuCursor && !jianpuCursor.voiceId)}
         activeVoiceId={jianpuCursor?.voiceId}
-        notation={convert(display.riff)} timeSignature={display.timeSignature} literalDurations compact scale={scale}
+        notation={convert(display.riff)} timeSignature={display.timeSignature} pickupParentTimeSignature={nextTimeSignature ?? meter}
+        literalDurations compact scale={scale}
         gridSlotCount={beatUnits}
         activeInsertPosition={jianpuCursor && jianpuCursor.noteIndex == null ? {
           tokenIndex: jianpuCursor.beatIndex, slotIndex: jianpuCursor.unitIndex, slotCount: beatUnits,

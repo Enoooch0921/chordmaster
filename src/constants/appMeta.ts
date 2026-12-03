@@ -95,6 +95,12 @@ const localizedMeta: Record<AppLanguage, {
       {
         version: APP_VERSION,
         date: '2026-12-03',
+        title: 'Pickup beams and shared credits',
+        bullets: ['Pickup underlines follow the beats leading into the first full measure. Names shared by version and multi-person translation credits appear once.']
+      },
+      {
+        version: '0.12.96',
+        date: '2026-12-03',
         title: 'Display matching song credits once',
         bullets: ['Matching version and translation credits appear once in the song library, setlist summaries, and lyrics sheets.']
       },
@@ -1633,6 +1639,12 @@ const localizedMeta: Record<AppLanguage, {
     changelogEntries: [
       {
         version: APP_VERSION,
+        date: '2026-12-03',
+        title: '弱起簡譜與多人署名',
+        bullets: ['弱起簡譜的底線依正式小節的拍號分組。版本與多人翻譯署名中的同一個名字只顯示一次。']
+      },
+      {
+        version: '0.12.96',
         date: '2026-12-03',
         title: '同名歌曲署名只顯示一次',
         bullets: ['版本和翻譯的署名相同時，曲庫、歌單摘要及歌詞頁只顯示一次。']

@@ -5449,6 +5449,7 @@ const SongEditor: React.FC<Props> = ({
   });
   const pickupBar = getEditorBar(PICKUP_SECTION_INDEX, PICKUP_BAR_INDEX);
   const pickupTimeSignature = getPickupTimeSignature(song.pickup, song.timeSignature);
+  const pickupParentTimeSignature = getBarTimeSignature(song.sections[0]?.bars[0]);
   const pickupDurationOptions = [1, 2, 3, 4, 6, 8, 10, 12, 14]
     .filter(units => units < parseTimeSignature(song.timeSignature).barUnits)
     .map(units => ({ units, meter: pickupTimeSignatureForUnits(units) }));
@@ -6784,6 +6785,7 @@ const SongEditor: React.FC<Props> = ({
                             tokens={toDisplayBeatTokens(beatTokens, sIdx, bIdx)}
                             renderMode="editor"
                             timeSignature={pickupTimeSignature}
+                            pickupParentTimeSignature={pickupParentTimeSignature}
                             literalDurations={Boolean(song.pickup?.timeSignature)}
                             activeTokenIndex={activeInsertBeatIndex}
                             activeInsertPosition={activeInsertPosition}
@@ -6810,7 +6812,8 @@ const SongEditor: React.FC<Props> = ({
                   );
                 })()}
 
-                <JianpuVoicesEditor voices={pickupBar.riffVoices} timeSignature={pickupTimeSignature} literalDurations={Boolean(song.pickup?.timeSignature)}
+                <JianpuVoicesEditor voices={pickupBar.riffVoices} timeSignature={pickupTimeSignature} pickupParentTimeSignature={pickupParentTimeSignature}
+                  literalDurations={Boolean(song.pickup?.timeSignature)}
                   language={language} onChange={riffVoices => updateBar(PICKUP_SECTION_INDEX, PICKUP_BAR_INDEX, { riffVoices })} />
 
                 <div>

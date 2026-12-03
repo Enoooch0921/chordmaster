@@ -70,6 +70,30 @@ describe('pickup workflow', () => {
     expect(onElementClick.mock.calls.at(-1)?.slice(0, 3)).toEqual([0, -1, 'riff']);
   });
 
+  it('joins only the last two eighths in a three-eighth pickup into 4/4', () => {
+    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(103);
+    onTestFinished(() => width.mockRestore());
+    const { container } = render(<ChordSheet song={{ ...song, pickup: {
+      timeSignature: '3/8', riff: '5,_ | 1_ | 7,_', riffVoices: [{ id: 'low', label: '低聲部', riff: '3,_ | 5,_ | 4,_' }]
+    } }} language="zh" currentKey="C" />);
+    const pickup = container.querySelector('[data-preview-pickup]')!;
+    expect(pickup).toHaveAttribute('data-pickup-duration-units', '6');
+
+    for (const voice of pickup.querySelectorAll('[data-jianpu-voice]')) {
+      const notes = [...voice.querySelectorAll<HTMLElement>('[data-jianpu-onset]')];
+      const underlines = [...voice.querySelectorAll<HTMLElement>('[data-jianpu-underline="1"]')];
+      const notesUnderEachLine = underlines.map(line => {
+        const start = parseFloat(line.style.left);
+        const end = start + parseFloat(line.style.width);
+        return notes.filter(note => {
+          const center = parseFloat(note.style.left);
+          return center >= start && center <= end;
+        }).map(note => Number(note.dataset.jianpuOnset));
+      });
+      expect(notesUnderEachLine).toEqual([[0], [1, 2]]);
+    }
+  });
+
   it.each([
     ['slur', '(', ')'],
     ['phrase', '[', ']']

@@ -52,6 +52,7 @@ export default function JianpuVoiceStack({ voices, primaryLabel, showPrimary, ac
       onTokenClick={onVoiceTokenClick ? (beat, unit, event) => onVoiceTokenClick(voice.id, beat, unit, event) : undefined}
       onNoteClick={onVoiceNoteClick ? (beat, note, event) => onVoiceNoteClick(voice.id, beat, note, event) : undefined}
       timeSignature={primary.timeSignature}
+      pickupParentTimeSignature={primary.pickupParentTimeSignature}
       literalDurations={primary.literalDurations}
       gridSlotCount={primary.gridSlotCount}
       compact={primary.compact}

@@ -17,6 +17,8 @@ it('lists each visible credit once even when it is stored in several roles', () 
   expect(container.querySelector('[title="讚美之泉 ｜ 作曲者"]')).toBeInTheDocument();
   rerender(<ChordSheet song={{ ...song, composer: '讚美之泉' }} currentKey="C" language="zh" />);
   expect(container.querySelector('[title="讚美之泉"]')).toHaveTextContent('讚美之泉');
+  rerender(<ChordSheet song={{ ...song, composer: undefined, translator: '讚美之泉、Rachel Yang' }} currentKey="C" language="zh" />);
+  expect(container.querySelector('[title="讚美之泉 ｜ Rachel Yang"]')).toBeInTheDocument();
 });
 
 it.each(['default', 'preview-header'] as const)('saves visibility through the %s song-info entry and restores the arrangement', variant => {

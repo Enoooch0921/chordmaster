@@ -156,11 +156,13 @@ it('shows identical version and translation names once in team library rows and 
   state.role = 'viewer';
   fixture.songs[0] = { ...fixture.songs[0], lyricist: '讚美之泉', composer: '作者甲', translator: ' 讚美之泉 ' };
   fixture.songs[1] = { ...fixture.songs[1], lyricist: '讚美之泉', translator: '譯者乙' };
+  fixture.songs[2] = { ...fixture.songs[2], lyricist: '讚美之泉', translator: '讚美之泉、Rachel Yang' };
   await mount();
 
   expect(row('first').querySelector('.song-library-credit-slot')).toHaveTextContent(/^讚美之泉 \/ 作者甲$/);
   expect(row('first').querySelector('.song-library-meta')?.getAttribute('title')?.match(/讚美之泉/g)).toHaveLength(1);
   expect(row('second').querySelector('.song-library-credit-slot')).toHaveTextContent(/^讚美之泉 · 譯者乙$/);
+  expect(row('third').querySelector('.song-library-credit-slot')).toHaveTextContent(/^讚美之泉 · Rachel Yang$/);
   expect(state.saveSong).not.toHaveBeenCalled();
 });
 

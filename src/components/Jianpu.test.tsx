@@ -3,6 +3,17 @@ import { describe, expect, it, vi } from 'vitest';
 import Jianpu from './Jianpu';
 
 describe('Jianpu', () => {
+  it.each([
+    ['3_ | 4_', '2/8', '4/4', 1],
+    ["3'_ |  | 4'_", '3/8', '4/4', 2],
+    ['3_ | 0_', '2/8', '4/4', 2],
+    ['1_ | 2_ | 3_', '3/8', '6/8', 1],
+    ['1_ | 2_ | 3_', '3/8', undefined, 3]
+  ] as const)('respects the parent beat, gaps and rests when grouping %s in a %s measure', (notation, timeSignature, pickupParentTimeSignature, count) => {
+    const { container } = render(<Jianpu notation={notation} timeSignature={timeSignature} pickupParentTimeSignature={pickupParentTimeSignature} literalDurations />);
+    expect(container.querySelectorAll('[data-jianpu-underline="1"]')).toHaveLength(count);
+  });
+
   it('anchors a compound-beat insertion cursor to the printed sustain', () => {
     const { container, rerender } = render(<Jianpu notation="1_ -_ 2_ | 3" timeSignature="6/8"
       compact literalDurations activeInsertPosition={{ tokenIndex: 0, slotIndex: 2, slotCount: 6 }} />);

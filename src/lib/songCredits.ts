@@ -8,12 +8,25 @@ const getVersionNames = (song: VersionCredits) => (
 
 export const getSongVersionText = (song: VersionCredits) => getVersionNames(song).join(' / ');
 
+const creditListSeparator = /(\s*[、，；;]\s*|\s+\/\s+)/u;
+
+function getUniqueCreditText(credit: string | undefined, shownNames: Set<string>) {
+  const parts = (credit?.trim() ?? '').split(creditListSeparator);
+  let text = '';
+  for (let index = 0; index < parts.length; index += 2) {
+    const name = parts[index].trim();
+    if (!name || shownNames.has(name)) continue;
+    shownNames.add(name);
+    text = text ? text + parts[index - 1] + name : name;
+  }
+  return text;
+}
+
 export function getSongDisplayCredits(song: VersionCredits & Pick<Song, 'translator'>) {
-  const names = getVersionNames(song);
-  const version = names.join(' / ');
-  const translator = song.translator?.trim();
-  const hasDistinctTranslator = translator && translator !== version && !names.includes(translator);
-  return { version, translator: hasDistinctTranslator ? translator : undefined };
+  const shownNames = new Set<string>();
+  const versionGroups = getVersionNames(song).map(credit => getUniqueCreditText(credit, shownNames)).filter(Boolean);
+  const translator = getUniqueCreditText(song.translator, shownNames) || undefined;
+  return { version: versionGroups.join(' / '), versionGroups, translator };
 }
 
 /** The combined input is a view of legacy credit fields, not a reason to migrate them. */

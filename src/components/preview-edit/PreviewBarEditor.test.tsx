@@ -1750,7 +1750,7 @@ describe('PreviewBarEditor', () => {
     expect(timePicker).toHaveAttribute('data-picker-placement', 'dock');
     expect(timePicker?.querySelector('[data-picker-layout="time-grid"]')).toBeInTheDocument();
     expect(timePicker?.closest('[data-phone-note-dock]')).toBeInTheDocument();
-    expect(within(timePicker as HTMLElement).getByRole('button', { name: '關閉工具' })).toBeVisible();
+    await waitFor(() => expect(within(timePicker as HTMLElement).getByRole('button', { name: '關閉工具' })).toBeVisible());
     expect(timePicker?.querySelectorAll('[data-time-signature-glyph]')).toHaveLength(14);
     expect(screen.getByRole('button', { name: '9/8' })).toBeInTheDocument();
     expect(document.querySelector('[data-keyboard-view="main"]')).toBeInTheDocument();

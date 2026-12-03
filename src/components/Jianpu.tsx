@@ -12,6 +12,7 @@ interface JianpuProps {
   className?: string;
   renderMode?: 'preview' | 'editor';
   timeSignature?: string;
+  pickupParentTimeSignature?: string;
   literalDurations?: boolean; // Pickup notes retain their value across changes in beat grouping.
   previousNotationForCrossBar?: string;
   nextNotationForCrossBar?: string;
@@ -44,11 +45,11 @@ interface LayoutNote extends JianpuNoteRange {
 
 interface UnderlineSegment {
   key: string;
-  tokenIndex: number;
+  startTokenIndex: number;
+  endTokenIndex: number;
   level: 1 | 2;
   leftUnits: number;
   rightUnits: number;
-  noteCount: number;
 }
 
 interface TripletSegment {
@@ -137,6 +138,7 @@ const Jianpu: React.FC<JianpuProps> = ({
   className = '',
   renderMode = 'preview',
   timeSignature = '4/4',
+  pickupParentTimeSignature,
   literalDurations = false,
   previousNotationForCrossBar,
   nextNotationForCrossBar,
@@ -154,7 +156,10 @@ const Jianpu: React.FC<JianpuProps> = ({
   onNoteClick,
   showPlaceholders = false
 }) => {
-  const { beats, beatUnits: tokenCapacityUnits } = React.useMemo(() => parseTimeSignature(timeSignature), [timeSignature]);
+  const { beats, beatUnits: tokenCapacityUnits, barUnits } = React.useMemo(() => parseTimeSignature(timeSignature), [timeSignature]);
+  const pickupBeatUnits = pickupParentTimeSignature ? parseTimeSignature(pickupParentTimeSignature).beatUnits : 0;
+  // The pickup leads into the first downbeat, so its grouping starts partway through a beat when needed.
+  const pickupOffset = pickupBeatUnits ? (pickupBeatUnits - (barUnits % pickupBeatUnits)) % pickupBeatUnits : 0;
   const hasPreviewCursor = renderMode !== 'editor' && Boolean(activeNote || activeInsertPosition);
   const tokenList = React.useMemo(() => {
     const result = getTokenList(notation, tokens);
@@ -353,65 +358,6 @@ const Jianpu: React.FC<JianpuProps> = ({
       ), 0);
       carryUnits = useCarryLayout ? Math.max(0, carryInUnits + tokenTotalUnits - tokenCapacityUnits) : 0;
 
-	      if (tokenNotes.length > 0) {
-        for (let level = 1 as const; level <= 2; level += 1) {
-          let groupStart: Pick<LayoutNote, 'underlineLeftUnits' | 'underlineRightUnits' | 'start' | 'duration'> | null = null;
-          let previousItem: Pick<LayoutNote, 'underlineLeftUnits' | 'underlineRightUnits' | 'start' | 'duration'> | null = null;
-          let previousUnitEnd: number | null = null;
-
-          tokenNotes.forEach((note, noteIndex) => {
-            const qualifies = getDurationLevel(note) >= level;
-
-            if (!qualifies) {
-              if (groupStart && previousItem) {
-                underlines.push({
-                  key: `${tokenIndex}-${level}-${groupStart.start}-${previousItem.start}`,
-                  tokenIndex,
-                  level,
-                  leftUnits: groupStart.underlineLeftUnits,
-                  rightUnits: previousItem.underlineRightUnits,
-                  noteCount: 1
-                });
-              }
-              groupStart = null;
-              previousItem = null;
-              previousUnitEnd = null;
-              return;
-            }
-
-            const isContiguous = previousUnitEnd !== null && note.unitStart === previousUnitEnd;
-            if (!groupStart || !isContiguous) {
-              if (groupStart && previousItem) {
-                underlines.push({
-                  key: `${tokenIndex}-${level}-${groupStart.start}-${previousItem.start}`,
-                  tokenIndex,
-                  level,
-                  leftUnits: groupStart.underlineLeftUnits,
-                  rightUnits: previousItem.underlineRightUnits,
-                  noteCount: 1
-                });
-              }
-              groupStart = note;
-            }
-
-            previousItem = note;
-            previousUnitEnd = note.unitEnd;
-
-            if (noteIndex === tokenNotes.length - 1 && groupStart && previousItem) {
-              underlines.push({
-                key: `${tokenIndex}-${level}-${groupStart.start}-${previousItem.start}`,
-                tokenIndex,
-                level,
-                leftUnits: groupStart.underlineLeftUnits,
-                rightUnits: previousItem.underlineRightUnits,
-                noteCount: 1
-              });
-            }
-          });
-	        }
-
-	      }
-
       tokenNotes.forEach((note) => {
         const timingOffset = tokenIndex * tokenCapacityUnits + timingCarryUnits - carryInUnits;
         timedNotes.push({ note, startUnits: timingOffset + note.unitStart, endUnits: timingOffset + note.unitEnd });
@@ -419,6 +365,47 @@ const Jianpu: React.FC<JianpuProps> = ({
       timingCarryUnits = Math.max(0, timingCarryUnits + tokenTotalUnits - tokenCapacityUnits);
       notes.push(...tokenNotes);
     });
+
+    for (const level of [1, 2] as const) {
+      let first: LayoutNote | undefined;
+      let previous: typeof timedNotes[number] | undefined;
+      const flushUnderline = () => {
+        if (!first || !previous) return;
+        const last = previous.note;
+        underlines.push({
+          key: `${first.tokenIndex}-${first.start}-${level}-${last.tokenIndex}-${last.start}`,
+          startTokenIndex: first.tokenIndex,
+          endTokenIndex: last.tokenIndex,
+          level,
+          leftUnits: first.underlineLeftUnits,
+          rightUnits: last.underlineRightUnits
+        });
+        first = undefined;
+        previous = undefined;
+      };
+
+      for (const item of timedNotes) {
+        const { note } = item;
+        if (getDurationLevel(note) < level) {
+          flushUnderline();
+          continue;
+        }
+        const pickupBeatEnd = previous && pickupBeatUnits
+          ? Math.ceil((previous.startUnits + pickupOffset + JIANPU_LAYOUT_EPSILON) / pickupBeatUnits) * pickupBeatUnits - pickupOffset
+          : 0;
+        const connectsToPrevious = previous && (pickupBeatUnits
+          ? Math.abs(item.startUnits - previous.endUnits) < JIANPU_LAYOUT_EPSILON
+            && note.pitch !== '0' && previous.note.pitch !== '0'
+            && item.endUnits <= pickupBeatEnd + JIANPU_LAYOUT_EPSILON
+          : note.tokenIndex === previous.note.tokenIndex && note.unitStart === previous.note.unitEnd);
+        if (!connectsToPrevious) {
+          flushUnderline();
+          first = note;
+        }
+        previous = item;
+      }
+      flushUnderline();
+    }
 
     // Triplets can span beat tokens. Group by musical time even in the editor,
     // whose visual positions intentionally remain within the input grid.
@@ -462,7 +449,7 @@ const Jianpu: React.FC<JianpuProps> = ({
 	      tripletSegments: triplets,
 	      slurSegments: slurs
 	    };
-  }, [literalDurations, hasIncomingCrossBarSlur, metrics.noteHalfWidthUnits, metrics.tokenPaddingUnits, phraseIncomingCount, renderMode, tokenList, tokenCapacityUnits]);
+  }, [pickupBeatUnits, pickupOffset, literalDurations, hasIncomingCrossBarSlur, metrics.noteHalfWidthUnits, metrics.tokenPaddingUnits, phraseIncomingCount, renderMode, tokenList, tokenCapacityUnits]);
 
   const tokenCount = Math.max(1, tokenList.length);
   const totalWidthUnits = tokenCount * TOKEN_WIDTH_UNITS;
@@ -782,13 +769,13 @@ const Jianpu: React.FC<JianpuProps> = ({
           const underlineHeight = compact
             ? Math.max(1, Math.round(metrics.underlineStroke))
             : metrics.underlineStroke;
-          const leftLocalUnits = leftUnits - (segment.tokenIndex * TOKEN_WIDTH_UNITS);
-          const rightLocalUnits = rightUnits - (segment.tokenIndex * TOKEN_WIDTH_UNITS);
+          const leftLocalUnits = leftUnits - (segment.startTokenIndex * TOKEN_WIDTH_UNITS);
+          const rightLocalUnits = rightUnits - (segment.endTokenIndex * TOKEN_WIDTH_UNITS);
           const snappedLeftPx = useSnappedPixelCenter && containerWidth !== null
-            ? getTokenAlignedPx(segment.tokenIndex, leftLocalUnits)
+            ? getTokenAlignedPx(segment.startTokenIndex, leftLocalUnits)
             : null;
           const snappedRightPx = useSnappedPixelCenter && containerWidth !== null
-            ? getTokenAlignedPx(segment.tokenIndex, rightLocalUnits)
+            ? getTokenAlignedPx(segment.endTokenIndex, rightLocalUnits)
             : null;
 
           return (

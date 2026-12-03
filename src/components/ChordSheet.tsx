@@ -4,6 +4,7 @@ import ChartSongMap, { type SongMapEditorOptions } from './ChartSongMap';
 import { getSongMap, shouldShowSongMap } from '../lib/songMap';
 import { projectNotationVoice } from '../lib/notationVoiceEditing';
 import PickupPreview from './PickupPreview';
+import { getSongDisplayCredits } from '../lib/songCredits';
 import { getPickupDisplay, PICKUP_EDITOR_SECTION_ID } from '../utils/pickupUtils';
 import { getSongTempoStates, hasTempoEvent } from '../utils/tempoEvents';
 import { practiceKey, practiceTempo, type PracticeTuning } from '../lib/practiceTuning';
@@ -2250,11 +2251,9 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
   // Ensure at least one page
   if (pages.length === 0) pages.push([]);
 
-  const lyricist = song.lyricist?.trim();
-  const composer = song.composer?.trim();
-  const translator = song.translator?.trim();
+  const { versionGroups, translator } = getSongDisplayCredits(song);
   const isShuffle = song.shuffle ?? song.groove?.trim().toLowerCase() === 'shuffle';
-  const creditLine = Array.from(new Set([lyricist, composer, translator].filter(Boolean))).join(' ｜ ');
+  const creditLine = [...versionGroups, translator].filter(Boolean).join(' ｜ ');
   const hasCredits = Boolean(creditLine);
 
   // The preview scales and centers this paper. Layout projection or CSS
