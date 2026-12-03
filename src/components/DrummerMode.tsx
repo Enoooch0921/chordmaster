@@ -358,15 +358,17 @@ export default function DrummerMode({ id, name, entries, initialId, userId, lang
   // native loop. A removed playing entry survives only until playback stops.
   const active = liveActive ?? (busy && playbackEntry?.id === activeId ? playbackEntry : undefined);
   const timingSong = busy && playbackEntry?.id === activeId ? playbackEntry.song : active?.song;
-  const bpm = tempos[activeId] ?? (isPlayableTempo(timingSong?.tempo) ? timingSong.tempo : undefined);
+  const tempoOverride = tempos[activeId];
+  const bpm = tempoOverride ?? (isPlayableTempo(timingSong?.tempo) ? timingSong.tempo : undefined);
   const storedBpm = liveActive?.savedTempo === undefined ? liveActive?.song.tempo : liveActive.savedTempo ?? undefined;
   const entrySaveResult = tempoSave.results[activeId];
   const currentSaveResult = entrySaveResult?.tempo === bpm ? entrySaveResult : undefined;
   const savingActiveTempo = tempoSave.pendingEntryId === activeId;
   const savedActiveTempo = currentSaveResult?.status === 'saved' && (bpm === storedBpm || bpm === liveActive?.song.tempo);
   const tempoSaveError = !savingActiveTempo && currentSaveResult?.status === 'error' ? currentSaveResult.message : null;
-  const canSaveTempo = Boolean(onSaveTempo && liveActive && isPlayableTempo(bpm) && !tempoSave.pendingEntryId && !savedActiveTempo
-    && (bpm !== storedBpm || currentSaveResult?.status === 'error'));
+  const hasUnsavedTempo = Boolean(liveActive && isPlayableTempo(tempoOverride) && !savedActiveTempo
+    && (tempoOverride !== storedBpm || tempoSaveError));
+  const canSaveTempo = Boolean(onSaveTempo && hasUnsavedTempo && !tempoSave.pendingEntryId);
   const saveCurrentTempo = async () => {
     if (!onSaveTempo || !canSaveTempo || bpm === undefined || tempoSaveInFlight.current || activeIdRef.current !== activeId) return;
     const entryId = activeId;
@@ -512,8 +514,9 @@ export default function DrummerMode({ id, name, entries, initialId, userId, lang
 
   const setTempo = (value: number) => {
     if (!isPlayableTempo(value)) return;
-    setTempos(current => ({ ...current, [activeId]: Math.round(value * 100) / 100 }));
-    setDraft(String(Math.round(value * 100) / 100)); setInvalidTempo(false);
+    const next = Math.round(value * 100) / 100;
+    setTempos(current => next === (current[activeId] ?? bpm) ? current : { ...current, [activeId]: next });
+    setDraft(String(next)); setInvalidTempo(false);
   };
   const commitTempo = () => {
     if (stageActive.current) return;
@@ -725,9 +728,10 @@ export default function DrummerMode({ id, name, entries, initialId, userId, lang
               label={t('減少 1 BPM', 'Decrease 1 BPM')} hint={t('點一下減少 1 BPM，長按往下跳到整十 BPM', 'Tap to decrease by 1 BPM. Hold for successive lower multiples of ten.')} onStep={adjustTempo}/>
             <DrummerTempoReadout key={`${activeId}-${stage}-readout`} bpm={bpm} original={isPlayableTempo(active.song.tempo) ? active.song.tempo : undefined}
               zh={zh} beatUnit={beatUnit} onChange={setTempo}
-              saveAction={onSaveTempo ? {
+              savedBpm={savedActiveTempo ? bpm : undefined}
+              saveAction={onSaveTempo && (hasUnsavedTempo || savingActiveTempo) ? {
                 disabled: !canSaveTempo,
-                state: savingActiveTempo ? 'saving' : tempoSaveError ? 'error' : savedActiveTempo ? 'saved' : 'idle',
+                state: savingActiveTempo ? 'saving' : tempoSaveError ? 'error' : 'idle',
                 onSave: saveCurrentTempo,
               } : undefined}/>
             <DrummerTempoStep key={`${activeId}-${stage}-tempoUp`} direction={1} disabled={bpm === undefined || bpm >= 400}

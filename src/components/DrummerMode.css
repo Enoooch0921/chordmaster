@@ -761,7 +761,10 @@ html:has(.drummer-mode[data-stage="true"]) { overscroll-behavior-x: none; }
 .drummer-mode .drummer-save-tempo {
   flex: 0 1 98px; min-width: 44px; padding: 4px 6px; gap: 4px; border: 1px solid var(--color-border);
   background: var(--color-surface-muted); color: var(--color-indigo-700);
-  font-size: 12px; font-weight: 650; line-height: 1.15; transition: transform 100ms ease-out;
+  font-size: 12px; font-weight: 650; line-height: 1.15; transition: opacity 100ms ease-out, transform 100ms ease-out;
+}
+@starting-style {
+  .drummer-mode .drummer-save-tempo { opacity: 0; }
 }
 .dark .drummer-mode .drummer-save-tempo { color: var(--color-indigo-300); }
 .drummer-save-tempo svg { flex-shrink: 0; }

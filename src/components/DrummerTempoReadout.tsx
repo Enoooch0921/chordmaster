@@ -1,5 +1,5 @@
-import { useEffect, useRef, type CSSProperties, type PointerEvent } from 'react';
-import { Check, RotateCcw, Save } from 'lucide-react';
+import { useCallback, useEffect, useRef, type CSSProperties, type PointerEvent } from 'react';
+import { RotateCcw, Save } from 'lucide-react';
 
 interface Props {
   bpm?: number;
@@ -7,10 +7,24 @@ interface Props {
   zh: boolean;
   beatUnit: string;
   onChange: (value: number) => void;
-  saveAction?: { disabled: boolean; state: 'idle' | 'saving' | 'saved' | 'error'; onSave: () => void };
+  savedBpm?: number;
+  saveAction?: { disabled: boolean; state: 'idle' | 'saving' | 'error'; onSave: () => void };
 }
 
-export default function DrummerTempoReadout({ bpm, original, zh, beatUnit, onChange, saveAction }: Props) {
+export default function DrummerTempoReadout({ bpm, original, zh, beatUnit, onChange, saveAction, savedBpm }: Props) {
+  const tempoControl = useRef<HTMLDivElement>(null);
+  const attachSaveButton = useCallback((button: HTMLButtonElement | null) => {
+    if (!button) return;
+    return () => {
+      if (document.activeElement !== button) return;
+      const control = tempoControl.current;
+      queueMicrotask(() => {
+        if (control?.isConnected && control.tabIndex >= 0 && document.activeElement === document.body) {
+          control.focus({ preventScroll: true });
+        }
+      });
+    };
+  }, []);
   const drag = useRef<{ id: number; x: number; y: number; start: number; last: number; horizontal: boolean } | null>(null);
   const cancel = () => { drag.current = null; };
   useEffect(() => {
@@ -41,11 +55,10 @@ export default function DrummerTempoReadout({ bpm, original, zh, beatUnit, onCha
   const saveLabel = {
     idle: zh ? '儲存速度' : 'Save Tempo',
     saving: zh ? '儲存中…' : 'Saving…',
-    saved: zh ? '已儲存' : 'Saved',
     error: zh ? '重試儲存' : 'Retry Save',
   };
   return <div className="drummer-tempo-readout">
-    <div className="drummer-tempo-drag" role={bpm === undefined ? 'status' : 'slider'} tabIndex={bpm === undefined ? undefined : 0}
+    <div ref={tempoControl} className="drummer-tempo-drag" role={bpm === undefined ? 'status' : 'slider'} tabIndex={bpm === undefined ? undefined : 0}
       aria-label={zh ? '節拍器速度 BPM' : 'Metronome tempo BPM'} aria-describedby="drummer-beat-unit" aria-description={hint} title={hint}
       aria-valuemin={bpm === undefined ? undefined : 20} aria-valuemax={bpm === undefined ? undefined : 400}
       aria-valuenow={bpm} aria-valuetext={bpm === undefined ? undefined : `${bpm} BPM`}
@@ -77,20 +90,24 @@ export default function DrummerTempoReadout({ bpm, original, zh, beatUnit, onCha
     <div className="drummer-tempo-actions" data-save-available={Boolean(saveAction)}>
       <button type="button" className="drummer-original-tempo" aria-label={zh ? '還原速度' : 'Reset tempo'}
         title={original === undefined ? (zh ? '歌曲未設定原速' : 'No original tempo') : (zh ? `還原到 ${original} BPM` : `Restore ${original} BPM`)}
-        disabled={original === undefined || bpm === original} onClick={() => { if (original !== undefined) onChange(original); }}>
+        disabled={original === undefined || bpm === original} onClick={event => {
+          if (original === undefined) return;
+          onChange(original);
+          if (event.detail === 0 && document.activeElement === event.currentTarget) tempoControl.current?.focus({ preventScroll: true });
+        }}>
         <RotateCcw size={15} aria-hidden="true"/><span className="drummer-original-tempo-label">{zh ? '原速' : 'Reset'}{original !== undefined && ` ${original}`}</span>
       </button>
-      {saveAction && <button type="button" className="drummer-save-tempo" data-drummer-save-tempo data-save-state={saveAction.state}
+      {saveAction && <button ref={attachSaveButton} type="button" className="drummer-save-tempo" data-drummer-save-tempo data-save-state={saveAction.state}
         aria-disabled={saveAction.disabled} aria-busy={saveAction.state === 'saving' || undefined}
         title={saveAction.state === 'idle' ? (zh ? '將目前 BPM 存到這份歌單的樂譜' : 'Save the current BPM to the chart in this setlist') : saveLabel[saveAction.state]}
         onClick={() => { if (!saveAction.disabled) saveAction.onSave(); }}>
-        {saveAction.state === 'saved' ? <Check size={14} aria-hidden="true"/> : <Save size={14} aria-hidden="true"/>}
+        <Save size={14} aria-hidden="true"/>
         <span>{saveLabel[saveAction.state]}</span>
       </button>}
     </div>
-    {saveAction && <span className="sr-only" role="status">
-      {saveAction.state === 'saving' ? saveLabel.saving
-        : saveAction.state === 'saved' ? (zh ? `已儲存 ${bpm} BPM 到歌單樂譜` : `Saved ${bpm} BPM to the setlist chart`) : ''}
-    </span>}
+    <span className="sr-only" role="status">
+      {saveAction?.state === 'saving' ? saveLabel.saving
+        : savedBpm !== undefined ? (zh ? `已儲存 ${savedBpm} BPM 到歌單樂譜` : `Saved ${savedBpm} BPM to the setlist chart`) : ''}
+    </span>
   </div>;
 }

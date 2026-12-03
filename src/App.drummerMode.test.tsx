@@ -51,7 +51,8 @@ it('persists the drummer tempo to this setlist chart and reads it back on reopen
   fireEvent.click(within(dialog).getByRole('button', { name: '增加 1 BPM' }));
   fireEvent.click(within(dialog).getByRole('button', { name: '儲存速度' }));
 
-  await within(dialog).findByRole('button', { name: '已儲存' });
+  await within(dialog).findByText('已儲存 93 BPM 到歌單樂譜');
+  expect(within(dialog).queryByRole('button', { name: '儲存速度' })).not.toBeInTheDocument();
   expect(saveWorkspace).toHaveBeenCalled();
   const [sources, lists] = saveWorkspace.mock.lastCall!;
   expect(sources[0].tempo).toBe(60);
@@ -63,6 +64,7 @@ it('persists the drummer tempo to this setlist chart and reads it back on reopen
   fireEvent.click(trigger);
   const reopened = await screen.findByRole('dialog', { name: '鼓手模式' });
   expect(within(reopened).getByRole('slider', { name: '節拍器速度 BPM' })).toHaveAttribute('aria-valuenow', '93');
+  expect(within(reopened).queryByRole('button', { name: '儲存速度' })).not.toBeInTheDocument();
 }, 15000);
 it('allows a joined read-only setlist to use the metronome without edit permissions', async () => {
   const setlist = fixture.setlists[0];

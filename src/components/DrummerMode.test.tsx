@@ -38,7 +38,7 @@ describe('drummer session controls', () => {
     const onClose = vi.fn();
     const view = (entries = session.entries) => <DrummerMode {...session} entries={entries} language="zh" onClose={onClose} onSaveTempo={onSaveTempo}/>;
     const mounted = render(view());
-    expect(screen.getByRole('button', { name: '儲存速度' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.queryByRole('button', { name: '儲存速度' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '播放' }));
     audio.playing = true;
     mounted.rerender(view());
@@ -55,13 +55,49 @@ describe('drummer session controls', () => {
     mounted.rerender(view(session.entries.map(entry => entry.id === 'a'
       ? { ...entry, song: { ...entry.song, tempo: 73 }, savedTempo: 72 } : entry)));
     await act(async () => { finishSave(); });
-    expect(screen.getByRole('button', { name: '已儲存' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.queryByRole('button', { name: '已儲存' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '儲存速度' })).not.toBeInTheDocument();
+    await waitFor(() => expect(tempo()).toHaveFocus());
     expect(screen.getByText('已儲存 73 BPM 到歌單樂譜')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '停止' })).toBeVisible();
     expect(tempo()).toHaveAttribute('aria-valuenow', '73');
     expect(audio.start).toHaveBeenCalledOnce();
     expect(audio.stop).not.toHaveBeenCalled();
     expect(audio.update).toHaveBeenCalledTimes(savesBefore);
+  });
+
+  it('only offers to save after a BPM adjustment and hides the action on reset', async () => {
+    const user = userEvent.setup();
+    const onSaveTempo = vi.fn().mockResolvedValue(undefined);
+    render(<DrummerMode {...session} language="zh" onClose={vi.fn()} onSaveTempo={onSaveTempo}/>);
+    expect(screen.queryByRole('button', { name: '儲存速度' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '增加 1 BPM' }));
+    expect(screen.getByRole('button', { name: '儲存速度' })).toBeVisible();
+    screen.getByRole('button', { name: '還原速度' }).focus();
+    await user.keyboard('{Enter}');
+    expect(screen.queryByRole('button', { name: '儲存速度' })).not.toBeInTheDocument();
+    expect(tempo()).toHaveFocus();
+    expect(tempo()).toHaveAttribute('aria-valuenow', '72');
+    expect(onSaveTempo).not.toHaveBeenCalled();
+  });
+
+  it('keeps a new BPM eligible when an earlier BPM saves for the same song', async () => {
+    let finishSave!: () => void;
+    const onSaveTempo = vi.fn(() => new Promise<void>(resolve => { finishSave = resolve; }));
+    const view = (entries = session.entries) => <DrummerMode {...session} entries={entries} language="zh" onClose={vi.fn()} onSaveTempo={onSaveTempo}/>;
+    const mounted = render(view());
+    const increase = screen.getByRole('button', { name: '增加 1 BPM' });
+    fireEvent.click(increase);
+    fireEvent.click(screen.getByRole('button', { name: '儲存速度' }));
+    fireEvent.click(increase);
+    expect(screen.getByRole('button', { name: '儲存中…' })).toHaveAttribute('aria-disabled', 'true');
+    mounted.rerender(view(session.entries.map(entry => entry.id === 'a'
+      ? { ...entry, song: { ...entry.song, tempo: 73 }, savedTempo: 73 } : entry)));
+    await act(async () => { finishSave(); });
+    expect(tempo()).toHaveAttribute('aria-valuenow', '74');
+    fireEvent.click(screen.getByRole('button', { name: '儲存速度' }));
+    expect(onSaveTempo.mock.calls).toEqual([['a', 73], ['a', 74]]);
+    await act(async () => { finishSave(); });
   });
 
   it('keeps retry available after a failed save even when the chart already reflects the draft BPM', async () => {
@@ -77,7 +113,8 @@ describe('drummer session controls', () => {
     expect(retry).toHaveAttribute('aria-disabled', 'false');
     expect(screen.getByText('無法同步歌單。')).toBeVisible();
     fireEvent.click(retry);
-    expect(await screen.findByRole('button', { name: '已儲存' })).toBeVisible();
+    expect(await screen.findByText('已儲存 73 BPM 到歌單樂譜')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '重試儲存' })).not.toBeInTheDocument();
     expect(onSaveTempo.mock.calls).toEqual([['a', 73], ['a', 73]]);
   });
 
