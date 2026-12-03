@@ -34,17 +34,25 @@ export default function PickupPreview({ pickup, readerAudition, meter, language,
   nextRiff, nextRhythm, nextTimeSignature, notationTop, rhythmLaneHeight, leadingLabel, labelLane = 'riff', scale = 0.86, onSelect, previewIdentity = 'preview', cursor }: Props) {
   const ref = React.useRef<HTMLDivElement>(null);
   const display = pickup ? getPickupDisplay(pickup, meter) : null;
+  const showNotation = Boolean(display?.hasContent || (onSelect && active));
   const hasLeadingLabel = Boolean(leadingLabel);
   const spacingLayout = React.useMemo(() => ({ pickup, nextRiff, nextRhythm, hasLeadingLabel }), [pickup, nextRiff, nextRhythm, hasLeadingLabel]);
-  usePickupSpacing(ref, display?.durationUnits ?? 0, parseTimeSignature(nextTimeSignature ?? meter).barUnits, spacingLayout);
+  const visibleDuration = showNotation ? display?.durationUnits ?? 0 : 0;
+  usePickupSpacing(ref, visibleDuration, parseTimeSignature(nextTimeSignature ?? meter).barUnits, spacingLayout);
   const zh = language === 'zh';
   const anchor = (mode: string) => `${previewIdentity}|${PICKUP_EDITOR_SECTION_ID}|${PICKUP_EDITOR_BAR_ID}|${mode}|all`;
-  if (!pickup) return onSelect ? <button type="button" data-preview-only-control="true"
-    data-preview-edit-anchor={anchor('jianpu')}
-    className="mt-2 self-center whitespace-nowrap rounded border border-dashed border-gray-200 px-1 py-1 text-[9px] text-gray-400 hover:border-emerald-400 hover:text-emerald-700"
-    aria-label={zh ? '新增弱起拍（第 0 小節）' : 'Add pickup (bar 0)'}
-    onClick={event => onSelect(event, 'riff')}>{zh ? '＋ 弱起' : '+ Pickup'}</button> : null;
-  if (!display || !display.hasContent && !onSelect) return null;
+  if (!pickup || !display || !showNotation) {
+    if (!onSelect) return null;
+    return <button type="button" data-preview-only-control="true"
+      data-preview-edit-anchor={anchor('jianpu')}
+      className="mt-2 min-h-6 touch-manipulation self-center whitespace-nowrap rounded border border-dashed border-gray-200 px-2 py-1 text-[9px] text-slate-500 hover:border-emerald-400 hover:text-emerald-700 active:bg-emerald-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 print:hidden"
+      aria-label={pickup
+        ? (zh ? '編輯弱起拍（第 0 小節）' : 'Edit pickup (bar 0)')
+        : (zh ? '新增弱起拍（第 0 小節）' : 'Add pickup (bar 0)')}
+      onClick={event => onSelect(event, 'riff')}>
+      {pickup ? (zh ? '編輯弱起' : 'Edit Pickup') : (zh ? '＋ 弱起' : '+ Pickup')}
+    </button>;
+  }
   const convert = (riff: string) => absolute ? convertRelativeJianpuToAbsoluteNotation(riff, playKey) : riff;
   const jianpuCursor = active && cursor?.kind === 'jianpu' ? cursor : null;
   const voices = visibleJianpuVoices(display.riffVoices, jianpuCursor?.voiceId).map(voice => ({

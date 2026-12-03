@@ -70,6 +70,41 @@ describe('pickup workflow', () => {
     expect(onElementClick.mock.calls.at(-1)?.slice(0, 3)).toEqual([0, -1, 'riff']);
   });
 
+  it('shows only an edit control for a saved empty pickup until bar 0 is selected', () => {
+    const cue = '人聲弱起兩拍「耶穌祢是」';
+    const source = { ...song, pickup: { id: 'p', timeSignature: '2/4', riff: '' },
+      sections: [{ ...song.sections[0], bars: [{ ...song.sections[0].bars[0], leftText: cue }] }] };
+    const onElementClick = vi.fn();
+    const sheet = (editing: boolean, active = false) => <ChordSheet song={source} language="zh" currentKey="C"
+      previewIdentity="test" onElementClick={editing ? onElementClick : undefined} activePreviewNotationTarget={active ? {
+        sectionId: PICKUP_EDITOR_SECTION_ID, barId: PICKUP_EDITOR_BAR_ID, notationMode: 'jianpu',
+        cursor: { kind: 'jianpu', beatIndex: 0, unitIndex: 0, noteIndex: null }
+      } : undefined} />;
+    const { container, rerender } = render(sheet(true));
+    const lane = () => container.querySelector('[data-preview-pickup]');
+    const edit = () => screen.getByRole('button', { name: '編輯弱起拍（第 0 小節）' });
+    expect(lane()).toBeNull();
+    expect(screen.getByText(cue)).toBeVisible();
+    const anchor = edit().getAttribute('data-preview-edit-anchor');
+    expect(edit()).toHaveAttribute('data-preview-only-control');
+    fireEvent.click(edit());
+    expect(onElementClick.mock.lastCall?.slice(0, 3)).toEqual([0, -1, 'riff']);
+
+    rerender(sheet(true, true));
+    expect(lane()).toHaveAttribute('data-pickup-duration-units', '8');
+    expect(screen.getByRole('button', { name: '編輯弱起簡譜' })).toHaveAttribute('data-preview-edit-anchor', anchor);
+    expect(lane()?.querySelector('[data-preview-notation-cursor-caret]')).toBeInTheDocument();
+
+    rerender(sheet(true));
+    expect(edit()).toBeVisible();
+    expect(lane()).toBeNull();
+
+    rerender(sheet(false));
+    expect(lane()).toBeNull();
+    expect(screen.queryByRole('button', { name: '編輯弱起拍（第 0 小節）' })).toBeNull();
+    expect(screen.getByText(cue)).toBeVisible();
+  });
+
   it('joins only the last two eighths in a three-eighth pickup into 4/4', () => {
     const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(103);
     onTestFinished(() => width.mockRestore());

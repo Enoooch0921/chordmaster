@@ -95,6 +95,12 @@ const localizedMeta: Record<AppLanguage, {
       {
         version: APP_VERSION,
         date: '2026-12-03',
+        title: 'Hide empty pickup lanes',
+        bullets: ['An empty pickup shows a small Edit Pickup button in the preview. The notation lane appears when you edit it.']
+      },
+      {
+        version: '0.12.97',
+        date: '2026-12-03',
         title: 'Pickup beams and shared credits',
         bullets: ['Pickup underlines follow the beats leading into the first full measure. Names shared by version and multi-person translation credits appear once.']
       },
@@ -1639,6 +1645,12 @@ const localizedMeta: Record<AppLanguage, {
     changelogEntries: [
       {
         version: APP_VERSION,
+        date: '2026-12-03',
+        title: '收起空白弱起格',
+        bullets: ['空白弱起在譜面預覽只顯示「編輯弱起」。點開後才顯示輸入區。']
+      },
+      {
+        version: '0.12.97',
         date: '2026-12-03',
         title: '弱起簡譜與多人署名',
         bullets: ['弱起簡譜的底線依正式小節的拍號分組。版本與多人翻譯署名中的同一個名字只顯示一次。']
