@@ -81,11 +81,14 @@ export default function SheetReviewNote({ text, language, onRemove }: Props) {
       (next ?? cell).focus({ preventScroll: true });
     });
   }
-  const help = zh ? '右鍵或長按開啟選單，也可拖出譜面或按 Delete 刪除標註' : 'Right-click or hold for options, drag off the sheet, or press Delete';
+  const help = zh
+    ? '按 Shift+F10、按右鍵或長按開啟選單。拖出譜面可刪除標註。'
+    : 'Press Shift+F10, right-click, or hold for options. Drag off the sheet to delete the note.';
   return <>
     <button ref={trigger} type="button" data-review-note-handle data-review-note-lifted={dragging || undefined}
-      data-preview-suppress-pan="true" className="sheet-review-note" draggable={false} title={help}
-      aria-description={help} aria-keyshortcuts="Shift+F10 Delete Backspace" aria-haspopup="menu" aria-expanded={!!menu}
+      data-preview-suppress-pan="true" className="sheet-review-note" draggable={false}
+      aria-description={help} aria-keyshortcuts="Shift+F10 Delete Backspace" data-shortcut-details
+      data-shortcut-label={zh ? '刪除標註' : 'Delete note'} aria-haspopup="menu" aria-expanded={!!menu}
       onContextMenu={event => {
         event.preventDefault(); event.stopPropagation();
         if (pointer.current?.moved) return;

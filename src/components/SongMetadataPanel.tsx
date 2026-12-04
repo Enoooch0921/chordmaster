@@ -103,6 +103,7 @@ interface TapTempoButtonHandle {
 const TAP_RESET_AFTER_MS = 2500;
 const TAP_MAX_SAMPLES = 12;
 const TAP_APPLY_IDLE_MS = 1400;
+const REFERENCE_TAP_SHORTCUT = 'T';
 const REFERENCE_BPM_TAP_COMMIT_DELAY_MS = 1400;
 const REFERENCE_BPM_INPUT_COMMIT_DELAY_MS = 300;
 
@@ -248,7 +249,10 @@ const TapTempoButton = React.forwardRef<TapTempoButtonHandle, TapTempoButtonProp
       onContextMenu={event => event.preventDefault()}
       onFocus={onActivate}
       className="reference-tap inline-flex h-7 w-full min-w-[4.5rem] items-center justify-center rounded-lg border border-gray-300 bg-white px-2 text-[11px] font-bold tabular-nums text-gray-600"
-      title={language === 'zh' ? '跟著音樂按下節拍，自動套用 BPM' : 'Press with the music to apply BPM'}
+      aria-keyshortcuts={REFERENCE_TAP_SHORTCUT}
+      data-shortcut-label={language === 'zh' ? '點按測速' : 'Tap tempo'}
+      aria-description={language === 'zh' ? '先選取這個按鈕，再跟著音樂打拍，自動套用 BPM。' : 'Focus this button, then tap with the music to apply BPM.'}
+      data-shortcut-details
     >
       {displayedBpm ?? 'TAP'}
     </button>
@@ -400,7 +404,7 @@ const SongMetadataPanel: React.FC<SongMetadataPanelProps> = ({
 
     const handleReferenceTapKeyDown = (event: KeyboardEvent) => {
       if (
-        event.key.toLowerCase() !== 't'
+        event.key.toUpperCase() !== REFERENCE_TAP_SHORTCUT
         || event.repeat
         || event.metaKey
         || event.ctrlKey
@@ -426,7 +430,7 @@ const SongMetadataPanel: React.FC<SongMetadataPanelProps> = ({
     };
 
     const releaseReferenceTap = (event: KeyboardEvent) => {
-      if (event.key.toLowerCase() !== 't') return;
+      if (event.key.toUpperCase() !== REFERENCE_TAP_SHORTCUT) return;
       bandTapButtonRef.current?.release();
       vocalTapButtonRef.current?.release();
     };

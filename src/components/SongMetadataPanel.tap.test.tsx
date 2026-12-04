@@ -31,6 +31,8 @@ it('holds pointer feedback until release and clears it on cancellation, without 
 });
 it('supports the focused key and global T key without autorepeat, and releases on blur', () => {
   const tap = setup();
+  expect(tap).toHaveAttribute('aria-keyshortcuts', 'T');
+  expect(tap).not.toHaveAttribute('title');
   fireEvent.keyDown(tap, { key: 'Enter' });
   expect(tap).toHaveAttribute('data-control-pressed', 'true');
   fireEvent.keyUp(tap, { key: 'Enter' });

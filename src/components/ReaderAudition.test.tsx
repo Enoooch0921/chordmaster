@@ -70,6 +70,11 @@ it('uses Option+P to start and stop the open audition without replaying on key r
   fireEvent.keyDown(screen.getByRole('region', { name: '樂譜' }), optionP);
   expect(playback.stop).toHaveBeenCalledTimes(1);
   expect(screen.getByRole('button', { name: /試聽從這裡/ })).toBeEnabled();
+
+  const collapse = screen.getByRole('button', { name: '收起試聽面板' });
+  expect(collapse).toHaveAttribute('aria-keyshortcuts', 'Escape');
+  fireEvent.keyDown(collapse, { key: 'Escape' });
+  expect(screen.getByRole('button', { name: '試聽', expanded: false })).toHaveFocus();
 });
 
 it('leaves keyboard input alone in other fields and while the reader is covered or hidden', () => {

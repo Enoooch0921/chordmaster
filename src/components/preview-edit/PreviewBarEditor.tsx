@@ -1317,18 +1317,20 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
       }
       if (mode === 'text' || (notationMode === 'chords' && subdivisionsExpanded)) return;
       if (isChordEditing && !meta) {
-        const symbol = getChordSymbolKey(event);
+        const inChordRestPicker = getOpenSpecialPicker()?.contains(element) ?? false;
+        const plainSlash = event.key === '/' && !event.altKey && !event.shiftKey && !isTyping && inChordRestPicker;
+        const symbol = plainSlash ? 'slash' : getChordSymbolKey(event);
         const canStepRest = durationStep !== 0 && !event.altKey && (!event.shiftKey || event.key === '+')
           && !offbeatSymbolError && rejectedChord === null;
         const restIndex = canStepRest
           ? CHORD_RESTS.findIndex(([rest]) => CHORD_SYMBOL_TOKENS[rest] === storedChord.trim().toLowerCase()) : -1;
         if (symbol || restIndex !== -1) {
-          const inChordRestPicker = activePicker === 'special' && chordPickerRef.current?.contains(element);
           if (element && !chordCompositionActive.current && (element === chordCaptureRef.current
             || (!isTyping && (element === document.body || panelRef.current?.contains(element) || inChordRestPicker)))) {
             event.preventDefault();
             if (!event.repeat) {
-              if (restIndex !== -1 && durationStep) stepChordRest(restIndex, durationStep);
+              if (plainSlash && offbeatSymbolError) setMultiRestActionError(offbeatSymbolError);
+              else if (restIndex !== -1 && durationStep) stepChordRest(restIndex, durationStep);
               else if (symbol === 'fill') fillChordSymbolSlashes();
               else if (symbol === 'multi') focusMultiRestCount();
               else if (symbol) applyChordSymbol(symbol);
@@ -1791,15 +1793,18 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
       const pressed = modifiers.includes(modifier);
       const whyDisabled = chordArticulationDisabledReason(modifier);
       const canUseShortcut = !whyDisabled && movableHarmony(storedChord);
-      const hint = whyDisabled || (canUseShortcut ? description[language] : zh
-        ? `${description.zh} 有和弦時可用快捷鍵。`
-        : `${description.en} The shortcut applies to an existing chord.`);
+      const timingArrow = CHORD_TIMING_ARROW.test(modifier);
+      const shortcut = shortcuts.join(' ');
+      const requirement = timingArrow
+        ? (zh ? '先選取正拍上的和弦再使用快捷鍵。' : 'Select a chord on a beat to use this shortcut.')
+        : (zh ? `${description.zh} 有和弦時可用快捷鍵。` : `${description.en} The shortcut applies to an existing chord.`);
+      const hint = whyDisabled || (canUseShortcut ? description[language] : requirement);
       return <button key={modifier} type="button"
         className={`${buttonClass} ${compact ? '!min-h-7' : '!min-h-11'} touch-manipulation px-0 motion-reduce:transition-none motion-reduce:active:translate-y-0 motion-reduce:active:scale-100 ${pressed ? activeButtonClass : ''}`}
         disabled={Boolean(whyDisabled)}
         aria-label={label[language]} aria-pressed={pressed}
-        aria-description={hint} aria-keyshortcuts={canUseShortcut ? shortcuts.join(' ') : undefined} data-shortcut-details
-        data-shortcut-input={canUseShortcut && modifier !== QUARTER_BEAT_PUSH ? `${withoutModifiers(displayedChord)}${modifier}` : undefined}
+        aria-description={hint} aria-keyshortcuts={canUseShortcut ? shortcut : undefined} data-shortcut-details
+        data-shortcut-hint={timingArrow && !canUseShortcut ? shortcut : undefined}
         onClick={() => applyChordArticulation(modifier)}>
         {modifier === '^' ? <span aria-hidden="true" className="text-xl">&gt;</span>
           : modifier === '~' ? <span aria-hidden="true" className="font-rhythm text-[22px] leading-none">ß</span>
@@ -1831,6 +1836,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
     aria-label={language === 'zh' ? '移動鍵盤（可用方向鍵）' : 'Move keyboard (arrow keys supported)'}
     data-shortcut-label={language === 'zh' ? '移動鍵盤' : 'Move keyboard'}
     aria-keyshortcuts="ArrowLeft ArrowUp ArrowDown ArrowRight"
+    data-shortcut-details
     aria-description={language === 'zh' ? '可拖曳或按方向鍵微調，按住 Shift 移動較遠。' : 'Drag to move or use the arrow keys. Hold Shift for larger steps.'}><GripHorizontal size={18} /></button> : null;
 
   const changeKeyboardScale = (percent: number) => {
@@ -2005,7 +2011,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
           </div>
           <button type="button" className={toolbarButtonClass} disabled={session.past.length === 0} onClick={onUndo} aria-label="Undo" aria-keyshortcuts={WORKSPACE_SHORTCUTS.undo} data-shortcut-label={language === 'zh' ? '撤銷' : 'Undo'}><Undo2 size={15} /></button>
           <button type="button" className={`${toolbarButtonClass} !text-rose-700`} onClick={onCancel} aria-label="Cancel"><X size={16} /></button>
-          <button type="button" className={`${toolbarButtonClass} !border-indigo-500 !bg-indigo-700 !text-white`} onClick={onDone} aria-label={language === 'zh' ? '完成' : 'Done'}><Check size={16} /><span className="ml-1">{language === 'zh' ? '完成' : 'Done'}</span></button>
+          <button type="button" className={`${toolbarButtonClass} !border-indigo-500 !bg-indigo-700 !text-white`} onClick={onDone} aria-label={language === 'zh' ? '完成' : 'Done'} aria-keyshortcuts={!bar ? 'Escape' : undefined}><Check size={16} /><span className="ml-1">{language === 'zh' ? '完成' : 'Done'}</span></button>
         </div>
       </KeyboardSurface>
     );
@@ -2029,7 +2035,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
     target={{ ...sourceSession.target, slotIndex: auditionBeat, orderedIndex, offset: auditionOffset }} />;
 
   if (hasUnmeteredChords(bar) || (bar.chordTimingUnspecified && notationMode === 'chords' && session.target.field === 'chords')) return <KeyboardSurface docked={isDocked} ref={panelRef} data-preview-bar-editor data-keyboard-refined data-preview-edit-ui data-device-layout={deviceLayout} role="dialog" aria-label={language==='zh'?'未定拍位和弦編輯':'Unmetered chord editor'} className="z-[5000] flex flex-col gap-3 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-3 shadow-xl" style={panelStyle}>
-    <header className="flex shrink-0 items-center gap-2">{dragGrip}{scaleControls}<span className="min-w-0 flex-1 truncate text-sm font-bold">{section.title}</span>{deviceLayout !== 'phone' && audition}<button type="button" className={toolbarButtonClass} onClick={onUndo} disabled={!session.past.length} aria-label="Undo" aria-keyshortcuts={WORKSPACE_SHORTCUTS.undo} data-shortcut-label={language === 'zh' ? '撤銷' : 'Undo'}><Undo2 size={15}/></button><button type="button" className={toolbarButtonClass} onClick={onRedo} disabled={!session.future.length} aria-label="Redo" aria-keyshortcuts={WORKSPACE_SHORTCUTS.redo} data-shortcut-label={language === 'zh' ? '重做' : 'Redo'}><Redo2 size={15}/></button><button type="button" className={toolbarButtonClass} onClick={onCancel} aria-label="Cancel"><X size={15}/></button><button type="button" className={toolbarButtonClass} onClick={onDone} aria-label={language==='zh'?'完成':'Done'}><Check size={15}/></button></header>
+    <header className="flex shrink-0 items-center gap-2">{dragGrip}{scaleControls}<span className="min-w-0 flex-1 truncate text-sm font-bold">{section.title}</span>{deviceLayout !== 'phone' && audition}<button type="button" className={toolbarButtonClass} onClick={onUndo} disabled={!session.past.length} aria-label="Undo" aria-keyshortcuts={WORKSPACE_SHORTCUTS.undo} data-shortcut-label={language === 'zh' ? '撤銷' : 'Undo'}><Undo2 size={15}/></button><button type="button" className={toolbarButtonClass} onClick={onRedo} disabled={!session.future.length} aria-label="Redo" aria-keyshortcuts={WORKSPACE_SHORTCUTS.redo} data-shortcut-label={language === 'zh' ? '重做' : 'Redo'}><Redo2 size={15}/></button><button type="button" className={toolbarButtonClass} onClick={onCancel} aria-label="Cancel"><X size={15}/></button><button type="button" className={toolbarButtonClass} onClick={onDone} aria-label={language==='zh'?'完成':'Done'} aria-keyshortcuts="Escape"><Check size={15}/></button></header>
     {deviceLayout === 'phone' && audition && <div className="phone-audition-row">
       <span className="phone-audition-position">{language === 'zh' ? '未定拍位' : 'Unmetered'}</span>{audition}
     </div>}
@@ -2392,7 +2398,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
             >
               {phone && activePicker && <header className="phone-dock-picker-heading">
                 <span>{pickerTitles[activePicker]}</span>
-                <button type="button" aria-label={language === 'zh' ? '關閉工具' : 'Close tools'} onClick={() => {
+                <button type="button" aria-label={language === 'zh' ? '關閉工具' : 'Close tools'} aria-keyshortcuts="Escape" onClick={() => {
                   panelRef.current?.querySelector<HTMLElement>(`[data-picker-trigger="${activePicker}"]`)?.focus({ preventScroll: true });
                   setActivePicker(null);
                 }}><X size={18} aria-hidden="true" /></button>
@@ -2451,7 +2457,8 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
                 <div className="flex min-h-0 flex-1 flex-col gap-1.5">
                   <div className="grid min-h-0 flex-1 grid-cols-8 gap-1.5">
                     <button type="button" className={`${buttonClass} min-h-0 px-0 text-base`} disabled={Boolean(offbeatSymbolError)}
-                      {...chordSymbolTooltip('slash', offbeatSymbolError)} data-shortcut-input={offbeatSymbolError ? undefined : '/'}
+                      {...chordSymbolTooltip('slash', offbeatSymbolError)}
+                      aria-keyshortcuts={offbeatSymbolError ? undefined : `/ ${CHORD_SYMBOL_OPTIONS.slash.shortcut}`}
                       onClick={() => applyChordSymbol('slash')} aria-label={language === 'zh' ? '拍點斜線' : 'Beat slash'}>/</button>
                     <button type="button" className={`${buttonClass} min-h-0 px-0 text-xs`} {...chordSymbolTooltip('fill')}
                       onClick={fillChordSymbolSlashes} aria-label={language === 'zh' ? '補滿延拍斜線' : 'Fill remaining slashes'}>/…</button>
@@ -2582,7 +2589,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
               onClick={() => applyChordKey('N.C.')} aria-label="N.C."
               aria-description={language === 'zh' ? '無和弦。從這一拍起停止演奏和弦，直到下一個和弦。' : 'No chord. Stop playing harmony until the next chord.'}>N.C.</button>
             <button type="button" disabled={Boolean(offbeatSymbolError)} {...chordSymbolTooltip('slash', offbeatSymbolError)}
-              data-shortcut-input={offbeatSymbolError ? undefined : '/'} className={`${buttonClass} !min-h-8 px-0 text-lg`}
+              className={`${buttonClass} !min-h-8 px-0 text-lg`}
               onClick={() => applyChordSymbol('slash')} aria-label={language === 'zh' ? '拍點斜線' : 'Beat slash'}>/</button>
             {renderChordRestKeys(true)}
             <div
@@ -2716,7 +2723,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
               return <button key={duration} type="button" className={`${utilityKeyClass} min-h-0 min-w-0 px-0 ${jianpuInputMode.duration === duration ? activeButtonClass : ''}`}
                 onClick={() => toggleJianpuDuration(duration)} aria-pressed={jianpuInputMode.duration === duration}
                 aria-label={language === 'zh' ? `切換簡譜${label}音符` : `Toggle jianpu ${duration} note`}
-                aria-keyshortcuts={`${key} ${shortcut}`} data-shortcut-details
+                aria-keyshortcuts={`${key} ${shortcut}`}
                 aria-description={language === 'zh'
                   ? `${key} 選${label}時值，${shortcut} 切換，${quarterKey} 回四分。`
                   : `${key} selects ${duration} duration, ${shortcut} toggles it, and ${quarterKey} returns to quarter duration.`}>
@@ -2789,7 +2796,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
           <div className="grid grid-cols-3 gap-2">
             <button type="button" className="h-11 rounded-lg bg-indigo-600 text-sm font-bold text-white" onClick={() => { if (!applyJianpuAction({ type: 'set-graces', graces: graceDraft }).error) closeGraceEditor(); }}>{language === 'zh' ? '套用裝飾音' : 'Apply grace'}</button>
             <button type="button" className="h-11 rounded-lg border bg-white text-sm text-red-700" onClick={() => { if (!applyJianpuAction({ type: 'set-grace', grace: null }).error) closeGraceEditor(); }}>{language === 'zh' ? '移除裝飾音' : 'Remove grace'}</button>
-            <button type="button" className="h-11 rounded-lg border bg-white text-sm" onClick={closeGraceEditor}>{language === 'zh' ? '返回簡譜' : 'Back to jianpu'}</button>
+            <button type="button" className="h-11 rounded-lg border bg-white text-sm" onClick={closeGraceEditor} aria-keyshortcuts="Escape">{language === 'zh' ? '返回簡譜' : 'Back to jianpu'}</button>
           </div>
         </div>
       )}
@@ -3343,7 +3350,8 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
         <AnimatedDisclosure open={!collapsed} resize><div data-keyboard-content>
           {pendingPhrase && <div className="flex items-center justify-center gap-2 text-xs" data-phrase-pending>
             <span role="status">{language === 'zh' ? '選尾音後按「收線」。' : 'Select the last note, then choose End arc.'}</span>
-            <button type="button" className="ui-press underline" onClick={() => { setPhraseStart(null); setNotationActionError(null); }}>
+            <button type="button" className="ui-press underline" onClick={() => { setPhraseStart(null); setNotationActionError(null); }}
+              aria-keyshortcuts={!activePicker && !graceDraft ? 'Escape' : undefined}>
               {language === 'zh' ? '取消連線' : 'Cancel phrase'}
             </button>
           </div>}

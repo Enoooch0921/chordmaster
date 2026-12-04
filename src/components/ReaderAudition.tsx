@@ -174,7 +174,7 @@ export default function ReaderAudition({ song, identity, language, chartRef, tri
             <ChevronDown size={12} aria-hidden="true" className={`ui-motion-chevron ${choosingStart ? 'rotate-180' : ''}`} />
           </button>}
           <button type="button" className="reader-audition-close" aria-label={zh ? '收起試聽面板' : 'Collapse playback panel'}
-            title={toggleLabel} onClick={close}><X size={17} aria-hidden="true" /></button>
+            aria-keyshortcuts="Escape" onClick={close}><X size={17} aria-hidden="true" /></button>
         </div>
         <AnimatedDisclosure open={choosingStart && !byMap}>
           <div className="reader-start-picker" id={pickerId}>

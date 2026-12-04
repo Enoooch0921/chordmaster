@@ -562,6 +562,8 @@ it.each(['songs', 'setlists'])('resolves the title and a single review note inde
   render(<MemoryRouter><ToastProvider><App /></ToastProvider></MemoryRouter>);
   const checkbox = await screen.findByRole('checkbox', { name: /完成人工覆核/ });
   const note = await within(bar(0)).findByRole('button', { name: '待檢查：何時進副歌？' });
+  expect(note.getAttribute('aria-keyshortcuts')?.split(' ')).toContain('Delete');
+  expect(note).not.toHaveAttribute('title');
   fireEvent.keyDown(note, { key: 'Delete' });
   await waitFor(() => expect(bar(0).querySelector('[data-score-field="annotation"]')).toHaveTextContent(/^樂隊進。$/));
   expect(checkbox).toBeInTheDocument();

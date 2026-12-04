@@ -19,7 +19,6 @@
   overflow-wrap: anywhere;
 }
 
-.shortcut-tooltip-keys { display: flex; flex-wrap: wrap; gap: 3px 7px; }
 .shortcut-tooltip-combo { display: inline-flex; align-items: center; gap: 2px; }
 .shortcut-tooltip-description {
   flex-basis: 100%;

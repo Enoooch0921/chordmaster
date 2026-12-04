@@ -180,9 +180,11 @@ const chordSymbolHelp: KeyboardShortcutEntry[] = (['slash', 'fill', 'repeat', 'm
   .map((name) => {
     const { shortcut, label, detail } = CHORD_SYMBOL_OPTIONS[name];
     return {
-      keys: [shortcut.replace(/^Alt/, 'Option/Alt').replaceAll('+', ' + ')],
+      keys: [...(name === 'slash' ? ['/'] : []), shortcut.replace(/^Alt/, 'Option/Alt').replaceAll('+', ' + ')],
       action: label,
-      context: { en: `Chord mode. ${detail.en}`, zh: `和弦模式。 ${detail.zh}` },
+      context: name === 'slash'
+        ? { en: `Press / in the rests and symbols picker. ${detail.en}`, zh: `在休止符與整小節符號選單按 /。 ${detail.zh}` }
+        : { en: `Chord mode. ${detail.en}`, zh: `和弦模式。 ${detail.zh}` },
     };
   });
 

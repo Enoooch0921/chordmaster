@@ -85,6 +85,53 @@ describe('shortcut tooltip', () => {
     expect(button).not.toHaveAttribute('aria-keyshortcuts');
   });
 
+  it.each([
+    ['/ Alt+/', '/', ['/']],
+    ['Shift+Q R Shift+J', '0', ['R']],
+    ['J Q 4', undefined, ['J']],
+    ['Alt+Shift+F', undefined, ['⌥', '⇧', 'F']],
+  ])('shows one concise shortcut for %s', (shortcuts, input, shownKeys) => {
+    vi.useFakeTimers();
+    render(<>
+      <button aria-keyshortcuts={shortcuts} data-shortcut-input={input}>功能</button>
+      <ShortcutTooltip language="zh"/>
+    </>);
+    const button = screen.getByRole('button', { name: '功能' });
+    hover(button, 'pointerOver');
+    wait(500);
+
+    const tooltip = screen.getByRole('tooltip');
+    expect(Array.from(tooltip.querySelectorAll('kbd'), key => key.textContent)).toEqual(shownKeys);
+    expect(within(tooltip).queryByText('輸入')).toBeNull();
+    expect(button).toHaveAttribute('aria-keyshortcuts', shortcuts);
+  });
+
+  it('selects Ctrl instead of Command on Windows even when Command is listed first', () => {
+    vi.useFakeTimers();
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32');
+    render(<ShortcutExample keys="Meta+S Control+S"/>);
+    hover(screen.getByRole('button', { name: '儲存' }), 'pointerOver');
+    wait(500);
+
+    expect(Array.from(screen.getByRole('tooltip').querySelectorAll('kbd'), key => key.textContent)).toEqual(['Ctrl', 'S']);
+  });
+
+  it('shows a documented shortcut on a disabled control with its availability message', () => {
+    vi.useFakeTimers();
+    render(<>
+      <button disabled data-shortcut-hint="Alt+." data-shortcut-details
+        aria-description="先選取正拍上的和弦。">拖拍</button>
+      <ShortcutTooltip language="zh"/>
+    </>);
+    const button = screen.getByRole('button', { name: '拖拍' });
+    hover(button, 'pointerOver');
+    wait(500);
+    const tooltip = screen.getByRole('tooltip');
+    expect(Array.from(tooltip.querySelectorAll('kbd'), key => key.textContent)).toEqual(['⌥', '.']);
+    expect(within(tooltip).getByText('先選取正拍上的和弦。')).toBeVisible();
+    expect(button).not.toHaveAttribute('aria-keyshortcuts');
+  });
+
   it('shows opted-in symbol descriptions next to the shortcut on hover', () => {
     vi.useFakeTimers();
     render(<>
