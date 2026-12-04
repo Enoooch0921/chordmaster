@@ -16,18 +16,16 @@ export interface DisplayJianpuVoice {
 type Props = React.ComponentProps<typeof Jianpu> & {
   voices: DisplayJianpuVoice[];
   primaryLabel: string;
-  reserveLabelColumn?: boolean;
   showPrimary: boolean;
   activeVoiceId?: string;
   onVoiceTokenClick?: (voiceId: string, beatIndex: number, unitIndex: number, event?: React.MouseEvent<HTMLElement>) => void;
   onVoiceNoteClick?: (voiceId: string, beatIndex: number, noteIndex: number, event?: React.MouseEvent<HTMLElement>) => void;
 };
 
-export default function JianpuVoiceStack({ voices, primaryLabel, reserveLabelColumn = false, showPrimary, activeVoiceId, onVoiceTokenClick, onVoiceNoteClick, ...primary }: Props) {
+export default function JianpuVoiceStack({ voices, primaryLabel, showPrimary, activeVoiceId, onVoiceTokenClick, onVoiceNoteClick, ...primary }: Props) {
   const main = activeVoiceId ? { ...primary, activeNote: null, activeInsertPosition: null, showPlaceholders: false } : primary;
   if (!voices.length) return <Jianpu {...main} />;
-  // Regular bars share their column across the printed row. A pickup sizes its own stack.
-  const showLabelColumn = reserveLabelColumn || (showPrimary && primaryLabel.trim().length > 0)
+  const showLabelColumn = (showPrimary && primaryLabel.trim().length > 0)
     || voices.some(voice => voice.label?.trim());
   const cursorLane = primary.activeNote || primary.activeInsertPosition ? activeVoiceId ?? 'primary' : undefined;
   const nextLane = cursorLane ? voices[voices.findIndex(voice => voice.id === cursorLane) + 1] : undefined;

@@ -1,8 +1,7 @@
 import React, { useState } from 'react';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { describe, expect, it, vi } from 'vitest';
 import type { JianpuVoice, Song } from '../types';
 import { duplicateBar, isBarCompletelyEmpty } from '../lib/songEditing';
 import { normalizeSongBars } from '../lib/workspace';
@@ -45,17 +44,9 @@ describe('independent jianpu voices', () => {
   });
 
   describe('printed voice-name columns', () => {
-    const style = document.createElement('style');
-    beforeAll(() => {
-      // Vitest stubs CSS imports; exercise the production selectors in the test DOM.
-      style.textContent = readFileSync('src/components/ScoreVoiceNames.css', 'utf8');
-      document.head.append(style);
-    });
-    afterAll(() => style.remove());
-
     it.each([
       ['zh', '主聲部', 1], ['en', 'Main', 2], ['zh', '主聲部', 3]
-    ] as const)('shares named columns and releases unnamed ones per printed row (%s, %s, %i lines)', (language, automatic, barRowCount) => {
+    ] as const)('only reserves a column for named voices in the same measure (%s, %s, %i lines)', (language, automatic, barRowCount) => {
       const multi = {
         chords: ['C'], riff: '1', rhythm: 'q', riffVoices: [{ id: 'v', label: '', riff: '3' }],
         rhythmVoices: [{ id: 'dr', label: '  ', rhythm: 'e' }]
@@ -65,7 +56,7 @@ describe('independent jianpu voices', () => {
       const score: Song = { ...song, barRowCount, sections: [
         { id: 'verse', title: 'Verse', bars: [
           { id: 'solo', chords: [], riff: '1', rhythm: 'q' },
-          { ...multi, id: 'harmony', riff: '', rhythm: '' },
+          { ...multi, id: 'harmony', riff: '', rhythm: '', riffLabel: 'Hidden melody', rhythmLabel: 'Hidden rhythm' },
           ...regularBars
         ] },
         { id: 'chorus', title: 'Chorus', bars: [{ ...multi, id: 'cue', riffLabel: 'Flute', rhythmLabel: 'Snare' }] }
@@ -75,17 +66,16 @@ describe('independent jianpu voices', () => {
       const { container, rerender } = render(chart(score));
       const labels = (mode: string) => [...container.querySelectorAll(`[data-print-page] [data-${mode}-voice="primary"]`)]
         .map(lane => lane.querySelector(':scope > span[title]')?.textContent ?? '');
-      const columns = (mode: string) => [...container.querySelectorAll('[data-rhythm-measure-row]')].flatMap(row => {
-        const cells = [...row.querySelectorAll(`[data-${mode}-voice-name]`)];
-        if (!cells.length) return [];
-        const visible = cells.map(cell => getComputedStyle(cell).display !== 'none');
-        expect(new Set(visible).size).toBe(1);
-        return visible[0];
+      const columns = (mode: string) => [...container.querySelectorAll(`[data-${mode}-voice-stack]`)].map(stack => {
+        const lanes = [...stack.querySelectorAll(`[data-${mode}-voice]`)];
+        const hasColumn = lanes.map(lane => lane.querySelector(`[data-${mode}-voice-name]`) !== null);
+        expect(new Set(hasColumn).size).toBe(1);
+        return hasColumn[0];
       });
       expect(labels('rhythm')).toEqual([automatic, '', '', '', 'Snare']);
       expect(labels('jianpu')).toEqual([automatic, '', '', '', 'Flute']);
-      expect(columns('jianpu')).toEqual([true, false, true]);
-      expect(columns('rhythm')).toEqual([true, false, true]);
+      expect(columns('jianpu')).toEqual([false, true, false, false, false, true]);
+      expect(columns('rhythm')).toEqual([false, true, true, false, false, true]);
 
       const edited = structuredClone(score);
       edited.sections[0].bars[2] = { ...edited.sections[0].bars[2], riffLabel: '', rhythmLabel: '', label: 'Cue' };
@@ -93,15 +83,15 @@ describe('independent jianpu voices', () => {
       rerender(chart(saved));
       expect(labels('rhythm')).toEqual(['', '', '', '', 'Snare']);
       expect(labels('jianpu')).toEqual(['', '', '', '', 'Flute']);
-      expect(columns('jianpu')).toEqual([false, false, true]);
-      expect(columns('rhythm')).toEqual([true, false, true]);
+      expect(columns('jianpu')).toEqual([false, false, false, false, false, true]);
+      expect(columns('rhythm')).toEqual([false, false, true, false, false, true]);
       expect(saved.sections[0].bars[2]).toMatchObject({ ...multi, label: 'Cue', riffLabel: '', rhythmLabel: '' });
 
       rerender(chart(saved, { sectionIndex: 0, barIndex: 2 }));
       expect(columns('jianpu')).toEqual([false]);
       expect(columns('rhythm')).toEqual([false]);
       rerender(chart(score));
-      expect(columns('jianpu')).toEqual([true, false, true]);
+      expect(columns('jianpu')).toEqual([false, true, false, false, false, true]);
     });
   });
 

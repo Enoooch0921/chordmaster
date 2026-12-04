@@ -95,6 +95,12 @@ const localizedMeta: Record<AppLanguage, {
       {
         version: APP_VERSION,
         date: '2026-12-05',
+        title: 'Use the full width of unlabeled measures',
+        bullets: ['Only the measure that displays a voice name reserves space for it.']
+      },
+      {
+        version: '26.12.10',
+        date: '2026-12-05',
         title: 'Remove blank voice-label space',
         bullets: ['A system without voice names uses the full measure width for notation.']
       },
@@ -1785,6 +1791,12 @@ const localizedMeta: Record<AppLanguage, {
     changelogEntries: [
       {
         version: APP_VERSION,
+        date: '2026-12-05',
+        title: '各小節依聲部名稱安排欄寬',
+        bullets: ['簡譜和節奏只有顯示聲部名稱的小節才會留名稱欄。']
+      },
+      {
+        version: '26.12.10',
         date: '2026-12-05',
         title: '收起空白聲部欄',
         bullets: ['整排沒有聲部名稱時，自動收起名稱欄，讓簡譜和節奏使用小節寬度。']

@@ -1,4 +1,3 @@
-import './ScoreVoiceNames.css';
 import ChordBeatDragLane, { beatHandle } from './ChordBeatDragLane';
 import { barWithReviewedTiming, movableHarmony, moveChordToBeat, transferChartChord, timingBarKey, type BeatMove, type ChartTimingControls } from '../lib/chordTimingReview';
 import ChartSongMap, { type SongMapEditorOptions } from './ChartSongMap';
@@ -4038,7 +4037,7 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                                               } : null}
                                               onVoiceTokenClick={onElementClick ? (voiceId, beat, unit, event) => emitJianpuInsertSelection(beat, unit, event, voiceId) : undefined}
                                               onVoiceNoteClick={onElementClick ? (voiceId, beat, note, event) => emitJianpuNoteSelection(beat, note, event, voiceId) : undefined}
-                                              reserveLabelColumn primaryLabel={primaryLabel('jianpu', row.sIdx, globalBarIndex)}
+                                              primaryLabel={primaryLabel('jianpu', row.sIdx, globalBarIndex)}
                                               notation={previewRiffNotation}
                                               compact
                                               scale={previewJianpuScale}
@@ -4125,7 +4124,7 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                                               } : null}
                                               onVoiceTokenClick={onElementClick ? (voiceId, beat, unit, event) => emitJianpuInsertSelection(beat, unit, event, voiceId) : undefined}
                                               onVoiceNoteClick={onElementClick ? (voiceId, beat, note, event) => emitJianpuNoteSelection(beat, note, event, voiceId) : undefined}
-                                              reserveLabelColumn primaryLabel={primaryLabel('jianpu', row.sIdx, globalBarIndex)}
+                                              primaryLabel={primaryLabel('jianpu', row.sIdx, globalBarIndex)}
                                               notation={previewRiffNotation}
                                               compact
                                               scale={previewJianpuScale}
