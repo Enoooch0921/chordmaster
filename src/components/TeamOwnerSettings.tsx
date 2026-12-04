@@ -6,7 +6,8 @@ import type { TeamDeletionPreview, TeamTestingAccess } from '../lib/teamOwnershi
 
 type Action = 'rename' | 'transfer' | 'delete' | 'access';
 type AccessConfirmation =
-  | { kind: 'promote' | 'revoke'; userId: string; grantedAt: string }
+  | { kind: 'revoke'; userId: string; grantedAt: string }
+  | { kind: 'promote' | 'adminPrivacy'; userId: string; grantedAt: string; hidden: boolean }
   | { kind: 'visibility'; userId: string; grantedAt: string; enabled: boolean };
 type Props = {
   language: AppLanguage; teamName: string; members: TeamMember[];
@@ -16,7 +17,8 @@ type Props = {
   remove: (name: string, revision: string) => Promise<void>;
   loadAccess: () => Promise<TeamTestingAccess[]>;
   revokeAccess: (userId: string) => Promise<void>;
-  promoteTester?: (userId: string, grantedAt: string) => Promise<void>;
+  promoteTester?: (userId: string, grantedAt: string, hiddenInDirectory?: boolean) => Promise<void>;
+  setAdminDirectoryPrivacy?: (userId: string, hidden: boolean, grantedAt: string) => Promise<void>;
   setObserverVisibility?: (userId: string, enabled: boolean, grantedAt: string) => Promise<void>;
   onBusyChange: (busy: boolean) => void;
 };
@@ -42,12 +44,13 @@ export default function TeamOwnerSettings(props: Props) {
   const [confirmTransfer, setConfirmTransfer] = useState(false);
   const [access, setAccess] = useState<TeamTestingAccess[]>([]);
   const [accessConfirmation, setAccessConfirmation] = useState<AccessConfirmation | null>(null);
-  const promotionTrigger = useRef<HTMLButtonElement | null>(null);
-  const promotionPanel = useRef<HTMLDivElement>(null);
-  const cancelPromotion = useRef<HTMLButtonElement>(null);
+  const confirmationTrigger = useRef<HTMLElement | null>(null);
+  const confirmationPanel = useRef<HTMLDivElement>(null);
+  const refocusPrivacyControl = useRef(false);
+  const cancelConfirmation = useRef<HTMLButtonElement>(null);
   const successMessage = useRef<HTMLParagraphElement>(null);
   const [justPromoted, setJustPromoted] = useState('');
-  const confirmingPromotion = accessConfirmation?.kind === 'promote';
+  const confirmDirectoryChange = accessConfirmation?.kind === 'promote' || accessConfirmation?.kind === 'adminPrivacy';
   const [preview, setPreview] = useState<TeamDeletionPreview | null>(null);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -61,17 +64,29 @@ export default function TeamOwnerSettings(props: Props) {
   const labels = zh
     ? { rename: '更改團隊名稱', transfer: '轉讓團隊所有權', delete: '刪除團隊', access: '特殊存取紀錄' }
     : { rename: 'Rename team', transfer: 'Transfer ownership', delete: 'Delete team', access: 'Special access records' };
+  const privacyLabel = zh ? '在其他成員的團隊名單中隱藏' : 'Hide from other members’ team directories';
+  const privacyDetails = zh
+    ? '團隊擁有者仍可查看及移除這位總管理員。系統會保留其操作紀錄。'
+    : 'The owner can still see and remove this administrator. Their actions remain in the audit history.';
   const candidates = props.members.filter(member => member.role === 'admin');
   const chosen = candidates.find(member => member.userId === person);
-  useContentSwitchMotion(promotionPanel, accessConfirmation?.kind === 'promote' ? accessConfirmation.userId : '', true);
+  useContentSwitchMotion(confirmationPanel, confirmDirectoryChange ? accessConfirmation.kind + accessConfirmation.userId : '', true);
   useContentSwitchMotion(content, action ?? 'overview', true);
   useEffect(() => { if (action) back.current?.focus(); else lastAction.current?.focus(); }, [action]);
   useEffect(() => () => { generation.current++; }, []);
-  useEffect(() => { if (confirmingPromotion) cancelPromotion.current?.focus(); }, [confirmingPromotion, accessConfirmation?.userId]);
+  useEffect(() => { if (confirmDirectoryChange) cancelConfirmation.current?.focus(); }, [confirmDirectoryChange, accessConfirmation?.userId]);
   useEffect(() => { if (justPromoted) successMessage.current?.focus(); }, [justPromoted]);
+
+  useEffect(() => {
+    if (!busy && refocusPrivacyControl.current) {
+      refocusPrivacyControl.current = false;
+      confirmationTrigger.current?.focus();
+    }
+  }, [busy]);
 
   const readableError = (cause: unknown) => {
     const code = typeof cause === 'object' && cause ? (cause as { code?: string }).code : undefined;
+    if (code === '40001' && accessConfirmation?.kind === 'adminPrivacy') return zh ? '這位成員的存取紀錄已變更，請重新讀取最新紀錄。' : 'This member’s access changed. Reload the current record.';
     if (code === '40001' && action === 'access') return zh ? '這筆測試身分已變更，請重新讀取最新紀錄。' : 'This tester designation changed. Reload the current access record.';
     if (code === '40001') return zh ? '團隊資料剛有變動。請返回並重新開啟，確認最新資料。' : 'The team changed. Go back and reopen to review the latest information.';
     if (code === '42501') return zh ? '目前帳號沒有執行這項操作的權限。' : 'Your account cannot perform this action.';
@@ -106,12 +121,13 @@ export default function TeamOwnerSettings(props: Props) {
       else if (action === 'delete' && preview && name === preview.name && !preview.blockers.length) await props.remove(name, preview.revision);
       else if (action === 'access' && accessConfirmation) {
         const {userId, grantedAt} = accessConfirmation;
-        const row = access.find(record => record.userId === userId && record.canRead && record.grantedAt === grantedAt);
-        if (!row) return;
+        const row = access.find(record => record.userId === userId && record.grantedAt === grantedAt);
+        if (!row || (accessConfirmation.kind !== 'adminPrivacy' && !row.canRead)) return;
         switch (accessConfirmation.kind) {
           case 'promote': {
             if (!props.promoteTester) return;
-            await props.promoteTester(userId, grantedAt);
+            if (accessConfirmation.hidden) await props.promoteTester(userId, grantedAt, true);
+            else await props.promoteTester(userId, grantedAt);
             setAccess(rows => rows.map(record => record.userId === userId ? {...record, canRead: false, canViewManagementDirectory: false} : record));
             setAccessConfirmation(null);
             setSuccess(zh ? `已任命「${row.name || row.email}」為總管理員。` : `${row.name || row.email} is now a team administrator.`);
@@ -121,6 +137,18 @@ export default function TeamOwnerSettings(props: Props) {
             } catch {
               setError(zh ? '任命已完成。請重新讀取特殊存取紀錄。' : 'The appointment was saved. Reload the special access records.');
             }
+            break;
+          }
+          case 'adminPrivacy': {
+            if (!props.setAdminDirectoryPrivacy || !row.canSetDirectoryPrivacy) return;
+            const {hidden} = accessConfirmation;
+            await props.setAdminDirectoryPrivacy(userId, hidden, grantedAt);
+            refocusPrivacyControl.current = true;
+            setAccess(rows => rows.map(record => record.userId === userId ? {...record, hiddenInDirectory:hidden} : record));
+            setAccessConfirmation(null);
+            setSuccess(hidden
+              ? (zh ? `已從其他成員的團隊名單隱藏「${row.name || row.email}」。` : `${row.name || row.email} is hidden from other members’ directories.`)
+              : (zh ? `已在團隊名單恢復顯示「${row.name || row.email}」。` : `${row.name || row.email} is visible in the team directory again.`));
             break;
           }
           case 'visibility': {
@@ -175,7 +203,7 @@ export default function TeamOwnerSettings(props: Props) {
         {access.map(row=>{
           const name = row.name || row.email;
           const currentRole = props.members.find(member => member.userId === row.userId)?.role;
-          const isAdmin = currentRole === 'admin' || (justPromoted === row.userId && !currentRole && !row.canRead);
+          const isAdmin = currentRole === 'admin' || (!currentRole && row.canSetDirectoryPrivacy === true) || (justPromoted === row.userId && !currentRole && !row.canRead);
           const isTester = row.canRead && (!currentRole || currentRole === 'viewer');
           const confirmation = accessConfirmation?.userId === row.userId ? accessConfirmation : null;
           return <div key={row.userId} className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-100 py-2">
@@ -186,22 +214,54 @@ export default function TeamOwnerSettings(props: Props) {
             {props.promoteTester && <button type="button" className={button + ' text-indigo-700'} disabled={busy}
               aria-expanded={confirmation?.kind === 'promote'} aria-controls={confirmation?.kind === 'promote' ? id + '-promotion' : undefined}
               onClick={event => {
-                promotionTrigger.current = event.currentTarget;
-                setSuccess(''); setAccessConfirmation({kind:'promote',userId:row.userId,grantedAt:row.grantedAt});
+                confirmationTrigger.current = event.currentTarget;
+                setSuccess(''); setAccessConfirmation({kind:'promote',userId:row.userId,grantedAt:row.grantedAt,hidden:false});
               }}>{zh ? '任命為總管理員' : 'Appoint as team administrator'}</button>}
             {confirmation?.kind === 'revoke' ? <div><button type="button" className={button} disabled={busy} onClick={()=>setAccessConfirmation(null)}>{zh ? '取消' : 'Cancel'}</button><button type="submit" className={button + ' text-rose-700'} disabled={busy}>{zh ? '確認撤銷' : 'Confirm revocation'}</button></div>
               : <button type="button" disabled={busy} className={button} onClick={()=>{setSuccess(''); setAccessConfirmation({kind:'revoke',userId:row.userId,grantedAt:row.grantedAt});}}>{zh ? '撤銷讀取權' : 'Revoke access'}</button>}
           </div>}
-          {isTester && confirmation?.kind === 'promote' && <div ref={promotionPanel} id={id + '-promotion'} className="basis-full space-y-2 rounded-lg bg-stone-100 p-3 dark:bg-surface-sunken">
+          {isTester && confirmation?.kind === 'promote' && <div ref={confirmationPanel} id={id + '-promotion'} className="basis-full space-y-2 rounded-lg bg-stone-100 p-3 dark:bg-surface-sunken">
             <p role="status">{zh
-              ? `「${name}」會出現在正式團隊的成員名單，並可管理團隊的歌曲、專案、歌單及成員。只有團隊擁有者可以刪除團隊或轉讓所有權。專屬測試區的資料會保留。`
-              : `${name} will appear in the team directory and can manage its songs, projects, setlists and members. Only the owner can delete the team or transfer ownership. Their test workspace data will be preserved.`}</p>
+              ? `「${name}」將成為正式團隊的總管理員，可管理歌曲、專案、歌單及成員。只有團隊擁有者可以刪除團隊或轉讓所有權。專屬測試區的資料會保留。`
+              : `${name} will become a team administrator and can manage songs, projects, setlists and members. Only the owner can delete the team or transfer ownership. Their test workspace data will be preserved.`}</p>
+            {props.setAdminDirectoryPrivacy && typeof row.hiddenInDirectory === 'boolean' && <>
+              <label className="flex min-h-11 cursor-pointer items-center gap-2 font-medium">
+                <input type="checkbox" name="privateAppointment" className="size-4 accent-indigo-700 focus-visible:outline-indigo-600"
+                  checked={confirmation.hidden} disabled={busy} aria-describedby={id+'-promotion-privacy'}
+                  onChange={event => setAccessConfirmation({...confirmation,hidden:event.target.checked})}/>
+                {privacyLabel}
+              </label>
+              <p id={id+'-promotion-privacy'} className="text-xs text-text-muted">{privacyDetails}</p>
+            </>}
             <div className="flex flex-wrap gap-1">
-              <button ref={cancelPromotion} type="button" className={button} disabled={busy} onClick={() => {
-                setAccessConfirmation(null); promotionTrigger.current?.focus();
+              <button ref={cancelConfirmation} type="button" className={button} disabled={busy} onClick={() => {
+                setAccessConfirmation(null); confirmationTrigger.current?.focus();
               }}>{zh ? '取消' : 'Cancel'}</button>
               <button type="submit" className={button + ' bg-indigo-700 text-white'} disabled={busy}>{zh ? '確認任命總管理員' : 'Confirm administrator appointment'}</button>
             </div>
+          </div>}
+          {isAdmin && row.canSetDirectoryPrivacy && props.setAdminDirectoryPrivacy && <div className="basis-full">
+            <label className="flex min-h-11 cursor-pointer items-center gap-2 font-medium">
+              <input type="checkbox" name="adminDirectoryPrivacy" className="size-4 accent-indigo-700 focus-visible:outline-indigo-600"
+                checked={row.hiddenInDirectory === true} disabled={busy} onChange={event => {
+                  confirmationTrigger.current = event.currentTarget;
+                  setSuccess(''); setAccessConfirmation({kind:'adminPrivacy',userId:row.userId,grantedAt:row.grantedAt,hidden:event.target.checked});
+                }}/>
+              {privacyLabel}
+            </label>
+            {confirmation?.kind === 'adminPrivacy' && <div ref={confirmationPanel} className="space-y-2 rounded-lg bg-stone-100 p-3 dark:bg-surface-sunken">
+              <p role="status">{confirmation.hidden
+                ? (zh ? `要從其他成員的團隊名單隱藏「${name}」嗎？` : `Hide ${name} from other members’ team directories?`)
+                : (zh ? `要讓其他成員在團隊名單中再次看到「${name}」嗎？` : `Show ${name} in other members’ team directories again?`)}</p>
+              <p className="text-xs text-text-muted">{zh ? '此人保有總管理員權限。' : 'This person retains administrator access. '}{privacyDetails}</p>
+              <div className="flex flex-wrap gap-1">
+                <button ref={cancelConfirmation} type="button" className={button} disabled={busy} onClick={() => {
+                  setAccessConfirmation(null); confirmationTrigger.current?.focus();
+                }}>{zh ? '取消' : 'Cancel'}</button>
+                <button type="submit" className={button + ' bg-indigo-700 text-white'} disabled={busy}>{confirmation.hidden
+                  ? (zh ? '確認隱藏身分' : 'Confirm hiding from directories') : (zh ? '確認恢復顯示' : 'Confirm showing in directories')}</button>
+              </div>
+            </div>}
           </div>}
           {isTester && props.setObserverVisibility && <div className="basis-full">
             <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 font-medium">

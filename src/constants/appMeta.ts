@@ -95,6 +95,12 @@ const localizedMeta: Record<AppLanguage, {
       {
         version: APP_VERSION,
         date: '2026-12-05',
+        title: 'Developer administrator visibility',
+        bullets: ['Team owners can hide a developer administrator from other members’ team and sharing directories.']
+      },
+      {
+        version: '26.12.12',
+        date: '2026-12-05',
         title: 'Appoint a developer tester as team administrator',
         bullets: ['Team owners can change a developer tester to a team administrator from Special access records.']
       },
@@ -1797,6 +1803,12 @@ const localizedMeta: Record<AppLanguage, {
     changelogEntries: [
       {
         version: APP_VERSION,
+        date: '2026-12-05',
+        title: '開發管理員的名單可見性',
+        bullets: ['團隊擁有者可選擇在其他成員的團隊與分享名單中隱藏開發管理員。']
+      },
+      {
+        version: '26.12.12',
         date: '2026-12-05',
         title: '任命開發測試人員為總管理員',
         bullets: ['團隊擁有者可從「特殊存取紀錄」將開發測試人員任命為總管理員。']

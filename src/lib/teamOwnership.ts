@@ -21,6 +21,8 @@ export interface TeamTestingAccess {
   revokedBy: string | null;
   canRead: boolean;
   canViewManagementDirectory: boolean;
+  hiddenInDirectory?: boolean;
+  canSetDirectoryPrivacy?: boolean;
 }
 
 async function request<T>(rpc: string, args: Record<string, string | boolean>) {
@@ -49,9 +51,15 @@ export const teamOwnership = {
   revokeTestingAccess(id: string, userId: string) {
     return request<void>('revoke_team_tester', { p_library_id: id, p_user_id: userId });
   },
-  promoteTesterToAdmin(id: string, userId: string, grantedAt: string) {
-    return request<void>('promote_team_tester_to_admin', {
+  promoteTesterToAdmin(id: string, userId: string, grantedAt: string, hiddenInDirectory = false) {
+    return request<void>(hiddenInDirectory ? 'promote_team_tester_to_private_admin' : 'promote_team_tester_to_admin', {
       p_library_id: id, p_user_id: userId, p_expected_designated_at: grantedAt,
+    });
+  },
+  setAdminDirectoryPrivacy(id: string, userId: string, hiddenInDirectory: boolean, grantedAt: string) {
+    return request<void>('set_team_admin_directory_privacy', {
+      p_library_id: id, p_user_id: userId, p_hidden_in_directory: hiddenInDirectory,
+      p_expected_designated_at: grantedAt,
     });
   },
   observerSnapshot(id: string) {

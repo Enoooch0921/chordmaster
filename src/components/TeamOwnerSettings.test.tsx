@@ -8,8 +8,9 @@ function setup(blockers: string[] = [], management = false) {
     rename: vi.fn().mockResolvedValue(undefined), transfer: vi.fn().mockResolvedValue(undefined),
     remove: vi.fn().mockResolvedValue(undefined), revokeAccess: vi.fn().mockResolvedValue(undefined),
     previewDeletion: vi.fn().mockResolvedValue({name: '主日團隊', ownerUserId: 'owner', revision: 'first', songCount: 3, projectCount: 2, setlistCount: 5, memberCount: 2, blockers}),
-    loadAccess: vi.fn().mockResolvedValue([{userId: 'tester', name: '測試同工', canRead: true, canViewManagementDirectory: management, grantedAt:'2026-12-05T00:00:00Z'}]),
+    loadAccess: vi.fn().mockResolvedValue([{userId: 'tester', name: '測試同工', canRead: true, canViewManagementDirectory: management, hiddenInDirectory:false, canSetDirectoryPrivacy:false, grantedAt:'2026-12-05T00:00:00Z'}]),
     promoteTester: vi.fn().mockResolvedValue(undefined),
+    setAdminDirectoryPrivacy: vi.fn().mockResolvedValue(undefined),
     setObserverVisibility: vi.fn().mockResolvedValue(undefined), onBusyChange: vi.fn(),
   };
   render(<TeamOwnerSettings {...actions} teamName="主日團隊" language="zh" members={[
@@ -162,4 +163,66 @@ it('shows the current administrator role on a reopened access record without off
   expect(screen.queryByText(/正式團隊唯讀/)).toBeNull();
   expect(screen.queryByRole('button',{name:'任命為總管理員'})).toBeNull();
   expect(screen.queryByRole('checkbox')).toBeNull();
+});
+
+it('submits a private appointment as one operation only after the owner confirms', async () => {
+  const {user, promoteTester, setAdminDirectoryPrivacy, loadAccess} = setup();
+  await user.click(screen.getByRole('button',{name:'特殊存取紀錄'}));
+  const appoint = await screen.findByRole('button',{name:'任命為總管理員'});
+  await user.click(appoint);
+  const option = () => screen.getByRole('checkbox',{name:'在其他成員的團隊名單中隱藏'});
+  expect(option()).not.toBeChecked();
+  await user.click(option());
+  expect(option()).toHaveAccessibleDescription(/擁有者仍可查看及移除.*操作紀錄/);
+  expect(promoteTester).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('button',{name:'取消'}));
+  await user.click(appoint);
+  expect(option()).not.toBeChecked();
+  await user.click(option());
+  loadAccess.mockResolvedValueOnce([{userId:'tester',name:'測試同工',canRead:false,hiddenInDirectory:true,canSetDirectoryPrivacy:true,grantedAt:'2026-12-05T00:00:00Z'}]);
+  await user.click(screen.getByRole('button',{name:'確認任命總管理員'}));
+  expect(promoteTester).toHaveBeenCalledExactlyOnceWith('tester','2026-12-05T00:00:00Z',true);
+  expect(setAdminDirectoryPrivacy).not.toHaveBeenCalled();
+  expect(await screen.findByText('測試身分已結束 · 現任總管理員')).toBeVisible();
+  expect(option()).toBeChecked();
+});
+
+it.each([false,true])('confirms directory visibility for an appointed administrator (initially hidden: %s)', async hidden => {
+  const {user, loadAccess, setAdminDirectoryPrivacy, promoteTester, revokeAccess, setObserverVisibility} = setup();
+  loadAccess.mockResolvedValueOnce([{userId:'admin',name:'管理同工',canRead:false,hiddenInDirectory:hidden,canSetDirectoryPrivacy:true,grantedAt:'original-grant'}]);
+  await user.click(screen.getByRole('button',{name:'特殊存取紀錄'}));
+  const option = await screen.findByRole('checkbox',{name:'在其他成員的團隊名單中隱藏'});
+  expect((option as HTMLInputElement).checked).toBe(hidden);
+  await user.click(option);
+  const confirm = () => screen.getByRole('button',{name:hidden ? '確認恢復顯示' : '確認隱藏身分'});
+  expect(screen.getByRole('status')).toHaveTextContent('管理同工');
+  expect(screen.getByText(/此人保有總管理員權限/)).toBeVisible();
+  await user.click(screen.getByRole('button',{name:'取消'}));
+  expect(option).toHaveFocus();
+  expect(setAdminDirectoryPrivacy).not.toHaveBeenCalled();
+  await user.click(option);
+  await user.click(confirm());
+  expect(setAdminDirectoryPrivacy).toHaveBeenCalledExactlyOnceWith('admin',!hidden,'original-grant');
+  expect((option as HTMLInputElement).checked).toBe(!hidden);
+  expect(option).toHaveFocus();
+  expect(screen.getByText('測試身分已結束 · 現任總管理員')).toBeVisible();
+  expect(revokeAccess).not.toHaveBeenCalled();
+  expect(promoteTester).not.toHaveBeenCalled();
+  expect(setObserverVisibility).not.toHaveBeenCalled();
+});
+
+it('invalidates a stale privacy change and requires reloading the owner record', async () => {
+  const {user, loadAccess, setAdminDirectoryPrivacy} = setup();
+  const row={userId:'admin',name:'管理同工',canRead:false,hiddenInDirectory:true,canSetDirectoryPrivacy:true,grantedAt:'old-grant'};
+  loadAccess.mockResolvedValueOnce([row]);
+  setAdminDirectoryPrivacy.mockRejectedValueOnce({code:'40001'});
+  await user.click(screen.getByRole('button',{name:'特殊存取紀錄'}));
+  await user.click(await screen.findByRole('checkbox',{name:'在其他成員的團隊名單中隱藏'}));
+  await user.click(screen.getByRole('button',{name:'確認恢復顯示'}));
+  expect(await screen.findByRole('alert')).toHaveTextContent('存取紀錄已變更');
+  loadAccess.mockResolvedValueOnce([{...row,canSetDirectoryPrivacy:false}]);
+  await user.click(screen.getByRole('button',{name:'重新讀取'}));
+  expect(await screen.findByText('測試身分已結束 · 現任總管理員')).toBeVisible();
+  expect(screen.queryByRole('checkbox')).toBeNull();
+  expect(setAdminDirectoryPrivacy).toHaveBeenCalledTimes(1);
 });

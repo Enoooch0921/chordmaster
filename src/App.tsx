@@ -4742,12 +4742,22 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     toast.success(language === 'zh' ? '已刪除團隊。' : 'Team deleted.');
   };
 
-  const promoteTeamTesterToAdmin = async (userId: string, grantedAt: string) => {
-    const { operations, team, owner } = requireCurrentOwner();
-    await operations.promoteTesterToAdmin(team.id, userId, grantedAt);
-    if (workspaceAccount.current === owner && activeLibraryIdRef.current === team.id) {
+  const refreshOwnerDirectory = async (teamId: string, ownerId: string) => {
+    if (workspaceAccount.current === ownerId && activeLibraryIdRef.current === teamId) {
       await Promise.all([loadTeamManagement(), refreshShareContacts()]);
     }
+  };
+
+  const promoteTeamTesterToAdmin = async (userId: string, grantedAt: string, hiddenInDirectory?: boolean) => {
+    const { operations, team, owner } = requireCurrentOwner();
+    await operations.promoteTesterToAdmin(team.id, userId, grantedAt, hiddenInDirectory);
+    await refreshOwnerDirectory(team.id, owner);
+  };
+
+  const setTeamAdminDirectoryPrivacy = async (userId: string, hiddenInDirectory: boolean, grantedAt: string) => {
+    const { operations, team, owner } = requireCurrentOwner();
+    await operations.setAdminDirectoryPrivacy(team.id, userId, hiddenInDirectory, grantedAt);
+    await refreshOwnerDirectory(team.id, owner);
   };
 
   const teamPermissionsDashboard: TeamPermissionDashboardData = {
@@ -16731,6 +16741,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
             loadAccess={() => { const {operations, team} = requireCurrentOwner(); return operations.testingAccess(team.id); }}
             revokeAccess={async userId => { const {operations, team} = requireCurrentOwner(); await operations.revokeTestingAccess(team.id,userId); }}
             promoteTester={promoteTeamTesterToAdmin}
+            setAdminDirectoryPrivacy={setTeamAdminDirectoryPrivacy}
             setObserverVisibility={async (userId, enabled, grantedAt) => {
               const {operations, team} = requireCurrentOwner();
               await operations.setObserverVisibility(team.id, userId, enabled, grantedAt);
