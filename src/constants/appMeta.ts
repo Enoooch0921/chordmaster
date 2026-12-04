@@ -95,6 +95,15 @@ const localizedMeta: Record<AppLanguage, {
       {
         version: APP_VERSION,
         date: '2026-12-05',
+        title: 'Team permissions and ownership',
+        bullets: [
+          'Open the permissions dashboard to manage people, projects and setlists.',
+          'The team owner can rename the team, transfer ownership to a team administrator or review and confirm team deletion.'
+        ]
+      },
+      {
+        version: '26.12.6',
+        date: '2026-12-05',
         title: 'Project, setlist and song library roles',
         bullets: [
           'Project pages show the project name in the header and identify the destination on the back button.',
@@ -1752,6 +1761,15 @@ const localizedMeta: Record<AppLanguage, {
     changelogEntries: [
       {
         version: APP_VERSION,
+        date: '2026-12-05',
+        title: '團隊權限儀表板與擁有者設定',
+        bullets: [
+          '總管理員可在權限儀表板搜尋專案和歌單，查看並調整成員職務。',
+          '擁有者可更改團隊名稱、將所有權轉給總管理員，或查看刪除範圍並輸入團隊全名確認刪除。'
+        ]
+      },
+      {
+        version: '26.12.6',
         date: '2026-12-05',
         title: '專案、歌單與歌曲庫可分別任免管理員',
         bullets: [

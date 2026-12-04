@@ -1,3 +1,4 @@
+import { teamOwnership } from './teamOwnership';
 import { scopedSetlistContent } from './scopedSetlistContent';
 import { getAdminResourceLibrary } from './adminResourceLibrary';
 import {
@@ -348,6 +349,7 @@ export interface WorkspaceRepository {
   appointSetlistManager(setlistId: string, userId: string): Promise<void>;
   revokeScopedManager(kind: 'project' | 'setlist', resourceId: string, userId: string): Promise<void>;
   getSharedManagerScope(kind: 'setlist' | 'project', id: string): Promise<'project' | 'setlist' | null>;
+  teamOwnership?: typeof teamOwnership;
   scopedSetlists?: typeof scopedSetlistContent;
   getAdminResourceLibrary(kind: 'setlist' | 'project', id: string): Promise<string | null>;
   listLibraries(): Promise<CloudLibrarySummary[]>;
@@ -406,7 +408,7 @@ export interface WorkspaceRepository {
   saveSharedSetlistSongSettings(setlistId: string, entryId: string, settings: SharedSetlistSongSettings, expectedTempo?: number | null): Promise<Song>;
   reorderProjectSetlist(setlistId: string, songIds: string[]): Promise<void>;
   saveCapoOverride(setlistSongId: string, capo: number | null): Promise<void>;
-  getShareContacts(): Promise<ShareContact[]>;
+  getShareContacts(teamId?: string): Promise<ShareContact[]>;
   shareToContacts(resourceType: ShareContactResourceType, resourceId: string, userIds: string[]): Promise<number>;
   getNotifications(): Promise<AppNotification[]>;
   markNotificationsRead(ids: string[]): Promise<void>;
@@ -1873,6 +1875,7 @@ export const createCloudRepository = (params: {
   return {
     checkConnection(signal) { return checkSupabaseConnection(signal); },
     loadLibraryDelta,
+    teamOwnership,
     scopedSetlists: scopedSetlistContent,
     getAdminResourceLibrary,
     async getSharedManagerScope(kind, id) {
@@ -2830,9 +2833,11 @@ export const createCloudRepository = (params: {
       }
     },
 
-    async getShareContacts() {
+    async getShareContacts(teamId) {
       if (!supabase) throw new Error('Supabase is not configured.');
-      const { data, error } = await supabase.rpc('get_share_contacts');
+      const { data, error } = teamId
+        ? await supabase.rpc('get_team_share_contacts', { p_library_id: teamId })
+        : await supabase.rpc('get_share_contacts');
       if (error) throw error;
       return (data ?? []) as ShareContact[];
     },

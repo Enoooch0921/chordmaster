@@ -17,12 +17,12 @@ it('keeps switching, management and creation available without selecting the cur
   expect(screen.getByRole('button', { name: /TopChurchWorship/ })).toBeDisabled();
   await user.click(screen.getByRole('button', { name: '個人區' }));
   expect(onSelect).toHaveBeenCalledWith('personal');
-  await user.click(screen.getByRole('button', { name: '管理成員' }));
+  await user.click(screen.getByRole('button', { name: '權限儀表板' }));
   expect(onManage).toHaveBeenCalledOnce();
   await user.click(screen.getByRole('button', { name: '建立團隊' }));
   expect(onCreate).toHaveBeenCalledOnce();
   rerender(<WorkspaceOptions language="zh" libraries={libraries} activeId="team" disabled canManage={false} createOpen onSelect={onSelect} onManage={onManage} onCreate={onCreate} />);
-  expect(screen.queryByRole('button', { name: '管理成員' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '權限儀表板' })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: '個人區' })).toBeDisabled();
 });
 
@@ -32,7 +32,7 @@ it('blocks management and creation while the workspace is switching or saving', 
   const onCreate = vi.fn();
   const libraries = [{ id: 'team', kind: 'team' as const, name: 'TopWorship', role: 'owner' as const, ownerUserId: 'me', createdAt: '', updatedAt: '' }];
   render(<WorkspaceOptions language="zh" libraries={libraries} activeId="team" disabled canManage createOpen={false} onSelect={vi.fn()} onManage={onManage} onCreate={onCreate} />);
-  const manage = screen.getByRole('button', { name: '管理成員' });
+  const manage = screen.getByRole('button', { name: '權限儀表板' });
   const create = screen.getByRole('button', { name: '建立團隊' });
   expect(manage).toBeDisabled();
   expect(create).toBeDisabled();
@@ -101,4 +101,16 @@ it('uses a generic boundary when scope has not loaded and hides team scope in pe
   expect(screen.queryByText(/專案 · 0/)).not.toBeInTheDocument();
   rerender(<WorkspaceOptions {...scopeProps} libraries={[{ ...scopeLibraries('owner')[0], kind: 'personal' }]} activeScope={scopeSource} />);
   expect(screen.queryByText('我的管理範圍')).not.toBeInTheDocument();
+});
+
+it('opens the signed-in viewer’s own test workspace', async () => {
+  const user = userEvent.setup();
+  const loadTestWorkspace = vi.fn().mockResolvedValue('private-sandbox');
+  const onSelect = vi.fn();
+  render(<WorkspaceOptions {...scopeProps} libraries={[...scopeLibraries('viewer'), {id:'private-sandbox', name:'測試區', kind:'team', role:'owner', ownerUserId:'me',createdAt:'',updatedAt:''}]} canManage={false} onSelect={onSelect} loadTestWorkspace={loadTestWorkspace}/>);
+  expect(await screen.findByText('開發測試人員')).toBeVisible();
+  await user.click(screen.getByRole('button',{name:'開啟測試區'}));
+  expect(loadTestWorkspace).toHaveBeenCalledWith('team');
+  expect(onSelect).toHaveBeenCalledWith('private-sandbox');
+  expect(screen.queryByRole('button',{name:'權限儀表板'})).toBeNull();
 });

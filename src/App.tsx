@@ -199,6 +199,8 @@ import { NotificationBell } from './components/NotificationBell';
 import { ShareContactPicker } from './components/ShareContactPicker';
 import TeamSongImportDialog from './components/TeamSongImportDialog';
 import TeamManagementDialog from './components/TeamManagementDialog';
+import TeamOwnerSettings from './components/TeamOwnerSettings';
+import type { TeamPermissionDashboardData } from './components/TeamPermissionDashboard';
 import WorkspaceOptions from './components/WorkspaceOptions';
 import ShareDialog from './components/ShareDialog';
 import ResponsiveDialog from './components/ResponsiveDialog';
@@ -233,7 +235,7 @@ import { motion, AnimatePresence, useAnimationControls } from 'motion/react';
 import { useSupabaseAuth } from './lib/auth';
 import { createCloudRepository } from './lib/repository';
 import { loadActiveLibraryPreference, resolveInitialLibrary, saveActiveLibraryPreference } from './lib/activeLibraryPreference';
-import { clearCloudStartupPointer, getViewedLibrary, rememberViewedLibrary, loadCloudStartupCache, saveCloudWorkspaceCache, type CloudWorkspaceCache } from './lib/cloudWorkspaceCache';
+import { clearCloudStartupPointer, forgetDeletedWorkspace, getViewedLibrary, rememberViewedLibrary, loadCloudStartupCache, saveCloudWorkspaceCache, type CloudWorkspaceCache } from './lib/cloudWorkspaceCache';
 import {
   availableSongTitle,
   consumeLocalWorkspaceRecoveryNotice,
@@ -1805,6 +1807,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   const songShareInFlight = useRef(false);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [shareContacts, setShareContacts] = useState<ShareContact[]>([]);
+  const contactScope = useRef<string | null>(null);
   const [isLoadingShareContacts, setIsLoadingShareContacts] = useState(false);
   const [isSharingToContacts, setIsSharingToContacts] = useState(false);
   const [cloudLibraries, setCloudLibraries] = useState<CloudLibrarySummary[]>(cacheIdentityEligible ? startupCache!.libraries : []);
@@ -1822,6 +1825,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   const [pendingTeamInvites, setPendingTeamInvites] = useState<PendingTeamInvite[]>([]);
   const [pendingTeamInviteActionId, setPendingTeamInviteActionId] = useState<string | null>(null);
   const [isTeamManagementOpen, setIsTeamManagementOpen] = useState(false);
+  const [ownerActionBusy, setOwnerActionBusy] = useState(false);
   const [isLoadingTeamManagement, setIsLoadingTeamManagement] = useState(false);
   const [isWorkspacePanelOpen, setIsWorkspacePanelOpen] = useState(false);
   const workspaceSwitcherRef = useRef<HTMLDivElement>(null);
@@ -4677,6 +4681,86 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     }
   };
 
+  const requireCurrentTeam = () => {
+    const repository = cloudRepositoryRef.current;
+    const team = activeCloudLibrary;
+    if (!repository || !team || team.kind !== 'team' || activeLibraryIdRef.current !== team.id
+      || workspaceAccount.current !== authenticatedUser?.id || !isTeamAdministrator(activeLibraryRoleRef.current)) {
+      throw new Error(language === 'zh' ? '團隊權限已變更，請重新開啟管理畫面。' : 'Your team access has changed. Reopen team management.');
+    }
+    return { repository, team };
+  };
+
+  const requireCurrentOwner = () => {
+    const { repository, team } = requireCurrentTeam();
+    if (!repository.teamOwnership || !authenticatedUser || team.ownerUserId !== authenticatedUser.id || activeLibraryRoleRef.current !== 'owner') {
+      throw new Error(language === 'zh' ? '這項操作限目前的團隊擁有者。' : 'Only the current team owner can do this.');
+    }
+    return { operations: repository.teamOwnership, team, owner: authenticatedUser.id };
+  };
+
+  const finishOwnerDraft = async () => {
+    if (previewEditSessionRef.current?.dirty) throw new Error(language === 'zh' ? '請先完成譜面編輯，再執行這項操作。' : 'Finish the open score edit first.');
+    if (workspacePersistenceInFlightRef.current) await workspacePersistenceInFlightRef.current;
+    if (workspaceIsDirtyRef.current) await persistWorkspace(songs, setlists, projects, { manual: true });
+  };
+
+  const renameActiveTeam = async (previous: string, name: string) => {
+    const { operations, team } = requireCurrentOwner();
+    await operations.rename(team.id, previous, name);
+    if (workspaceAccount.current === authenticatedUser?.id) {
+      setCloudLibraries(rows => rows.map(row => row.id === team.id ? {...row, name} : row));
+    }
+  };
+
+  const transferActiveTeam = async (successor: string) => {
+    await finishOwnerDraft();
+    const { operations, team, owner } = requireCurrentOwner();
+    await operations.transfer(team.id, owner, successor);
+    if (workspaceAccount.current !== owner) return;
+    setCloudLibraries(rows => rows.map(row => row.id === team.id ? {...row, ownerUserId: successor, role: 'viewer'} : row));
+    setIsTeamManagementOpen(false);
+    toast.success(language === 'zh' ? '團隊所有權已轉讓。' : 'Team ownership transferred.');
+  };
+
+  const deleteActiveTeam = async (name: string, revision: string) => {
+    await finishOwnerDraft();
+    const { operations, team, owner } = requireCurrentOwner();
+    await operations.remove(team.id, owner, name, revision);
+    void forgetDeletedWorkspace(owner, team.id);
+    if (workspaceAccount.current !== owner || activeLibraryIdRef.current !== team.id) return;
+    revokedLibraryIdsRef.current.add(team.id);
+    setCloudLibraries(rows => rows.map(row => row.id === team.id ? {...row, role: 'viewer'} : row));
+    setIsTeamManagementOpen(false);
+    applyWorkspaceSnapshot({ songs: [], projects: [], setlists: [], joinedSetlists: [], joinedProjects: [], lastSavedAt: Date.now() }, team.id);
+    if (personalCloudLibrary) await handleSwitchCloudLibrary(personalCloudLibrary.id, 'discard');
+    if (activeLibraryIdRef.current !== team.id) setCloudLibraries(rows => rows.filter(row => row.id !== team.id));
+    toast.success(language === 'zh' ? '已刪除團隊。' : 'Team deleted.');
+  };
+
+  const teamPermissionsDashboard: TeamPermissionDashboardData = {
+    projects, setlists,
+    loadRoster(kind, id) {
+      const {repository} = requireCurrentTeam();
+      return kind === 'project' ? repository.getProjectShareStatus(id) : repository.getSetlistShareStatus(id);
+    },
+    loadManagerCandidates(kind, id) {
+      const {repository} = requireCurrentTeam();
+      return kind === 'project' ? repository.listProjectManagerCandidates(id) : repository.listSetlistManagerCandidates(id);
+    },
+    async onAppointManager(kind, id, userId) {
+      const {repository, team} = requireCurrentTeam();
+      if (kind === 'project') await repository.appointProjectManager(id, userId);
+      else await repository.appointSetlistManager(id, userId);
+      if (activeLibraryIdRef.current === team.id && cloudRepositoryRef.current === repository) await loadTeamManagement();
+    },
+    async onRevokeManager(kind, id, userId) {
+      const {repository, team} = requireCurrentTeam();
+      await repository.revokeScopedManager(kind, id, userId);
+      if (activeLibraryIdRef.current === team.id && cloudRepositoryRef.current === repository) await loadTeamManagement();
+    },
+  };
+
   const handleCreateTeamInvite = async () => {
     const repository = cloudRepositoryRef.current;
     if (!repository || !activeCloudLibrary || !teamInviteEmail.trim()) return;
@@ -6042,15 +6126,20 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
 
   const refreshShareContacts = async () => {
     const repository = cloudRepositoryRef.current;
-    if (!repository) return;
+    const library = activeCloudLibrary;
+    const actor = authenticatedUser?.id;
+    if (!repository || !library || !actor || activeLibraryIdRef.current !== library.id) return;
+    const scope = JSON.stringify([actor, library.id]);
+    const current = () => cloudRepositoryRef.current === repository && activeLibraryIdRef.current === library.id
+      && workspaceAccount.current === actor;
     try {
       setIsLoadingShareContacts(true);
-      const list = await repository.getShareContacts();
-      setShareContacts(list);
+      const list = await repository.getShareContacts(library.kind === 'team' ? library.id : undefined);
+      if (current()) { contactScope.current = scope; setShareContacts(list); }
     } catch {
-      // Silent; the picker simply shows no contacts.
+      if (current()) { contactScope.current = null; setShareContacts([]); }
     } finally {
-      setIsLoadingShareContacts(false);
+      if (current()) setIsLoadingShareContacts(false);
     }
   };
 
@@ -6247,7 +6336,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   const renderShareContactPicker = (resourceType: ShareContactResourceType, resourceId: string) => (
     <ShareContactPicker
       language={language}
-      contacts={shareContacts}
+      contacts={contactScope.current === JSON.stringify([authenticatedUser?.id, activeLibraryId]) ? shareContacts : []}
       loading={isLoadingShareContacts}
       sharing={isSharingToContacts}
       labels={{
@@ -8645,11 +8734,12 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
 
   useEffect(() => {
     if (usingStartupCache || !hasVerifiedAuth || !authenticatedUser || !activeCloudLibrary || workspaceIsDirty
-      || workspaceOwnerId !== authenticatedUser.id || isLoadingCloudWorkspace || isSwitchingLibrary || isImportPromptOpen) return;
+      || revokedLibraryIdsRef.current.has(activeCloudLibrary.id) || workspaceOwnerId !== authenticatedUser.id || isLoadingCloudWorkspace || isSwitchingLibrary || isImportPromptOpen) return;
     const snapshot = { user: authenticatedUser, library: activeCloudLibrary, libraries: cloudLibraries,
       workspace: { songs, setlists, projects, joinedSetlists, joinedProjects, lastSavedAt } };
     rememberViewedLibrary({ ...snapshot, version: 1, cachedAt: Date.now() });
     const timer = setTimeout(() => {
+      if (revokedLibraryIdsRef.current.has(snapshot.library.id)) return;
       void saveCloudWorkspaceCache(snapshot).catch(() => {
         toast.info(language === 'zh' ? '目前可正常使用，但這台裝置的離線快取未能更新。' : 'The workspace is available, but this device could not update its offline cache.', { id: 'cloud-cache-warning' });
       });
@@ -12617,6 +12707,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
             libraries={workspaceLibraryButtons}
             activeId={activeCloudLibrary?.id ?? workspaceLibraryButtons[0]?.id}
             loadMyScope={cloudRepositoryRef.current?.getMyTeamManagementScope}
+            loadTestWorkspace={cloudRepositoryRef.current?.teamOwnership?.testerWorkspace}
             activeScope={isTeamWorkspace && !isSwitchingLibrary && !isLoadingCloudWorkspace
               ? { projects, setlists } : undefined}
             disabled={cloudLibraries.length === 0 || isSwitchingLibrary || activeCloudMutationCount > 0}
@@ -16597,6 +16688,16 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
           language={language}
           teamName={activeCloudLibrary?.name ?? ''}
           currentUserRole={activeLibraryRole}
+          dashboard={teamPermissionsDashboard}
+          initialView="permissions"
+          ownerActionBusy={ownerActionBusy}
+          ownerSettings={activeLibraryRole === 'owner' && cloudRepositoryRef.current?.teamOwnership && <TeamOwnerSettings
+            language={language} teamName={activeCloudLibrary?.name ?? ''} members={teamManagement?.members ?? []}
+            rename={renameActiveTeam} transfer={transferActiveTeam} remove={deleteActiveTeam}
+            previewDeletion={() => { const {operations, team} = requireCurrentOwner(); return operations.previewDeletion(team.id); }}
+            loadAccess={() => { const {operations, team} = requireCurrentOwner(); return operations.testingAccess(team.id); }}
+            revokeAccess={async userId => { const {operations, team} = requireCurrentOwner(); await operations.revokeTestingAccess(team.id,userId); }}
+            onBusyChange={setOwnerActionBusy} />}
           snapshot={teamManagement}
           loading={isLoadingTeamManagement}
           error={teamManagementError}

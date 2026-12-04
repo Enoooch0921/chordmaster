@@ -26,7 +26,8 @@ const historicalCutoffs = new Map([
   ['independent_team_roles_upgrade.sql', '20261204152103_team_admin_shared_resources.sql'],
 ]);
 if (!tests.length) tests.push(...historicalCutoffs.keys(), 'team_invite_inbox.sql', 'shared_setlist_roles.sql',
-  'scoped_share_rosters.sql', 'song_share_imports.sql', 'independent_team_roles.sql', 'scoped_setlist_content.sql');
+  'scoped_share_rosters.sql', 'song_share_imports.sql', 'independent_team_roles.sql', 'scoped_setlist_content.sql',
+  'private_team_test_workspaces.sql', 'team_identity_and_deletion.sql');
 
 // A migration test may seed records, then apply a migration as a psql include
 // before checking the transformed rows. Keep that order inside its transaction.

@@ -242,3 +242,102 @@ describe('TeamManagementDialog', () => {
     expect(screen.queryByRole('button', { name: '已複製' })).not.toBeInTheDocument();
   });
 });
+
+describe('Team permissions dashboard', () => {
+  const createDashboard = () => {
+    const managers = new Set(['lead']);
+    const candidates = [{userId:'first',name:'晨光'},{userId:'second',name:'小溪'}];
+    return {
+      projects:[{id:'p',name:'禱告會'}],
+      setlists:[{id:'s',name:'早堂',projectId:'p'},{id:'other',name:'早堂',projectId:null}],
+      loadRoster:vi.fn(async () => ({activeToken:null,activeCreatedAt:null,canAppointSetlistManagers:true,canAppointProjectManagers:true,
+        participantCount:managers.size+2,participants:[
+          {userId:'owner',name:'恩',email:'',joinedAt:'',teamRole:'owner' as const,sources:[]},
+          {userId:'pap',name:'樹',email:'',joinedAt:'',sources:[{kind:'project' as const,id:'p',name:'禱告會',role:'manager' as const}]},
+          ...[...managers].map(userId=>({userId,name:candidates.find(c=>c.userId===userId)?.name ?? '雙重職務',email:'',joinedAt:'',teamRole:'editor' as const,
+            sources:[{kind:'setlist' as const,id:'s',name:'早堂',role:'manager' as const}]})),
+        ]})),
+      loadManagerCandidates:vi.fn(async()=>candidates.filter(person=>!managers.has(person.userId))),
+      onAppointManager:vi.fn(async(_kind:string,_id:string,userId:string)=>{managers.add(userId);}),
+      onRevokeManager:vi.fn(async(_kind:string,_id:string,userId:string)=>{managers.delete(userId);}),
+    };
+  };
+
+  it('finds a named setlist, appoints two people in scope and revokes one without changing inherited or library access',async()=>{
+    const user=userEvent.setup(), dashboard=createDashboard();
+    render(<TeamManagementDialog {...makeProps()} currentUserRole="admin" dashboard={dashboard} initialView="permissions" ownerSettings={<h3>機密設定</h3>}/>);
+    expect(screen.queryByRole('button',{name:'擁有者設定'})).toBeNull();
+    expect(dashboard.loadRoster).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button',{name:/歌單\s*2/}));
+    await user.type(screen.getByRole('textbox',{name:'搜尋歌單或所屬專案'}),'禱告會');
+    const open=screen.getByRole('button',{name:'早堂 · 禱告會'});
+    open.focus(); await user.keyboard('{Enter}');
+    expect(await screen.findByRole('heading',{name:'早堂'})).toHaveFocus();
+    expect(dashboard.loadRoster).toHaveBeenCalledWith('setlist','s');
+    expect(await screen.findByText('專案管理員 · 繼承自禱告會')).toBeInTheDocument();
+    expect(screen.queryByRole('button',{name:'解除樹的管理職務'})).toBeNull();
+    const managerRow=screen.getByText('雙重職務').closest('li')!;
+    expect(within(managerRow).getByText('歌曲庫管理員')).toBeVisible();
+    expect(within(managerRow).getByText('歌單管理員')).toBeVisible();
+    for(const [id,name] of [['first','晨光'],['second','小溪']]) {
+      await user.click(await screen.findByRole('button',{name:'任命歌單管理員'}));
+      await user.selectOptions(await screen.findByLabelText('選擇成員'),id);
+      await user.click(screen.getByRole('button',{name:'確認任命'}));
+      await screen.findByRole('button',{name:'解除'+name+'的管理職務'});
+      expect(dashboard.onAppointManager).toHaveBeenCalledWith('setlist','s',id);
+    }
+    const remove=screen.getByRole('button',{name:'解除晨光的管理職務'});
+    await user.click(remove);
+    expect(screen.getByRole('button',{name:'取消'})).toHaveFocus();
+    await user.keyboard('{Enter}'); await waitFor(()=>expect(remove).toHaveFocus());
+    expect(dashboard.onRevokeManager).not.toHaveBeenCalled();
+    await user.click(remove); await user.click(screen.getByRole('button',{name:'確認解除'}));
+    await screen.findByText('已解除晨光在「早堂」的管理職務。');
+    expect(dashboard.onRevokeManager).toHaveBeenCalledWith('setlist','s','first');
+    expect(await screen.findByRole('button',{name:'解除小溪的管理職務'})).toBeVisible();
+    expect(screen.queryByRole('button',{name:'解除晨光的管理職務'})).toBeNull();
+    await user.click(screen.getByRole('button',{name:'返回專案與歌單'}));
+    expect(screen.getByRole('button',{name:'早堂 · 禱告會'})).toHaveFocus();
+  });
+
+  it('opens a resource from a member’s scope and limits owner settings to the current owner',async()=>{
+    const user=userEvent.setup(), opts=makeProps(), dashboard=createDashboard();
+    opts.snapshot!.members[1].scope={projects:[{id:'p',name:'禱告會',archived:false}],setlists:[]};
+    const props={...opts,dashboard,ownerSettings:<h3>移轉團隊所有權</h3>};
+    const view=render(<TeamManagementDialog {...props}/>);
+    await user.click(screen.getByRole('button',{name:'擁有者設定'}));
+    expect(screen.getByRole('heading',{name:'移轉團隊所有權'})).toBeVisible();
+    view.rerender(<TeamManagementDialog {...props} ownerActionBusy/>);
+    expect(screen.getByRole('button',{name:'專案與歌單'})).toBeDisabled();
+    expect(screen.getByRole('button',{name:'關閉團隊管理'})).toBeDisabled();
+    fireEvent(screen.getByRole('dialog'),new Event('cancel',{cancelable:true}));
+    expect(props.onClose).not.toHaveBeenCalled();
+    view.rerender(<TeamManagementDialog {...props} currentUserRole="admin"/>);
+    expect(screen.queryByRole('heading',{name:'移轉團隊所有權'})).toBeNull();
+    expect(screen.queryByRole('button',{name:'擁有者設定'})).toBeNull();
+    const row=screen.getByText('Joseph').closest('li')!;
+    await user.click(row.querySelector('summary')!);
+    await user.click(within(row).getByRole('button',{name:'禱告會'}));
+    expect(await screen.findByRole('heading',{name:'禱告會'})).toBeVisible();
+    expect(dashboard.loadRoster).toHaveBeenCalledWith('project','p');
+  });
+
+  it('ignores a late roster, supports retry and honors the current roster authority',async()=>{
+    const user=userEvent.setup(), dashboard=createDashboard();
+    let finish!: (value:Awaited<ReturnType<typeof dashboard.loadRoster>>) => void;
+    const previous=await dashboard.loadRoster();
+    dashboard.loadRoster.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;})).mockRejectedValueOnce(Error('offline'))
+      .mockResolvedValue({...previous,canAppointProjectManagers:false,canAppointSetlistManagers:false});
+    render(<TeamManagementDialog {...makeProps()} language="en" dashboard={dashboard} initialView="permissions"/>);
+    await user.click(screen.getByRole('button',{name:'禱告會'}));
+    await user.click(screen.getByRole('button',{name:'Back to projects and setlists'}));
+    await user.click(screen.getByRole('button',{name:/Setlists\s*2/}));
+    await user.click(screen.getByRole('button',{name:'早堂 · Unfiled setlist'}));
+    await screen.findByRole('alert');
+    finish(previous);
+    await user.click(screen.getByRole('button',{name:'Retry'}));
+    await screen.findByText('Team Owner · Entire team');
+    expect(screen.queryByRole('button',{name:'Appoint a setlist manager'})).toBeNull();
+    expect(dashboard.loadRoster).toHaveBeenLastCalledWith('setlist','other');
+  });
+});

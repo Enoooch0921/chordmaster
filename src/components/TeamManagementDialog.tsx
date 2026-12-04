@@ -1,15 +1,22 @@
 import { useNativeDialogMotion } from '../hooks/useNativeDialogMotion';
 import { useContentSwitchMotion } from '../hooks/useContentSwitchMotion';
-import { useId, useRef, useState } from 'react';
+import { useId, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowLeft, Check, ChevronDown, Copy, LoaderCircle, Search, UserMinus, UserPlus, X } from 'lucide-react';
 import { EDITABLE_TEAM_ROLES, TEAM_ROLES, canManageTeamMember, getAssignableTeamRoles, getTeamRoleDescription, getTeamRoleLabel } from '../constants/teamRoles';
 import type { AppLanguage, LibraryRole, TeamInvite, TeamManagementSnapshot, TeamMember } from '../types';
 import TeamScopeDetails from './TeamScopeDetails';
+import TeamPermissionDashboard, { type ResourceSelection, type TeamPermissionDashboardData } from './TeamPermissionDashboard';
+
+type DashboardSection = 'people' | 'permissions' | 'invites' | 'owner';
 
 interface TeamManagementDialogProps {
   language: AppLanguage;
   teamName: string;
+  dashboard?: TeamPermissionDashboardData;
+  ownerSettings?: ReactNode;
+  ownerActionBusy?: boolean;
+  initialView?: DashboardSection;
   currentUserRole: LibraryRole;
   snapshot: TeamManagementSnapshot | null;
   loading: boolean;
@@ -70,16 +77,26 @@ export default function TeamManagementDialog(props: TeamManagementDialogProps) {
   const titleId = useId();
   const emailId = useId();
   const roleId = useId();
-  const [view, setView] = useState<'members' | 'invites' | 'invite'>('members');
+  const [requestedView, setView] = useState<'members' | 'invites' | 'invite' | 'permissions' | 'owner'>(
+    props.initialView === 'people' || !props.initialView ? 'members' : props.initialView
+  );
+  const [selectedResource, setSelectedResource] = useState<ResourceSelection | null>(null);
   const [query, setQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState<DirectoryRole | 'all'>('all');
   const [pendingActionId, setPendingActionId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [copyError, setCopyError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const canManage = currentUserRole === 'owner' || currentUserRole === 'admin';
+  const dashboardAvailable = Boolean(canManage && props.dashboard);
+  const ownerAvailable = currentUserRole === 'owner' && Boolean(props.ownerSettings);
+  const view = (requestedView === 'permissions' && !dashboardAvailable) || (requestedView === 'owner' && !ownerAvailable) ? 'members' : requestedView;
+  const showingPermissions = dashboardAvailable && view === 'permissions';
+  const showingOwner = ownerAvailable && view === 'owner';
+  const showingDirectory = !showingPermissions && !showingOwner;
   const members = snapshot?.members ?? [];
   const invites = snapshot?.invites ?? [];
-  const busy = creatingInvite || Boolean(updatingUserId) || pendingActionId !== null;
+  const busy = Boolean(props.ownerActionBusy) || creatingInvite || Boolean(updatingUserId) || pendingActionId !== null;
   const normalizedQuery = query.trim().toLocaleLowerCase();
   const matchesQuery = (name: string, email: string) => `${name} ${email}`.toLocaleLowerCase().includes(normalizedQuery);
   const visibleMembers = members.filter((member) => (roleFilter === 'all' || memberDirectoryRoles(member).includes(roleFilter)) && matchesQuery(member.name, member.email));
@@ -91,7 +108,6 @@ export default function TeamManagementDialog(props: TeamManagementDialogProps) {
     ? (zh ? '專案管理員' : 'Project Manager') : getTeamRoleLabel(role, language);
   const hasDirectoryFilter = Boolean(query.trim()) || roleFilter !== 'all';
   const assignableRoles = getAssignableTeamRoles(currentUserRole);
-  const canManage = currentUserRole === 'owner' || currentUserRole === 'admin';
   const creating = creatingInvite || pendingActionId === 'create-invite';
 
   useNativeDialogMotion(dialogRef, 'modal');
@@ -132,17 +148,29 @@ export default function TeamManagementDialog(props: TeamManagementDialogProps) {
         <header className="flex shrink-0 items-center gap-3 px-4 pb-2 pt-4 sm:px-6">
           <div className="min-w-0 flex-1">
             <h2 id={titleId} className="truncate text-xl font-semibold tracking-tight" title={teamName}>{teamName}</h2>
-            <p className="mt-1 text-xs text-stone-500">{zh ? '你是' : 'Your role: '}{getTeamRoleLabel(currentUserRole, language)}{canManage ? (zh ? ' · 全團隊管理' : ' · Team-wide access') : ''}</p>
+            <p className="mt-1 text-xs text-stone-500">{dashboardAvailable ? (zh ? '權限儀表板 · ' : 'Permissions dashboard · ') : (zh ? '你是' : 'Your role: ')}{getTeamRoleLabel(currentUserRole, language)}{canManage ? (zh ? ' · 全團隊管理' : ' · Team-wide access') : ''}</p>
           </div>
           <button type="button" onClick={onClose} disabled={busy} autoFocus aria-label={zh ? '關閉團隊管理' : 'Close team management'} className="ui-press flex size-11 shrink-0 items-center justify-center rounded-full text-stone-400 transition-colors hover:bg-stone-100 hover:text-stone-700 disabled:opacity-40"><X size={19} /></button>
         </header>
+
+        {(dashboardAvailable || ownerAvailable) && <nav aria-label={zh ? '權限儀表板導覽' : 'Permissions dashboard navigation'} className="mx-4 mb-1 flex shrink-0 flex-wrap gap-1 rounded-xl bg-stone-100 p-1 sm:mx-6">
+          {([
+            ['members', zh ? '人員與邀請' : 'People and invites', showingDirectory],
+            ...(dashboardAvailable ? [['permissions', zh ? '專案與歌單' : 'Projects and setlists', showingPermissions] as const] : []),
+            ...(ownerAvailable ? [['owner', zh ? '擁有者設定' : 'Owner settings', showingOwner] as const] : []),
+          ] as const).map(([target, label, active]) => <button type="button" key={target} aria-pressed={active} disabled={busy}
+            className={`ui-press min-h-11 flex-1 rounded-lg px-2 text-xs font-semibold focus-visible:outline-indigo-600 sm:text-sm ${active ? 'bg-white text-stone-900 shadow-sm' : 'text-stone-600 hover:text-stone-900'}`}
+            onClick={() => setView(target)}>{label}</button>)}
+        </nav>}
 
         {error || actionError || copyError ? <div role="alert" className="mx-4 mb-2 max-h-28 shrink-0 overflow-y-auto rounded-md bg-rose-50 px-3 py-2 text-xs leading-5 text-rose-700 sm:mx-6">
           <p className="whitespace-pre-line break-words">{error || actionError || copyError}</p>
           {error ? <button type="button" onClick={onRetry} disabled={loading || busy} className="min-h-11 font-medium underline">{zh ? '重新載入' : 'Try again'}</button> : null}
         </div> : null}
 
-        <section aria-label={zh ? '團隊名單' : 'Team directory'} className={`${view === 'invite' ? 'hidden' : 'flex'} min-h-0 flex-auto flex-col`}>
+        {showingPermissions && props.dashboard && <TeamPermissionDashboard language={language} data={props.dashboard} selection={selectedResource} onSelect={setSelectedResource}/>}
+        {showingOwner && <section aria-label={zh ? '擁有者設定' : 'Owner settings'} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-5 sm:px-6">{props.ownerSettings}</section>}
+        {showingDirectory && <><section aria-label={zh ? '團隊名單' : 'Team directory'} className={`${view === 'invite' ? 'hidden' : 'flex'} min-h-0 flex-auto flex-col`}>
           <div className="flex shrink-0 items-center justify-between gap-2 px-4 sm:px-6">
             <nav aria-label={zh ? '名單分類' : 'Directory views'} className="flex gap-5">
               {(['members', 'invites'] as const).map((tab) => <button key={tab} type="button" aria-pressed={view === tab}
@@ -204,7 +232,8 @@ export default function TeamManagementDialog(props: TeamManagementDialogProps) {
                   </div>
                   <div className="pb-1 pl-10 pr-1">
                     {scopedRoles.length > 0 && <p className="text-xs font-medium text-stone-700">{scopedRoles.map(directoryLabel).join(' · ')}</p>}
-                    <TeamScopeDetails language={language} role={member.role} scope={member.scope} /></div>
+                    <TeamScopeDetails language={language} role={member.role} scope={member.scope}
+                      onOpenResource={dashboardAvailable ? (kind, id) => { setSelectedResource({kind,id}); setView('permissions'); } : undefined}/></div>
                 </li>;
               })}
             </ul> : null}
@@ -232,7 +261,7 @@ export default function TeamManagementDialog(props: TeamManagementDialogProps) {
           </form>
           {inviteShareUrl ? <div role="status" className="mb-4 border-l-2 border-stone-300 pl-3 text-xs text-stone-600"><p className="flex items-center gap-1.5 font-medium"><Check size={14} />{zh ? '邀請連結已準備好' : 'Your invitation link is ready'}</p><button type="button" onClick={() => void copyLink(inviteShareUrl, () => onCopyUrl(inviteShareUrl))} className="inline-flex min-h-11 items-center gap-1.5 text-stone-800 underline underline-offset-4"><Copy size={13} />{copiedId === inviteShareUrl ? (zh ? '已複製' : 'Copied') : (zh ? '複製邀請連結' : 'Copy invite link')}</button></div> : null}
           <TeamRoleGuide language={language} />
-        </aside>
+        </aside></>}
       </div>
     </dialog>, document.body,
   );

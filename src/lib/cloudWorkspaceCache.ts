@@ -65,6 +65,21 @@ export const loadCloudStartupCache = async (): Promise<CloudWorkspaceCache | nul
 };
 
 let pendingWrite: Promise<unknown> = Promise.resolve();
+
+export const forgetDeletedWorkspace = (userId: string, libraryId: string) => {
+  const key = keyFor(userId, libraryId);
+  recent.delete(key);
+  const operation = pendingWrite.catch(() => undefined).then(async () => {
+    try { await writeWorkspaceCache(key, null); } catch { /* Storage may be unavailable. */ }
+    try {
+      window.localStorage.removeItem(key);
+      const pointer = JSON.parse(window.localStorage.getItem(POINTER_KEY) ?? 'null');
+      if (pointer?.userId === userId && pointer.libraryId === libraryId) window.localStorage.removeItem(POINTER_KEY);
+    } catch { /* Storage may be unavailable. */ }
+  });
+  pendingWrite = operation;
+  return operation;
+};
 export const saveCloudWorkspaceCache = (input: Omit<CloudWorkspaceCache, 'version' | 'cachedAt'>) => {
   const epoch = pointerEpoch;
   // Copy only identity/display information; never store sessions or credentials.

@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
-import { clearCloudStartupPointer, loadCloudStartupCache, loadCloudWorkspaceCache, saveCloudWorkspaceCache } from './cloudWorkspaceCache';
+import { clearCloudStartupPointer, forgetDeletedWorkspace, loadCloudStartupCache, loadCloudWorkspaceCache, saveCloudWorkspaceCache } from './cloudWorkspaceCache';
 import { saveActiveLibraryPreference } from './activeLibraryPreference';
 import * as database from './workspaceDatabase';
 import type { CloudWorkspaceCache } from './cloudWorkspaceCache';
@@ -62,4 +62,12 @@ it('rejects a corrupt cache instead of opening a broken workspace', async () => 
   await saveCloudWorkspaceCache(fixture);
   await database.writeWorkspaceCache(`cloud-cache:${fixture.user.id}:team`, '{"version":1}');
   expect(await loadCloudStartupCache()).toBeNull();
+});
+
+it('removes a deleted team even if its cache write was already queued', async () => {
+  const pending = saveCloudWorkspaceCache(fixture);
+  await forgetDeletedWorkspace(fixture.user.id, 'team');
+  await pending;
+  expect(await loadCloudStartupCache()).toBeNull();
+  expect(await loadCloudWorkspaceCache(fixture.user.id, 'team')).toBeNull();
 });

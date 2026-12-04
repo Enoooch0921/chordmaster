@@ -85,12 +85,14 @@ export const readWorkspaceCache = async (key: string): Promise<unknown> => {
   } finally { db.close(); }
 };
 
-export const writeWorkspaceCache = async (key: string, value: string) => {
+export const writeWorkspaceCache = async (key: string, value: string | null) => {
   const db = await openDatabase();
   try {
     await new Promise<void>((resolve, reject) => {
       const transaction = db.transaction(STORE, 'readwrite');
-      transaction.objectStore(STORE).put(value, key);
+      const store = transaction.objectStore(STORE);
+      if (value === null) store.delete(key);
+      else store.put(value, key);
       transaction.oncomplete = () => resolve();
       transaction.onabort = () => reject(transaction.error);
     });
