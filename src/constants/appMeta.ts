@@ -95,6 +95,15 @@ const localizedMeta: Record<AppLanguage, {
       {
         version: APP_VERSION,
         date: '2026-12-04',
+        title: 'Keep team drafts when updating',
+        bullets: [
+          'Update Now keeps unsaved team edits on this device before reloading. After reopening, restore the draft and select Save Changes to upload it.',
+          'If the draft cannot be stored on this device, the page stays open with your edits.'
+        ]
+      },
+      {
+        version: '0.12.103',
+        date: '2026-12-04',
         title: 'Clearer notation shortcut hints',
         bullets: [
           'Hover over or focus a function key to see its simplest shortcut, including rhythm accent and editor close controls.',
@@ -1686,6 +1695,15 @@ const localizedMeta: Record<AppLanguage, {
     changelogEntries: [
       {
         version: APP_VERSION,
+        date: '2026-12-04',
+        title: '更新時保留團隊草稿',
+        bullets: [
+          '按「立即更新」時，先將未儲存的團隊修改留在本機再重新載入。重開後可恢復草稿，按「儲存修改」上傳。',
+          '本機草稿寫入失敗時，會保留原分頁和畫面上的修改。'
+        ]
+      },
+      {
+        version: '0.12.103',
         date: '2026-12-04',
         title: '精簡編譜快捷鍵提示',
         bullets: [

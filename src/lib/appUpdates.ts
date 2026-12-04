@@ -1,5 +1,5 @@
 const activationError = () => new Error(
-  '新版尚未切換完成。請確認內容已同步，關閉所有 ChordMaster 視窗後重新開啟；不需要清除瀏覽器資料。 / The new version has not taken over. After syncing, close all ChordMaster windows and reopen the app. Do not clear browser data.'
+  '新版尚未切換完成。請關閉所有 ChordMaster 視窗後重新開啟。保留瀏覽器資料，以便取回本機草稿。 / The new version has not taken over. Close all ChordMaster windows and reopen the app. Keep browser data so you can recover local drafts.'
 );
 
 /** Installed updates are offered explicitly; changing controllers never reloads other tabs. */

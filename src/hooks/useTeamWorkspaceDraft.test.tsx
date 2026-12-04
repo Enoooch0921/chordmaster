@@ -27,15 +27,20 @@ describe('team draft lifecycle', () => {
     await writeTeamDraft('u', 't', edited, base);
     const hook = renderHook(() => useTeamWorkspaceDraft({ ...options, dirty: true }));
     expect(hook.result.current.ready).toBe(false);
+    expect(hook.result.current.checkpoint('u', 't')).toBeNull();
     act(() => window.dispatchEvent(new Event('pagehide')));
     await waitFor(() => expect(hook.result.current.pending?.workspace).toEqual(edited));
+    expect(hook.result.current.checkpoint('u', 't')).toBeNull();
     act(() => window.dispatchEvent(new Event('pagehide')));
     expect((await readTeamDraft('u', 't'))?.workspace).toEqual(edited);
   });
 
   it('does not write a team snapshot into another account during a loading transition', async () => {
     const hook = renderHook((props) => useTeamWorkspaceDraft(props), { initialProps: { ...options, dirty: true, workspace: edited } });
+    const checkpoint = hook.result.current.checkpoint;
     hook.rerender({ ...options, userId: 'other', loading: true, dirty: true, workspace: edited });
+    expect(checkpoint('u', 't')).toBeNull();
+    expect(checkpoint('other', 't')).toBeNull();
     act(() => window.dispatchEvent(new Event('pagehide')));
     expect(await readTeamDraft('other', 't')).toBeNull();
     expect(hook.result.current.pending).toBeNull();

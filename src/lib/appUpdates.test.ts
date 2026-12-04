@@ -135,7 +135,7 @@ describe('explicit app updates', () => {
   it('gives recovery steps immediately instead of waiting for a nonexistent worker', async () => {
     const { updates, registration, reload } = setup();
     registration.waiting = null;
-    await expect(updates.apply(async () => {})).rejects.toThrow('不需要清除瀏覽器資料');
+    await expect(updates.apply(async () => {})).rejects.toThrow('保留瀏覽器資料，以便取回本機草稿');
     expect(registration.update).not.toHaveBeenCalled();
     expect(reload).not.toHaveBeenCalled();
   });

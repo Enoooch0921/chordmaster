@@ -12951,6 +12951,16 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       ? (language === 'zh' ? '請先完成目前的編輯或草稿處理，再更新。' : 'Finish the current editor or draft recovery before updating.')
       : undefined;
 
+  const commitDraftForAppUpdate = useStableEvent((draft: PreviewEditSession) => {
+    const canApply = isSetlistMode
+      ? canEditSelectedSetlistContent && activeSetlistEditableSong && draft.previewIdentity === selectedSetlistSong?.id
+      : canEditTeamSongs && hasSongs && draft.previewIdentity === song?.id;
+    if (!canApply) throw new Error(language === 'zh'
+      ? '樂譜或編輯權限已變更。請保留目前分頁，確認修改後再更新。'
+      : 'The chart or your editing access changed. Keep this tab open and review your edits before updating.');
+    commitPreviewEditSession(draft);
+  });
+
   const prepareForAppUpdate = async () => {
     if (appUpdateBlockedReason) throw new Error(appUpdateBlockedReason);
     // A dialog may own text that has not reached workspace state yet.
@@ -12967,14 +12977,36 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     assertCurrent();
     const draft = previewEditSessionRef.current;
     if (draft?.dirty) {
-      commitPreviewEditSession(draft);
+      commitDraftForAppUpdate(draft);
       await waitForWorkspaceStateCommit();
     }
     if (joinedHistoryWork.current.pending) await joinedHistoryWork.current.queue;
-    if (workspacePersistenceInFlightRef.current) await workspacePersistenceInFlightRef.current;
+    const pendingSave = workspacePersistenceInFlightRef.current;
+    if (pendingSave) {
+      if (isTeamWorkspace) await pendingSave.catch(() => undefined);
+      else await pendingSave;
+      await waitForWorkspaceStateCommit();
+    }
     assertCurrent();
     const latest = exitFlushRef.current;
-    if (latest.isDirty) {
+    if (!latest.isDirty) return;
+    if (latest.isTeam) {
+      const checkpoint = latest.userId && latest.libraryId
+        ? teamDraft.checkpoint(latest.userId, latest.libraryId) : null;
+      if (!checkpoint) throw new Error(language === 'zh'
+        ? '本機團隊草稿尚未準備好。請等草稿讀取完成後，再按立即更新。'
+        : 'The local team draft is not ready. Wait for it to finish loading, then choose Update now.');
+      try {
+        // Updating the app is safe once the draft is durable. Team uploads
+        // still go through the normal save and permission checks.
+        await checkpoint;
+      } catch {
+        throw new Error(language === 'zh'
+          ? '無法將團隊修改儲存為本機草稿。請保留此分頁，儲存修改後再更新。'
+          : 'Could not keep the team edits as a local draft. Keep this tab open and save your changes before updating.');
+      }
+      teamDraftsAwaitingReview.current.add(scope);
+    } else {
       await persistHistoryBaseline.current(latest.songs, latest.setlists, latest.projects);
     }
     assertCurrent();
@@ -12994,6 +13026,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     <>
     <ShortcutTooltip language={language} />
     <AppUpdateNotice language={language} hidden={isPerformanceMode || Boolean(drummerSession)}
+      savesTeamDraft={isTeamWorkspace && (workspaceIsDirty || Boolean(previewEditSession?.dirty))}
       blockedReason={appUpdateBlockedReason} prepare={prepareForAppUpdate} onUpdatingChange={setIsApplyingAppUpdate} />
     {isRestoringWorkspace && <AppLoadingScreen message={startupMessage}
       error={startupError}

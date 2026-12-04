@@ -1,43 +1,118 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
+import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
 import App from './App';
 import { ToastProvider } from './components/Toast';
+import { saveActiveLibraryPreference } from './lib/activeLibraryPreference';
+import { getNavigationStorageKey, saveNavigationLocation } from './lib/setlistNavigationMemory';
+import { readTeamDraft } from './lib/teamDrafts';
 import type { WorkspaceSnapshot } from './types';
 
-const updateMocks = vi.hoisted(() => ({ auth: 'unconfigured', reloaded: vi.fn(), persisted: vi.fn(async (..._args: unknown[]) => 1), apply: vi.fn() }));
+const updateMocks = vi.hoisted(() => ({
+  auth: 'unconfigured',
+  reloaded: vi.fn(),
+  persisted: vi.fn(async (..._args: unknown[]) => 1),
+  apply: vi.fn(),
+  listLibraries: vi.fn(),
+  loadLibraryWorkspace: vi.fn(),
+  saveSong: vi.fn(),
+  saveSetlist: vi.fn(),
+}));
+const originalIndexedDB = window.indexedDB;
+const userId = 'update-user';
+const teamLibraryId = 'update-team';
 let fixture: WorkspaceSnapshot;
 vi.mock('./lib/appUpdates', () => ({ appUpdates: {
   getSnapshot: () => true, subscribe: () => () => {},
   apply: async (prepare: () => Promise<void>) => { updateMocks.apply(); await prepare(); updateMocks.reloaded(); }
 } }));
-vi.mock('./lib/auth', () => ({ useSupabaseAuth: () => ({ user: null, session: null, status: updateMocks.auth, isConfigured: updateMocks.auth !== 'unconfigured', signInWithGoogle: vi.fn(), signOut: vi.fn() }) }));
+vi.mock('./lib/auth', () => ({ useSupabaseAuth: () => ({
+  user: updateMocks.auth === 'authenticated' ? { id: userId, email: 'test@example.invalid', name: 'Test' } : null,
+  session: updateMocks.auth === 'authenticated' ? { access_token: 'test' } : null,
+  status: updateMocks.auth,
+  isConfigured: updateMocks.auth !== 'unconfigured',
+  signInWithGoogle: vi.fn(),
+  signOut: vi.fn(),
+}) }));
 vi.mock('./lib/workspace', async original => ({ ...await original<typeof import('./lib/workspace')>(),
   loadPersistentWorkspaceSnapshot: async () => fixture,
   persistPersistentWorkspaceSnapshot: updateMocks.persisted,
 }));
+vi.mock('./lib/cloudWorkspaceCache', async original => ({ ...await original<typeof import('./lib/cloudWorkspaceCache')>(),
+  loadCloudStartupCache: async () => null, saveCloudWorkspaceCache: async () => undefined,
+}));
+vi.mock('./lib/repository', () => ({ createCloudRepository: () => ({
+  listLibraries: updateMocks.listLibraries,
+  loadLibraryWorkspace: updateMocks.loadLibraryWorkspace,
+  saveSong: updateMocks.saveSong,
+  saveSetlist: updateMocks.saveSetlist,
+  setActiveLibrary: async () => undefined,
+  getNotifications: async () => [],
+  getShareContacts: async () => [],
+  getPendingTeamInvites: async () => [],
+  getSetlistShareStatus: async () => ({ activeToken: null, activeCreatedAt: null, participantCount: 0, participants: [] }),
+  getSetlistEditorAssignments: async () => ({ members: [], assignments: [] }),
+  subscribeToLibraryChanges: () => () => {},
+}) }));
+vi.mock('./hooks/useSongEditingPresence', () => ({ useSongEditingPresence: () => ({ editors: [], failed: false }) }));
 beforeAll(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   window.matchMedia = vi.fn().mockImplementation(() => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   HTMLElement.prototype.scrollIntoView = vi.fn(); HTMLElement.prototype.scrollTo = vi.fn();
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  HTMLDialogElement.prototype.close = function () { this.open = false; };
 });
 beforeEach(() => {
   updateMocks.auth = 'unconfigured';
   localStorage.clear(); updateMocks.persisted.mockReset().mockResolvedValue(1); updateMocks.reloaded.mockClear(); updateMocks.apply.mockClear();
+  updateMocks.listLibraries.mockReset();
+  updateMocks.loadLibraryWorkspace.mockReset();
+  updateMocks.saveSong.mockReset().mockResolvedValue(undefined);
+  updateMocks.saveSetlist.mockReset().mockResolvedValue(undefined);
   const song = { id: 'update-song', updatedAt: 1, title: '更新前草稿', originalKey: 'C' as const, currentKey: 'C' as const,
     timeSignature: '4/4', sections: [{ id: 'verse', title: 'Verse', bars: [{ id: 'first', chords: ['C'] }] }] };
   fixture = { songs: [song], setlists: [{ id: 'set', name: '測試歌單', displayMode: 'chord-movable-key', createdAt: 1, updatedAt: 1,
     songs: [{ id: 'entry', setlistId: 'set', songId: song.id, order: 0, sectionOrder: ['verse'], songData: song }] }], projects: [], joinedSetlists: [], joinedProjects: [], lastSavedAt: 1 };
   localStorage.setItem('chordmaster.selected-setlist-id.v1', 'set');
 });
-afterEach(() => localStorage.clear());
-async function start(mode: string) {
-  localStorage.setItem('chordmaster.workspace-mode.v1', mode);
-  render(<MemoryRouter><ToastProvider><App /></ToastProvider></MemoryRouter>);
+afterEach(() => {
+  vi.stubGlobal('indexedDB', originalIndexedDB);
+  localStorage.clear();
+});
+
+const renderApp = () => render(<MemoryRouter><ToastProvider><App /></ToastProvider></MemoryRouter>);
+
+async function editChord() {
   await screen.findAllByRole('heading', { name: /^(?:1\. )?更新前草稿$/ });
   await waitFor(() => expect(document.querySelector('[data-preview-slot-index="0"]')).not.toBeNull());
   fireEvent.click(document.querySelector('[data-preview-slot-index="0"]')!);
   fireEvent.change(await screen.findByRole('textbox', { name: '和弦直接輸入' }), { target: { value: 'Em7' } });
+}
+
+async function start(mode: string) {
+  localStorage.setItem('chordmaster.workspace-mode.v1', mode);
+  renderApp();
+  await editChord();
+}
+
+async function startTeam(mode: 'songs' | 'setlists' = 'songs') {
+  updateMocks.auth = 'authenticated';
+  vi.stubGlobal('indexedDB', new IDBFactory());
+  const personal = { id: 'update-personal', name: '個人區', kind: 'personal', role: 'owner', ownerUserId: userId, createdAt: '', updatedAt: '' };
+  updateMocks.listLibraries.mockResolvedValue([personal, { ...personal, id: teamLibraryId, name: '更新測試團隊', kind: 'team' }]);
+  updateMocks.loadLibraryWorkspace.mockResolvedValue({ ...fixture, setlists: mode === 'setlists' ? fixture.setlists : [] });
+  saveActiveLibraryPreference(userId, teamLibraryId);
+  localStorage.setItem('chordmaster.workspace-mode.v1', mode);
+  if (mode === 'setlists') saveNavigationLocation(getNavigationStorageKey(userId, teamLibraryId), {
+    version: 1, workspaceMode: 'setlists', filter: { kind: 'all' }, parentFilter: { kind: 'all' },
+    view: 'detail', setlistId: 'set', songId: 'entry',
+  });
+  const view = renderApp();
+  if (mode === 'setlists') await screen.findByRole('textbox', { name: '歌單名稱' });
+  else await screen.findByRole('button', { name: '開啟歌曲：更新前草稿' });
+  await waitFor(() => expect(screen.getByRole('button', { name: '顯示工作區選項' })).toHaveAttribute('title', expect.stringContaining('更新測試團隊')));
+  return view;
 }
 it.each(['songs', 'setlists'])('persists the active %s draft before allowing a reload', async mode => {
   await start(mode);
@@ -55,6 +130,115 @@ it('keeps the page and edited score when saving fails', async () => {
   expect(updateMocks.reloaded).not.toHaveBeenCalled();
   expect(document.querySelector('[data-preview-clipboard-bar="first"]')).toHaveTextContent('Em7');
   expect(document.querySelector('[data-app-root]')).not.toHaveAttribute('inert');
+}, 15000);
+
+it('reopens an unsynced team update as a recoverable draft and waits for an explicit cloud save', async () => {
+  const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+  try {
+    const firstPage = await startTeam();
+    await editChord();
+    act(() => {
+      online.mockReturnValue(false);
+      window.dispatchEvent(new Event('offline'));
+    });
+    act(() => {
+      online.mockReturnValue(true);
+      window.dispatchEvent(new Event('online'));
+    });
+    await act(async () => { await readTeamDraft(userId, teamLibraryId); });
+    const update = screen.getByRole('button', { name: '立即更新' });
+    await waitFor(() => expect(update).toBeEnabled());
+    expect(within(screen.getByRole('complementary', { name: '版本更新' }))
+      .getByText('先將團隊修改保留為本機草稿，更新後可恢復並儲存。')).toBeInTheDocument();
+    fireEvent.click(update);
+    await waitFor(() => expect(updateMocks.reloaded).toHaveBeenCalledOnce(), { timeout: 5000 });
+
+    const draft = await readTeamDraft(userId, teamLibraryId);
+    expect(draft?.workspace.songs[0].sections[0].bars[0].chords).toEqual(['Em7', '', '', '']);
+    expect(draft?.baseline.songs[0].sections[0].bars[0].chords).toEqual(['C']);
+    expect(await readTeamDraft(userId, 'update-personal')).toBeNull();
+    expect(updateMocks.saveSong).not.toHaveBeenCalled();
+
+    firstPage.unmount();
+    renderApp();
+    const recovery = await screen.findByRole('dialog', { name: '找到尚未同步的團隊草稿' });
+    fireEvent.click(within(recovery).getByRole('button', { name: '恢復草稿' }));
+    await waitFor(() => expect(document.querySelector('[data-preview-clipboard-bar="first"]')).toHaveTextContent('Em7'));
+    expect(await readTeamDraft(userId, teamLibraryId)).not.toBeNull();
+    expect(updateMocks.saveSong).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(window, { key: 's', ctrlKey: true });
+    await waitFor(() => expect(updateMocks.saveSong).toHaveBeenCalledOnce());
+    const savedSong = updateMocks.saveSong.mock.lastCall?.[0] as WorkspaceSnapshot['songs'][number];
+    expect(savedSong.sections[0].bars[0].chords).toEqual(['Em7', '', '', '']);
+    await waitFor(async () => expect(await readTeamDraft(userId, teamLibraryId)).toBeNull());
+  } finally {
+    online.mockRestore();
+  }
+}, 15000);
+
+it('holds an update open when the edited team draft cannot be saved on this device', async () => {
+  await startTeam();
+  await editChord();
+  vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => {
+    throw new DOMException('Disk full', 'QuotaExceededError');
+  });
+  fireEvent.click(screen.getByRole('button', { name: '立即更新' }));
+  const notice = screen.getByRole('complementary', { name: '版本更新' });
+  expect(await within(notice).findByRole('alert')).toHaveTextContent(/本機草稿/);
+  expect(updateMocks.reloaded).not.toHaveBeenCalled();
+  expect(updateMocks.saveSong).not.toHaveBeenCalled();
+  expect(await readTeamDraft(userId, teamLibraryId)).toBeNull();
+  expect(document.querySelector('[data-preview-clipboard-bar="first"]')).toHaveTextContent('Em7');
+  expect(document.querySelector('[data-app-root]')).not.toHaveAttribute('inert');
+}, 15000);
+
+it('keeps a dirty team setlist score on its own draft during an online update', async () => {
+  await startTeam('setlists');
+  await editChord();
+  fireEvent.click(screen.getByRole('button', { name: '立即更新' }));
+  await waitFor(() => expect(updateMocks.reloaded).toHaveBeenCalledOnce());
+  const draft = await readTeamDraft(userId, teamLibraryId);
+  expect(draft?.workspace.setlists[0].songs[0].songData?.sections[0].bars[0].chords).toContain('Em7');
+  expect(draft?.baseline.setlists[0].songs[0].songData?.sections[0].bars[0].chords).toEqual(['C']);
+  expect(draft?.workspace.songs).toEqual([]);
+  expect(updateMocks.saveSong).not.toHaveBeenCalled();
+  expect(updateMocks.saveSetlist).not.toHaveBeenCalled();
+}, 15000);
+
+it('updates a clean connected team workspace without creating a draft', async () => {
+  await startTeam();
+  fireEvent.click(screen.getByRole('button', { name: '立即更新' }));
+  await waitFor(() => expect(updateMocks.reloaded).toHaveBeenCalledOnce());
+  expect(await readTeamDraft(userId, teamLibraryId)).toBeNull();
+  expect(updateMocks.saveSong).not.toHaveBeenCalled();
+}, 15000);
+
+it('checkpoints the team draft when an autosave already in progress fails', async () => {
+  let rejectSave!: (error: Error) => void;
+  updateMocks.saveSong.mockImplementationOnce(() => new Promise<void>((_resolve, reject) => {
+    rejectSave = reject;
+  }));
+  await startTeam();
+  await editChord();
+  fireEvent.click(screen.getByRole('button', { name: '完成' }));
+  await waitFor(() => expect(updateMocks.saveSong).toHaveBeenCalledOnce(), { timeout: 5000 });
+
+  const update = screen.getByRole('button', { name: '立即更新' });
+  expect(update).toBeEnabled();
+  fireEvent.click(update);
+  await act(async () => {
+    await new Promise<void>(resolve => {
+      window.requestAnimationFrame(() => { window.requestAnimationFrame(() => resolve()); });
+    });
+  });
+  expect(updateMocks.apply).toHaveBeenCalledOnce();
+  expect(updateMocks.reloaded).not.toHaveBeenCalled();
+  await act(async () => rejectSave(new Error('Failed to fetch')));
+  await waitFor(() => expect(updateMocks.reloaded).toHaveBeenCalledOnce());
+  expect(updateMocks.saveSong).toHaveBeenCalledOnce();
+  const draft = await readTeamDraft(userId, teamLibraryId);
+  expect(draft?.workspace.songs[0].sections[0].bars[0].chords).toEqual(['Em7', '', '', '']);
 }, 15000);
 
 it.each(['loading', 'offline'])('can apply an installed web update while authentication is %s', async status => {

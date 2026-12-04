@@ -104,6 +104,13 @@ export function useTeamWorkspaceDraft(options: Options) {
     ready,
     pending,
     error,
+    checkpoint: (expectedUserId: string, expectedLibraryId: string) => {
+      const snapshot = latest.current;
+      const target = scopeOf(snapshot);
+      if (!target || snapshot.loading || !snapshot.dirty || writableScope.current !== target
+          || snapshot.userId !== expectedUserId || snapshot.libraryId !== expectedLibraryId) return null;
+      return writeTeamDraft(expectedUserId, expectedLibraryId, snapshot.workspace, snapshot.baseline);
+    },
     dismiss: async () => {
       if (!userId || !libraryId) return;
       const token = generation.current;
