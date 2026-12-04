@@ -17,6 +17,7 @@ import type { AppLanguage, Song } from '../types';
 import { APP_NAME } from '../constants/appMeta';
 import { signInWithGoogleRedirect } from '../lib/auth';
 import { supabase } from '../lib/supabase';
+import { getAdminResourceLibrary } from '../lib/adminResourceLibrary';
 import { useSharedResource } from '../hooks/useSharedResource';
 
 const WORKSPACE_MODE_STORAGE_KEY = 'chordmaster.workspace-mode.v1';
@@ -77,11 +78,19 @@ export default function SharedChartPage() {
   const [authUserId, setAuthUserId] = useState<string | null>(null);
   const [account, setAccount] = useState<string | null>(null);
   const [authReady, setAuthReady] = useState(false);
-  const [membershipReady, setMembershipReady] = useState(false);
+
   const resource: InvitationResource | null = payload?.project
     ? { kind: 'project', id: payload.project.id, name: payload.project.name, token, language }
     : payload?.setlist ? { kind: 'setlist', id: payload.setlist.id, name: payload.setlist.name, token, language } : null;
-  const [isMember, setIsMember] = useState(false);
+  const [checkedAccess, setCheckedAccess] = useState<{
+    key: string; access: 'team' | 'joined' | 'new' | 'error';
+  } | null>(null);
+  const [accessRetry, setAccessRetry] = useState(0);
+  const resourceKind = resource?.kind;
+  const resourceId = resource?.id;
+  const accessKey = authUserId && resourceKind && resourceId ? JSON.stringify([authUserId, resourceKind, resourceId]) : null;
+  const access = checkedAccess?.key === accessKey ? checkedAccess?.access : undefined;
+  const membershipReady = access !== undefined;
   const [isJoining, setIsJoining] = useState(false);
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [joinError, setJoinError] = useState<string | null>(null);
@@ -153,25 +162,22 @@ export default function SharedChartPage() {
   }, [payload?.songBundle?.id]);
 
   useEffect(() => {
-    setIsMember(false);
-    setMembershipReady(false);
-    const resourceId = payload?.project?.id ?? payload?.setlist?.id;
-    if (!supabase || !authUserId || !resourceId) return;
+    if (!supabase || !authUserId || !resourceKind || !resourceId || !accessKey) return;
     let cancelled = false;
-    const isProject = Boolean(payload?.project);
-    const idColumn = isProject ? 'project_id' : 'setlist_id';
-
-    supabase
-      .from(isProject ? 'user_project_memberships' : 'user_setlist_memberships')
-      .select(idColumn)
-      .eq('user_id', authUserId)
-      .eq(idColumn, resourceId)
-      .maybeSingle()
-      .then(({ data, error }) => {
-        if (!cancelled) { setIsMember(!error && Boolean(data)); setMembershipReady(true); }
-      }, () => { if (!cancelled) setMembershipReady(true); });
+    const project = resourceKind === 'project';
+    const idColumn = project ? 'project_id' : 'setlist_id';
+    const directMembership = supabase.from(project ? 'user_project_memberships' : 'user_setlist_memberships')
+      .select(idColumn).eq('user_id', authUserId).eq(idColumn, resourceId).maybeSingle();
+    void Promise.allSettled([getAdminResourceLibrary(resourceKind, resourceId), directMembership]).then(([team, direct]) => {
+      if (cancelled) return;
+      const joined = direct.status === 'fulfilled' && !direct.value.error && Boolean(direct.value.data);
+      if (team.status === 'fulfilled' && team.value) setCheckedAccess({ key: accessKey, access: 'team' });
+      else if (joined) setCheckedAccess({ key: accessKey, access: 'joined' });
+      else if (team.status === 'rejected' || direct.status === 'rejected' || direct.value.error) setCheckedAccess({ key: accessKey, access: 'error' });
+      else setCheckedAccess({ key: accessKey, access: 'new' });
+    });
     return () => { cancelled = true; };
-  }, [authUserId, payload?.setlist?.id, payload?.project?.id]);
+  }, [authUserId, resourceKind, resourceId, accessKey, accessRetry]);
 
   const openResource = (id: string) => {
     if (!resource) return;
@@ -290,7 +296,7 @@ export default function SharedChartPage() {
   if (!isLoading && !errorMessage && resource) return <InvitationPage
     setlist={payload?.setlist} project={payload?.project} language={language} onLanguage={setLanguage}
     signedIn={Boolean(authUserId)} account={account} checking={!authReady || Boolean(authUserId && !membershipReady)}
-    member={isMember} busy={isJoining || isSigningIn} error={joinError} refreshFailed={refreshFailed}
+    access={access} onRetryAccess={() => { setCheckedAccess(null); setAccessRetry(count => count + 1); }} busy={isJoining || isSigningIn} error={joinError} refreshFailed={refreshFailed}
     inAppBrowser={isInAppBrowser} linkCopied={linkCopied} onCopy={() => void handleCopyShareLink()}
     onSignIn={event => void handleSignIn(event)} onJoin={event => void handleJoin(event)} onOpen={event => void handleOpen(event)}
   />;

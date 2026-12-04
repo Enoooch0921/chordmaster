@@ -506,9 +506,9 @@ select pg_temp.expect_error(
 reset role;
 
 -- Viewer remains read-only even when historic rows say created_by=viewer.
-insert into public.user_project_memberships(user_id, project_id, role)
-values ('00000000-0000-0000-0000-000000000004', 'project-owner', 'manager');
 set local role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000001', true);
+select public.appoint_project_manager('project-owner','00000000-0000-0000-0000-000000000004');
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-000000000004', true);
 select pg_temp.assert_true(not public.can_write_setlist('setlist-viewer'), 'viewer creator cannot write setlist');
 select pg_temp.assert_true(not public.can_manage_project('project-viewer'), 'viewer creator cannot write project');

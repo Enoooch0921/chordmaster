@@ -86,23 +86,24 @@ it('keeps direct and scoped memberships on one row and shows only confirmed muta
   expect(screen.getByText('直接加入專案').parentElement).toHaveTextContent('專案唯讀');
 });
 
-it.each(['owner','admin'] as const)('shows team-wide %s access without granting a share role or offering a member action', teamRole => {
+it.each(['owner','admin'] as const)('shows team %s as the only effective role with or without older grants', teamRole => {
   const manager = { ...member, role:'manager' as const, sources:[], teamRole };
-  const options = props({project, memberStatus:{activeToken:null, activeCreatedAt:null, canManageMembers:true, participantCount:1, participants:[manager]}});
+  const status = {activeToken:null, activeCreatedAt:null, canManageMembers:true, participantCount:1, participants:[manager]};
+  const options = props({project, memberStatus:status});
   const view = render(<ProjectManagementPanel {...options}/>);
   const label = teamRole === 'owner' ? '團隊擁有者' : '總管理員';
-  expect(screen.getByText('全團隊').parentElement).toHaveTextContent(label);
+  expect(screen.getByText(label).parentElement).toHaveTextContent('可管理這個專案');
+  const direct = {...manager, sources:[{kind:'project' as const, id:project.id, name:project.name, role:'viewer' as const},
+    {kind:'setlist' as const,id:list.id,name:list.name,role:'manager' as const}]};
+  view.rerender(<ProjectManagementPanel {...options} memberStatus={{...status,participants:[direct]}}/>);
+  expect(screen.getByText(label).parentElement).toHaveTextContent('可管理這個專案');
   expect(screen.queryByRole('combobox')).toBeNull();
-  expect(screen.queryByRole('button', {name:'安娜的專案分享操作'})).toBeNull();
-  const direct = {...manager, sources:[{kind:'project' as const, id:project.id, name:project.name, role:'viewer' as const}]};
-  const status = {...options.memberStatus!, participants:[direct]};
-  view.rerender(<ProjectManagementPanel {...options} memberStatus={status}/>);
-  expect(screen.getByRole('combobox')).toHaveValue('viewer');
-  expect(screen.getByText('全團隊').parentElement).toHaveTextContent(label);
-  view.rerender(<ProjectManagementPanel {...options} memberStatus={{...status, canManageMembers:false}}/>);
-  expect(screen.queryByRole('combobox')).toBeNull();
-  expect(screen.getByText('直接加入專案').parentElement).toHaveTextContent('專案唯讀');
-  expect(screen.getByText('全團隊').parentElement).toHaveTextContent(label);
+  expect(screen.queryByText('專案唯讀')).toBeNull();
+  expect(screen.queryByText('歌單管理員')).toBeNull();
+  expect(screen.queryByRole('button',{name:'安娜的專案分享操作'})).toBeNull();
+  view.rerender(<ProjectManagementPanel {...options} language="en" memberStatus={{...status,canManageMembers:false,participants:[direct]}}/>);
+  expect(screen.getByText(teamRole === 'owner' ? 'Team Owner' : 'Team Admin').parentElement).toHaveTextContent('Can manage this project');
+  expect(screen.queryByText('Project viewer')).toBeNull();
 });
 
 it('shows project role names in English and saves their unchanged sharing values', async () => {
@@ -122,4 +123,59 @@ it('shows project role names in English and saves their unchanged sharing values
   expect(manager).toHaveValue('manager');
   fireEvent.change(select, { target: { value: 'manager' } });
   await waitFor(() => expect(options.onRoleChange).toHaveBeenCalledWith(project, guest, 'manager'));
+});
+
+
+it('only offers verified team administrators an appointment and loads candidates on demand', async () => {
+  const candidate = {userId:'solo',name:'只加入歌單的成員'};
+  const actions = {loadProjectManagerCandidates:vi.fn().mockResolvedValue([candidate]),onAppointProjectManager:vi.fn().mockResolvedValue(undefined)};
+  const status = {...props().memberStatus!,canManageMembers:true,canAppointProjectManagers:false};
+  const options = props({project,...actions, memberStatus:status});
+  const view = render(<ProjectManagementPanel {...options}/>);
+  expect(screen.queryByRole('button',{name:'任命專案管理員'})).toBeNull();
+  expect(screen.queryByRole('combobox')).toBeNull();
+  expect(screen.getByRole('button',{name:'安娜的專案分享操作'})).toBeVisible();
+  view.rerender(<ProjectManagementPanel {...options} memberStatus={{...status,canAppointProjectManagers:true}}/>);
+  const trigger = screen.getByRole('button',{name:'任命專案管理員'});
+  expect(actions.loadProjectManagerCandidates).not.toHaveBeenCalled();
+  fireEvent.click(trigger);
+  const select = await screen.findByRole('combobox',{name:'選擇成員'});
+  expect(actions.loadProjectManagerCandidates).toHaveBeenCalledWith(project.id);
+  const confirm = screen.getByRole('button',{name:'確認任命'});
+  expect(confirm).toBeDisabled();
+  fireEvent.change(select,{target:{value:candidate.userId}});
+  fireEvent.click(confirm);
+  await screen.findByText('已任命只加入歌單的成員為專案管理員。');
+  expect(trigger).toHaveFocus();
+  expect(actions.onAppointProjectManager).toHaveBeenCalledWith(project.id,candidate.userId);
+  expect(screen.queryByRole('combobox',{name:'選擇成員'})).toBeNull();
+});
+
+it('preserves project manager authority and restricts other project managers from changing their role', () => {
+  const manager = {...member, sources:[{kind:'project' as const,id:project.id,name:project.name,role:'manager' as const},
+    {kind:'setlist' as const,id:list.id,name:list.name,role:'viewer' as const}]};
+  render(<ProjectManagementPanel {...props({project,memberStatus:{...props().memberStatus!,canManageMembers:true,canAppointProjectManagers:false,participants:[manager]}})}/>);
+  expect(screen.getByText('專案管理員')).toBeVisible();
+  expect(screen.getByText('歌單唯讀')).not.toBeVisible();
+  expect(screen.queryByRole('combobox')).toBeNull();
+  expect(screen.queryByRole('button',{name:'安娜的專案分享操作'})).toBeNull();
+});
+
+it('recovers candidate loading and appointment failures and clears the picker on project change', async () => {
+  const candidate = {userId:'solo',name:'Alex'};
+  const load = vi.fn().mockRejectedValueOnce(Error('offline')).mockResolvedValue([candidate]);
+  const appoint = vi.fn().mockRejectedValueOnce(Error('permission changed'));
+  const opts=props({project,language:'en',memberStatus:{...props().memberStatus!,canAppointProjectManagers:true},loadProjectManagerCandidates:load,onAppointProjectManager:appoint});
+  const view = render(<ProjectManagementPanel {...opts}/>);
+  fireEvent.click(screen.getByRole('button',{name:'Appoint a project manager'}));
+  await screen.findByRole('alert');
+  fireEvent.click(screen.getByRole('button',{name:'Retry'}));
+  const select=await screen.findByRole('combobox',{name:'Choose a member'});
+  fireEvent.change(select,{target:{value:candidate.userId}});
+  fireEvent.click(screen.getByRole('button',{name:'Confirm appointment'}));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Appointment failed');
+  view.rerender(<ProjectManagementPanel {...opts} project={{...project,id:'other'}}/>);
+  expect(screen.getByRole('button',{name:'Appoint a project manager'})).toHaveAttribute('aria-expanded','false');
+  expect(screen.queryByRole('combobox',{name:'Choose a member'})).toBeNull();
+  expect(appoint).toHaveBeenCalledOnce();
 });

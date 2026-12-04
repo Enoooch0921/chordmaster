@@ -7,14 +7,14 @@ import { ToastProvider } from './components/Toast';
 import { getNavigationStorageKey, loadNavigationLocation, saveNavigationLocation, type SetlistNavigationLocation } from './lib/setlistNavigationMemory';
 import type { WorkspaceSnapshot } from './types';
 
-const state = vi.hoisted(() => ({ cloud: false, members: false, role: 'viewer', load: vi.fn(), removeMember: vi.fn(), changeRole: vi.fn(), projectStatus: vi.fn() }));
+const state = vi.hoisted(() => ({ cloud: false, members: false, role: 'viewer', load: vi.fn(), removeMember: vi.fn(), changeRole: vi.fn(), projectStatus: vi.fn(), candidates: vi.fn(), appoint: vi.fn() }));
 let fixture: WorkspaceSnapshot;
 vi.mock('./lib/auth', () => ({ useSupabaseAuth: () => ({ user: state.cloud ? { id: 'user', email: 'user@example.invalid', name: 'Test' } : null,
   session: state.cloud ? { access_token: 'test' } : null, status: state.cloud ? 'authenticated' : 'unconfigured', isConfigured: state.cloud, signInWithGoogle: vi.fn(), signOut: vi.fn() }) }));
 vi.mock('./lib/workspace', async original => ({ ...await original<typeof import('./lib/workspace')>(), loadPersistentWorkspaceSnapshot: async () => fixture }));
 vi.mock('./lib/repository', () => ({ createCloudRepository: () => ({ listLibraries: async () => [{ id: 'team', name: 'Team', kind: 'team', role: state.role, ownerUserId: 'owner', createdAt: '', updatedAt: '' }],
   setActiveLibrary: vi.fn(), loadLibraryWorkspace: state.load, getNotifications: async () => [], getShareContacts: async () => [], getPendingTeamInvites: async () => [],
-  getSetlistShareStatus: async () => ({ activeToken: null, activeCreatedAt: null, participantCount: 0, participants: [] }), getProjectShareStatus: state.projectStatus, removeSharedMember: state.removeMember, setProjectMemberRole: state.changeRole,
+  getSetlistShareStatus: async () => ({ activeToken: null, activeCreatedAt: null, participantCount: 0, participants: [] }), getProjectShareStatus: state.projectStatus, listProjectManagerCandidates: state.candidates, appointProjectManager: state.appoint, removeSharedMember: state.removeMember, setProjectMemberRole: state.changeRole,
   getSetlistEditorAssignments: async () => ({ members: [], assignments: [] }), subscribeToLibraryChanges: () => () => {} }) }));
 vi.mock('./hooks/useLibraryWorkspaceRefresh', () => ({ useLibraryWorkspaceRefresh: () => false }));
 vi.mock('./hooks/useJoinedWorkspaceRefresh', () => ({ useJoinedWorkspaceRefresh: () => false }));
@@ -30,7 +30,7 @@ beforeAll(() => {
 const remembered: SetlistNavigationLocation = { version: 1, workspaceMode: 'setlists', filter: { kind: 'owned-project', projectId: 'la' }, parentFilter: { kind: 'owned-project', projectId: 'la' }, view: 'detail', setlistId: 'meeting', songId: 'entry' };
 const mount = () => render(<MemoryRouter><ToastProvider><App /></ToastProvider></MemoryRouter>);
 beforeEach(() => {
-  localStorage.clear(); state.cloud = false; state.members = false; state.role = 'viewer'; state.load.mockReset(); state.removeMember.mockReset(); state.changeRole.mockReset(); state.projectStatus.mockReset();
+  localStorage.clear(); state.cloud = false; state.members = false; state.role = 'viewer'; state.load.mockReset(); state.removeMember.mockReset(); state.changeRole.mockReset(); state.projectStatus.mockReset(); state.candidates.mockReset(); state.appoint.mockReset();
   state.projectStatus.mockImplementation(async () => ({ activeToken: null, activeCreatedAt: null, participantCount: state.members ? 1 : 0, participants: state.members ? [{ userId: 'member', name: '測試成員', email: 'member@example.invalid', role: 'viewer' }] : [] }));
   const song = { id: 'song', title: '測試歌曲', originalKey: 'C' as const, currentKey: 'C' as const, timeSignature: '4/4', updatedAt: 1, sections: [{ id: 'verse', title: 'Verse', bars: [{ id: 'bar', chords: ['C'] }] }] };
   fixture = { songs: [song], projects: [{ id: 'la', name: '洛杉磯烈火', createdAt: 1, updatedAt: 1 }],
@@ -120,6 +120,34 @@ const openMembers = async () => {
   fireEvent.click(await screen.findByRole('button', { name: /^成員與權限/ }));
   await screen.findByRole('heading', { name: /^成員與權限/ });
 };
+it('lets a team administrator appoint a project manager and refreshes the project roster', async () => {
+  state.cloud = true;
+  state.role = 'admin';
+  state.load.mockResolvedValue(fixture);
+  const grant = { kind:'project', id:'la', name:'洛杉磯烈火', role:'manager' };
+  const person = { userId:'candidate', name:'測試候選人' };
+  let appointed = false;
+  state.candidates.mockResolvedValue([person]);
+  state.appoint.mockImplementation(async () => { appointed = true; });
+  state.projectStatus.mockImplementation(async () => ({
+    canManageMembers:true, canAppointProjectManagers:true, activeToken:null, activeCreatedAt:null,
+    participantCount:appointed ? 1 : 0,
+    participants:appointed ? [{ ...person, email:'', joinedAt:'', role:'manager', sources:[grant] }] : [],
+  }));
+  saveNavigationLocation(getNavigationStorageKey('user', 'team'), { ...remembered, view:'list' });
+  mount();
+  await openMembers();
+  expect(state.candidates).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name:'任命專案管理員' }));
+  const select = await screen.findByRole('combobox', { name:'選擇成員' });
+  fireEvent.change(select, { target:{ value:person.userId } });
+  fireEvent.click(screen.getByRole('button', { name:'確認任命' }));
+  await waitFor(() => expect(state.appoint).toHaveBeenCalledWith('la', person.userId));
+  await screen.findByText(person.name, {selector:'strong'});
+  expect(state.candidates).toHaveBeenCalledWith('la');
+  expect(state.changeRole).not.toHaveBeenCalled();
+});
+
 it('removes a member through an explicit action without changing their role', async () => {
   state.cloud = true; state.members = true; state.role = 'owner';state.load.mockResolvedValue(fixture);
   saveNavigationLocation(getNavigationStorageKey('user', 'team'), { ...remembered, view: 'list' });mount();

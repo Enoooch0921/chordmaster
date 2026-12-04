@@ -9,6 +9,7 @@ import SharedChartPage from './SharedChartPage';
 
 const mocks = vi.hoisted(() => ({
   resolveShareLink: vi.fn(),
+  getAdminResourceLibrary: vi.fn(),
   inspectSharedSongImport: vi.fn(),
   importSharedSongs: vi.fn(),
   signInWithGoogleRedirect: vi.fn(),
@@ -25,6 +26,8 @@ vi.mock('../lib/sharing', async (importOriginal) => ({
   inspectSharedSongImport: mocks.inspectSharedSongImport,
   importSharedSongs: mocks.importSharedSongs
 }));
+
+vi.mock('../lib/adminResourceLibrary', () => ({ getAdminResourceLibrary: mocks.getAdminResourceLibrary }));
 
 vi.mock('../lib/auth', () => ({
   signInWithGoogleRedirect: mocks.signInWithGoogleRedirect
@@ -96,6 +99,7 @@ const renderPage = () => render(
 describe('SharedChartPage song imports', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.getAdminResourceLibrary.mockReset().mockResolvedValue(null);
     installLocalStorageMock();
     mocks.getSession.mockResolvedValue({ data: { session: { user: { id: 'user-1' } } }, error: null });
     mocks.onAuthStateChange.mockReturnValue({ data: { subscription: { unsubscribe: vi.fn() } } });
@@ -359,6 +363,30 @@ describe('SharedChartPage song imports', () => {
     await waitFor(() => expect(document.querySelector('.invitation-gate')).toBeNull());
     expect(mocks.rpc).not.toHaveBeenCalled();
   });
+  it.each(['setlist', 'project'] as const)('opens a team administrator’s %s without creating a direct viewer grant', async kind => {
+    const shared = kind === 'setlist'
+      ? { resourceType: kind, setlist: { id: 'own', name: 'Sunday', displayMode: 'chord-movable-key', songs: [] } }
+      : { resourceType: kind, project: { id: 'own', name: 'Sunday', setlists: [] } };
+    mocks.resolveShareLink.mockResolvedValue(shared);
+    mocks.getAdminResourceLibrary.mockResolvedValue('team');
+    renderPage();
+    const button = await screen.findByRole('button', { name: kind === 'setlist' ? '開啟歌單' : '開啟專案' });
+    expect(screen.getByText('你有團隊管理權限')).toBeVisible();
+    expect(mocks.getAdminResourceLibrary).toHaveBeenCalledWith(kind, 'own');
+    fireEvent.click(button);
+    expect(await screen.findByTestId('location')).toHaveTextContent('/?' + kind + '=own');
+    expect(mocks.rpc).not.toHaveBeenCalled();
+  });
+
+  it('rechecks an unavailable permission lookup before joining or opening a team resource', async () => {
+    mocks.resolveShareLink.mockResolvedValue({ resourceType: 'project', project: { id: 'own', name: 'Sunday', setlists: [] } });
+    mocks.getAdminResourceLibrary.mockRejectedValueOnce(new Error('Connection closed')).mockResolvedValue('team');
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: '重新確認權限' }));
+    expect(await screen.findByRole('button', { name: '開啟專案' })).toBeEnabled();
+    expect(mocks.rpc).not.toHaveBeenCalled();
+  });
+
   it('returns to an actionable invitation when joining fails', async () => {
     mocks.resolveShareLink.mockResolvedValue({resourceType:'project',project:{id:'target',name:'Invitation',setlists:[]}});
     mocks.rpc.mockResolvedValue({data:null,error:new Error('Unavailable')});

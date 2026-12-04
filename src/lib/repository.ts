@@ -1,3 +1,4 @@
+import { getAdminResourceLibrary } from './adminResourceLibrary';
 import {
   AppNotification,
   CloudLibrarySummary,
@@ -9,6 +10,7 @@ import {
   Project,
   SharedMemberRole,
   ProjectShareStatus,
+  ProjectManagerCandidate,
   ShareContact,
   Setlist,
   SetlistAssignableMember,
@@ -207,6 +209,7 @@ interface JoinedSetlistRpcSong {
 }
 
 interface JoinedSetlistRpcRow {
+  directRole?: unknown;
   role?: unknown;
   archived?: unknown;
   id?: unknown;
@@ -337,6 +340,10 @@ export interface WorkspaceRepository {
   loadPersonalWorkspace(): Promise<WorkspaceSnapshot>;
   loadJoinedWorkspace(): Promise<Pick<WorkspaceSnapshot, 'joinedSetlists' | 'joinedProjects'>>;
   loadJoinedWorkspaceUpdate?(knownVersion: string | null): Promise<ConditionalSnapshot<JoinedWorkspace>>;
+  listProjectManagerCandidates(projectId: string): Promise<ProjectManagerCandidate[]>;
+  appointProjectManager(projectId: string, userId: string): Promise<void>;
+  getSharedManagerScope(kind: 'setlist' | 'project', id: string): Promise<'project' | 'setlist' | null>;
+  getAdminResourceLibrary(kind: 'setlist' | 'project', id: string): Promise<string | null>;
   listLibraries(): Promise<CloudLibrarySummary[]>;
   setActiveLibrary(libraryId: string | null): void;
   getPersonalLibraryId(): Promise<string>;
@@ -601,6 +608,7 @@ const normalizeJoinedSetlistRpcPayload = (payload: unknown): JoinedSetlist[] => 
       return {
         id,
         name: typeof setlistRow.name === 'string' && setlistRow.name.trim() ? setlistRow.name : `Shared Setlist ${index + 1}`,
+        directRole: setlistRow.directRole === 'manager' || setlistRow.directRole === 'viewer' ? setlistRow.directRole : undefined,
         role: setlistRow.role === 'manager' ? 'manager' : 'viewer',
         archived: setlistRow.archived === true,
         displayMode: normalizeSetlistDisplayMode(setlistRow.displayMode),
@@ -910,6 +918,10 @@ export const createLocalRepository = (): WorkspaceRepository => ({
   async loadJoinedWorkspace() {
     return { joinedSetlists: [], joinedProjects: [] };
   },
+  async listProjectManagerCandidates() { return []; },
+  async appointProjectManager() { throw new Error('Cloud workspace required.'); },
+  async getSharedManagerScope() { return null; },
+  async getAdminResourceLibrary() { return null; },
   async listLibraries() {
     return [];
   },
@@ -1324,6 +1336,7 @@ const normalizeJoinedProjects = (data: unknown): JoinedProject[] => {
         id,
         name: typeof row.name === 'string' && row.name.trim() ? row.name : `Shared Project ${index + 1}`,
         archived: Boolean(row.archived),
+        directRole: row.directRole === 'manager' || row.directRole === 'viewer' ? row.directRole : undefined,
         role: row.role === 'manager' ? 'manager' : 'viewer',
         createdAt: parseRemoteTimestamp(row.createdAt),
         updatedAt: parseRemoteTimestamp(row.updatedAt),
@@ -1483,6 +1496,7 @@ const getJoinedSetlistsUnsafe = async (userId: string): Promise<JoinedSetlist[]>
       createdAt: new Date(row.created_at).getTime(),
       updatedAt: new Date(row.updated_at).getTime(),
       songs,
+      directRole: roles.get(row.id),
       role: roles.get(row.id),
       archived: row.archived === true,
       isJoined: true
@@ -1845,6 +1859,24 @@ export const createCloudRepository = (params: {
   return {
     checkConnection(signal) { return checkSupabaseConnection(signal); },
     loadLibraryDelta,
+    getAdminResourceLibrary,
+    async getSharedManagerScope(kind, id) {
+      if (!supabase) throw new Error('Supabase is not configured.');
+      const { data, error } = await supabase.rpc('get_shared_manager_scope', { p_resource_type: kind, p_resource_id: id });
+      if (error) throw error;
+      return data === 'project' || data === 'setlist' ? data : null;
+    },
+    async listProjectManagerCandidates(projectId) {
+      if (!supabase) throw new Error('Supabase is not configured.');
+      const { data, error } = await supabase.rpc('list_project_manager_candidates', { p_project_id: projectId });
+      if (error) throw error;
+      return (data ?? []) as ProjectManagerCandidate[];
+    },
+    async appointProjectManager(projectId, userId) {
+      if (!supabase) throw new Error('Supabase is not configured.');
+      const { error } = await supabase.rpc('appoint_project_manager', { p_project_id: projectId, p_user_id: userId });
+      if (error) throw error;
+    },
     loadJoinedWorkspace,
     async loadJoinedWorkspaceUpdate(knownVersion) {
       if (!supabase) throw new Error('Supabase is not configured.');

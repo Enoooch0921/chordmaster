@@ -5,20 +5,23 @@ import App from './App';
 import { ToastProvider } from './components/Toast';
 import { getNavigationStorageKey, loadNavigationLocation, saveNavigationLocation } from './lib/setlistNavigationMemory';
 import type { JoinedWorkspace } from './lib/joinedWorkspaceRefresh';
-import type { LibraryRole, WorkspaceSnapshot } from './types';
+import type { AppNotification, LibraryRole, WorkspaceSnapshot } from './types';
 
 const state = vi.hoisted(() => ({ kind: 'personal', role: 'owner' as LibraryRole,
+  notices: [] as AppNotification[], teamRole: null as LibraryRole | null, adminLibrary: vi.fn(), sharedManager: vi.fn(), workspaceRead: vi.fn(), active: vi.fn(),
   revoke:vi.fn(), leaveSetlist: vi.fn(), leaveProject: vi.fn(),
   joinedRefreshPaused: false, loadJoined: vi.fn(),
   onSharedUpdate: null as ((workspace: JoinedWorkspace) => void) | null,
   reorder: vi.fn(), setRole: vi.fn(), setKey: vi.fn(), saveSettings: vi.fn(), create: vi.fn(), saveSong: vi.fn(), saveSetlist: vi.fn(), saveProject: vi.fn(), projectStatus:vi.fn(), status: vi.fn() }));
 let fixture: WorkspaceSnapshot;
+let teamFixture: WorkspaceSnapshot;
 vi.mock('./lib/auth', () => ({ useSupabaseAuth: () => ({ user: { id: 'user', email: 'test@example.invalid', name: 'Test' },
   session: { access_token: 'test' }, status: 'authenticated', isConfigured: true, signInWithGoogle: vi.fn(), signOut: vi.fn() }) }));
 vi.mock('./lib/workspace', async original => ({ ...await original<typeof import('./lib/workspace')>(), loadPersistentWorkspaceSnapshot: async () => fixture }));
 vi.mock('./lib/repository', () => ({ createCloudRepository: () => ({
-  listLibraries: async () => [{ id: 'library', name: '測試工作區', kind: state.kind, role: state.role, ownerUserId: 'user', createdAt: '', updatedAt: '' }],
-  setActiveLibrary: vi.fn(), loadLibraryWorkspace: async () => fixture,
+  listLibraries: async () => [{ id: 'library', name: '測試工作區', kind: state.kind, role: state.role, ownerUserId: 'user', createdAt: '', updatedAt: '' },
+    ...(state.teamRole ? [{ id: 'team', kind: 'team', role: state.teamRole, name: '練習團隊', ownerUserId: 'someone-else', createdAt:'', updatedAt:'' }] : [])],
+  setActiveLibrary: state.active, loadLibraryWorkspace: state.workspaceRead, getAdminResourceLibrary: state.adminLibrary, getSharedManagerScope: state.sharedManager,
   createShareLink: state.create, saveSong: state.saveSong, saveSetlist: state.saveSetlist, saveProject: state.saveProject,
   loadJoinedWorkspace: state.loadJoined, applyWorkspaceHistory: state.reorder,
   revokeSetlistSharing:state.revoke, leaveSharedSetlist: state.leaveSetlist, leaveSharedProject: state.leaveProject,
@@ -26,7 +29,7 @@ vi.mock('./lib/repository', () => ({ createCloudRepository: () => ({
   saveSharedSetlistSongSettings: state.saveSettings,
   getSetlistShareStatus: state.status, getProjectShareStatus: state.projectStatus,
   getSetlistEditorAssignments: async () => ({ members: [], assignments: [] }),
-  getNotifications: async () => [], getShareContacts: async () => [], getPendingTeamInvites: async () => [], subscribeToLibraryChanges: () => () => {}
+  getNotifications: async () => state.notices, markNotificationsRead: vi.fn(), getShareContacts: async () => [], getPendingTeamInvites: async () => [], subscribeToLibraryChanges: () => () => {}
 }) }));
 vi.mock('./hooks/useLibraryWorkspaceRefresh', () => ({ useLibraryWorkspaceRefresh: () => false }));
 vi.mock('./hooks/useJoinedWorkspaceRefresh', () => ({
@@ -52,6 +55,10 @@ beforeAll(() => {
 });
 beforeEach(() => {
   localStorage.clear(); vi.clearAllMocks(); state.kind = 'personal'; state.role = 'owner';
+  state.notices = []; state.teamRole = null;
+  state.adminLibrary.mockResolvedValue(null);
+  state.sharedManager.mockResolvedValue(null);
+  state.workspaceRead.mockImplementation(async (id: string) => id === 'team' ? teamFixture : fixture);
   state.loadJoined.mockImplementation(async () => fixture);
   state.leaveSetlist.mockResolvedValue(undefined); state.leaveProject.mockResolvedValue(undefined);
   state.create.mockResolvedValue('target-token'); state.saveSong.mockResolvedValue(undefined);
@@ -69,7 +76,7 @@ beforeEach(() => {
   saveNavigationLocation(navigationKey(), { version: 1, workspaceMode: 'setlists', filter: { kind: 'all' },
     parentFilter: { kind: 'all' }, view: 'list', setlistId: 'first', songId: 'first-entry' });
 });
-afterEach(() => localStorage.clear());
+afterEach(() => { localStorage.clear(); window.history.replaceState({}, '', '/'); });
 
 it.each(['personal', 'team'])('shares a different setlist from the %s list without changing selection or reusing the selected link', async kind => {
   state.kind = kind; mount();
@@ -509,6 +516,7 @@ it('edits the direct setlist grant independently of an inherited manager role', 
   const sidebar = document.querySelector<HTMLButtonElement>('[data-sidebar-workspace="setlists"]');
   if (sidebar?.getAttribute('aria-expanded') === 'false') fireEvent.click(sidebar);
   fireEvent.click(members);
+  fireEvent.click(await screen.findByText('個別歌單分享設定'));
   const role = await screen.findByRole('combobox', { name:'團員的歌單分享權限' });
   expect(role).toHaveValue('viewer');
   expect(role).toHaveAccessibleDescription('直接加入歌單');
@@ -561,11 +569,10 @@ it('reloads the remaining team roster after revoking direct setlist sharing, inc
   if (sidebar?.getAttribute('aria-expanded') === 'false') fireEvent.click(sidebar);
   fireEvent.click(members);
   const adminRow = (await screen.findByText('總管理測試')).closest('li')!;
-  expect(within(adminRow).getByText('全團隊').parentElement).toHaveTextContent('總管理員');
-  await waitFor(() => expect(screen.getByText(/團隊工作區採用全團隊角色，個人區的共享專案與歌單採用分享權限/)).toBeVisible());
-  const directSelect = within(adminRow).getByRole('combobox', { name: '總管理測試的歌單分享權限' });
-  expect(directSelect).toHaveDisplayValue('歌單唯讀');
-  expect(directSelect).toHaveAccessibleDescription('直接加入歌單');
+  await waitFor(() => expect(within(adminRow).getByText('可管理這份歌單')).toBeVisible());
+  expect(within(adminRow).getByText('總管理員').parentElement).toHaveTextContent('可管理這份歌單');
+  expect(within(adminRow).queryByText('歌單唯讀')).toBeNull();
+  expect(within(adminRow).queryByRole('combobox')).toBeNull();
   fireEvent.click(await screen.findByRole('button', {name:'更多歌單操作'}));
   fireEvent.click(await screen.findByRole('menuitem', {name:'取消共享'}));
   const confirm = await screen.findByRole('alertdialog');
@@ -574,8 +581,138 @@ it('reloads the remaining team roster after revoking direct setlist sharing, inc
   expect(state.revoke).toHaveBeenCalledWith('first');
   expect(screen.queryByRole('button', {name:'更多歌單操作'})).toBeNull();
   fireEvent.click(screen.getByRole('button', {name:'重新整理成員'}));
-  await screen.findByText('全團隊');
+  await screen.findByText('可管理這份歌單');
   expect(screen.getByText('總管理測試')).toBeInTheDocument();
   expect(screen.queryByText('直接成員')).toBeNull();
   expect(screen.queryByRole('button', {name:'更多歌單操作'})).toBeNull();
+});
+
+
+function setUpTeamSharing(role: LibraryRole) {
+  state.teamRole = role;
+  const list = { ...fixture.setlists[1], projectId: 'project' };
+  teamFixture = { ...fixture, setlists: [fixture.setlists[0], list] };
+  fixture = { ...fixture, projects: [], setlists: [], joinedProjects: [], joinedSetlists: [{ ...list, role: 'viewer', isJoined: true }] };
+  if (role === 'admin' || role === 'owner') state.adminLibrary.mockImplementation(async (_kind, id) => ['project','second'].includes(id) ? 'team' : null);
+  return list;
+}
+
+it('opens a directly shared viewer card in its team administrator’s full editor', async () => {
+  setUpTeamSharing('admin');
+  mount();
+  fireEvent.click(await screen.findByRole('button', {name: /^歌單2/}));
+  expect(await screen.findByRole('textbox', {name:'歌單名稱'})).toHaveValue('歌單2');
+  expect(state.active).toHaveBeenLastCalledWith('team');
+  expect(loadNavigationLocation(getNavigationStorageKey('user','team'))).toMatchObject({view:'detail',setlistId:'second',filter:{kind:'owned-project',projectId:'project'}});
+  fireEvent.change(screen.getByRole('textbox', {name:'歌單名稱'}), {target:{value:'禱告會團隊排練'}});
+  expect(screen.getByRole('textbox', {name:'歌單名稱'})).toHaveValue('禱告會團隊排練');
+});
+
+it.each(['setlist','project'] as const)('resolves the %s invitation to the full administrator workspace without a share membership', async kind => {
+  setUpTeamSharing('owner');
+  fixture.joinedSetlists = [];
+  const id = kind === 'setlist' ? 'second' : 'project';
+  window.history.replaceState({},'', '/?' + kind + '=' + id);
+  mount();
+  await waitFor(() => expect(state.active).toHaveBeenLastCalledWith('team'));
+  if (kind === 'setlist') expect(await screen.findByRole('textbox',{name:'歌單名稱'})).toHaveValue('歌單2');
+  else expect(await screen.findByRole('heading',{name:'測試專案'})).toBeInTheDocument();
+  expect(state.adminLibrary).toHaveBeenCalledWith(kind, id);
+});
+
+it('restores a formerly shared viewer setlist into its team editor, and cannot use an unrelated team role', async () => {
+  setUpTeamSharing('admin');
+  const key = navigationKey();
+  const location = {...loadNavigationLocation(key)!, view:'detail' as const, setlistId:'second', songId:'second-entry'};
+  saveNavigationLocation(key, location);
+  const app = mount();
+  expect(await screen.findByRole('textbox', {name:'歌單名稱'})).toHaveValue('歌單2');
+  expect(state.active).toHaveBeenLastCalledWith('team');
+  app.unmount();
+  localStorage.setItem('chordmaster.active-library.user.v1','library');
+  saveNavigationLocation(key, location);
+  state.adminLibrary.mockResolvedValue(null);
+  mount();
+  await screen.findByRole('heading',{name:'歌單2'});
+  expect(screen.queryByRole('textbox',{name:'歌單名稱'})).toBeNull();
+  expect(state.active).toHaveBeenLastCalledWith('library');
+});
+
+it('opens a team viewer’s project-manager grant in the arrangement editor even with a direct viewer grant', async () => {
+  const list = setUpTeamSharing('viewer');
+  fixture.joinedProjects = [{ ...teamFixture.projects[0], isJoined: true, role: 'manager', setlists:[list] }];
+  state.sharedManager.mockResolvedValue('project');
+  localStorage.setItem('chordmaster.active-library.user.v1','team');
+  const all = {kind:'all' as const};
+  saveNavigationLocation(getNavigationStorageKey('user','team'), {version:1,workspaceMode:'setlists',view:'list',filter:all,parentFilter:all,setlistId:null,songId:null});
+  mount();
+  await waitFor(() => expect(document.querySelector('.setlist-folder-list')).toHaveTextContent('測試專案'));
+  fireEvent.click(screen.getByText('測試專案',{selector:'.setlist-folder-list strong'}));
+  await waitFor(() => expect(state.active).toHaveBeenLastCalledWith('library'));
+  fireEvent.click(await screen.findByRole('button',{name:/^歌單2/}));
+  await screen.findByRole('heading',{name:'歌單2'});
+  expect(screen.queryByRole('textbox',{name:'歌單名稱'})).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'歌單操作'}));
+  expect(await screen.findByRole('menuitem',{name:'調整歌曲順序'})).toBeInTheDocument();
+  expect(state.sharedManager).toHaveBeenCalledWith('project', 'project');
+});
+
+
+it('keeps the personal chart draft on cancel and honors the requested team setlist after explicit discard', async () => {
+  const original = fixture.setlists[0];
+  const list = setUpTeamSharing('admin');
+  fixture.setlists = [original];
+  saveNavigationLocation(navigationKey(), {...loadNavigationLocation(navigationKey())!,view:'detail'});
+  state.notices = [{ id:'share-notice', type:'resource_shared', resourceType:'setlist', resourceId:list.id, resourceName:'團隊歌單通知',
+    actorName:'團員', actorEmail:'', createdAt:'2026-12-04', readAt:'2026-12-04' }];
+  mount();
+  await screen.findByRole('textbox',{name:'歌單名稱'});
+  fireEvent.click(document.querySelector('[data-preview-slot-index="0"]')!);
+  const chord = await screen.findByRole('textbox', {name:'和弦直接輸入'});
+  fireEvent.change(chord, {target:{value:'Dm'}});
+  const openNotice = async () => {
+    fireEvent.click(screen.getByRole('button',{name:/^通知/}));
+    fireEvent.click(await screen.findByRole('button',{name:/團隊歌單通知/}));
+  };
+  await openNotice();
+  const dialog = await screen.findByRole('alertdialog',{name:'儲存後切換工作區？'});
+  fireEvent.click(within(dialog).getByRole('button',{name:'取消'}));
+  expect(state.active).toHaveBeenLastCalledWith('library');
+  expect(screen.getByRole('textbox',{name:'和弦直接輸入'})).toHaveValue('Dm');
+  await openNotice();
+  fireEvent.click(within(await screen.findByRole('alertdialog',{name:'儲存後切換工作區？'})).getByRole('button',{name:'捨棄並切換'}));
+  await waitFor(() => expect(screen.getByRole('textbox',{name:'歌單名稱'})).toHaveValue('歌單2'));
+  expect(state.active).toHaveBeenLastCalledWith('team');
+});
+
+it('ignores a delayed administrator lookup after another setlist was opened', async () => {
+  const personal = fixture.setlists[0];
+  setUpTeamSharing('admin');
+  fixture.setlists = [personal];
+  let resolveLookup!: (id: string) => void;
+  state.adminLibrary.mockImplementation(async (_kind, id) => id === 'second' ? new Promise(resolve => { resolveLookup = resolve; }) : null);
+  mount();
+  fireEvent.click(await screen.findByRole('button',{name:/^歌單2/}));
+  await waitFor(() => expect(resolveLookup).toBeTypeOf('function'));
+  fireEvent.click(screen.getByRole('button',{name:/^歌單1(?: |$)/}));
+  await screen.findByRole('textbox',{name:'歌單名稱'});
+  await act(async () => resolveLookup('team'));
+  expect(screen.getByRole('textbox',{name:'歌單名稱'})).toHaveValue('歌單1');
+  expect(state.active).not.toHaveBeenCalledWith('team');
+});
+
+
+it('lets an administrator deliberately return to the personal overview instead of reopening a remembered read-only copy', async () => {
+  setUpTeamSharing('admin');
+  const old = {...loadNavigationLocation(navigationKey())!, view:'detail' as const, setlistId:'second', songId:'second-entry'};
+  saveNavigationLocation(navigationKey(), old);
+  mount();
+  expect(await screen.findByRole('textbox',{name:'歌單名稱'})).toHaveValue('歌單2');
+  fireEvent.click(screen.getByRole('button',{name:'顯示工作區選項'}));
+  fireEvent.click(await screen.findByRole('button',{name:'個人區'}));
+  await waitFor(() => expect(state.active).toHaveBeenLastCalledWith('library'));
+  await waitFor(() => expect(loadNavigationLocation(navigationKey())).toMatchObject({workspaceMode:'setlists',view:'list',filter:{kind:'all'}}));
+  fireEvent.click(await screen.findByRole('button',{name:/^歌單2/}));
+  expect(await screen.findByRole('textbox',{name:'歌單名稱'})).toHaveValue('歌單2');
+  expect(state.active).toHaveBeenLastCalledWith('team');
 });

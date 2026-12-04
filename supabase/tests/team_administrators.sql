@@ -194,9 +194,9 @@ select pg_temp.assert_true((select not(override_json ? 'expectedTeamRole') from 
 
 -- Shared-project managers retain their checked Key/order RPC path even when
 -- they are also a setlist_manager in the team.
+select set_config('request.jwt.claim.sub','10000000-0000-0000-0000-000000000001',true);
+select public.appoint_project_manager('admin-test-project','10000000-0000-0000-0000-000000000004');
 reset role;
-insert into public.user_project_memberships(user_id,project_id,role) values
- ('10000000-0000-0000-0000-000000000004','admin-test-project','manager');
 select set_config('request.jwt.claim.sub','',true);
 update public.setlists set project_id='admin-test-project' where id='admin-test-manager-list';
 set local role authenticated;

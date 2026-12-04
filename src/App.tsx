@@ -69,7 +69,8 @@ import { useSetlistNavigationMemory } from './hooks/useSetlistNavigationMemory';
 import { sortProjectsByPin, useProjectPins } from './hooks/useProjectPins';
 import { useSetlistOpening } from './hooks/useSetlistOpening';
 import { useSetlistSongDrag } from './hooks/useSetlistSongDrag';
-import { getNavigationStorageKey, getSetlistParentFilter, type SetlistNavigationLocation } from './lib/setlistNavigationMemory';
+import { findAdminResourceTeam, findDelegatedWorkspace, rememberedResource, resourceLocation, type SharedResourceTarget } from './lib/adminResourceNavigation';
+import { getNavigationStorageKey, getSetlistParentFilter, loadNavigationLocation, saveNavigationLocation, type SetlistNavigationLocation } from './lib/setlistNavigationMemory';
 import { usePerformanceFullscreen } from './hooks/usePerformanceFullscreen';
 import PerformanceFullscreenControl from './components/PerformanceFullscreenControl';
 import HomeScreenGuide from './components/HomeScreenGuide';
@@ -1545,7 +1546,9 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   const [previewSectionActionTarget, setPreviewSectionActionTarget] = useState<PreviewSectionActionTarget | null>(null);
   const previewSectionActionTimerRef = useRef<number | null>(null);
   const [isPreviewEditExitPromptOpen, setIsPreviewEditExitPromptOpen] = useState(false);
-  const [pendingWorkspaceSwitch, setPendingWorkspaceSwitch] = useState<string | null>(null);
+  const [pendingWorkspaceSwitch, setPendingWorkspaceSwitch] = useState<{ libraryId: string; target?: SharedResourceTarget } | null>(null);
+  const resourceDestination = useRef<{ userId: string; libraryId: string; location: SetlistNavigationLocation } | null>(null);
+  const resourceOpenSequence = useRef(0);
   const [language, setLanguage] = useState<AppLanguage>('zh');
   const { mode: themeMode, setMode: setThemeMode } = useThemeMode();
   const toast = useToast();
@@ -1808,6 +1811,9 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   const [cloudLibraries, setCloudLibraries] = useState<CloudLibrarySummary[]>(cacheIdentityEligible ? startupCache!.libraries : []);
   const [activeLibraryId, setActiveLibraryId] = useState<string | null>(cacheIdentityEligible ? startupCache!.library.id : null);
   const [workspaceOwnerId, setWorkspaceOwnerId] = useState<string | null>(cacheIdentityEligible ? startupCache!.user.id : null);
+  useLayoutEffect(() => {
+    resourceOpenSequence.current += 1;
+  }, [workspaceMode, setlistPanelView, selectedSetlistId, setlistProjectFilter, activeLibraryId]);
   const setlistOpening = useSetlistOpening(`${authenticatedUser?.id ?? 'local'}:${activeLibraryId ?? 'local'}:${workspaceMode}`);
   const [isSwitchingLibrary, setIsSwitchingLibrary] = useState(false);
   const [activeCloudMutationCount, setActiveCloudMutationCount] = useState(0);
@@ -1858,7 +1864,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   const setlistAssignmentTargetIdRef = useRef<string | null>(null);
   const assignmentAccessRefreshGenerationRef = useRef(0);
   const libraryTransitionOwnerRef = useRef<symbol | null>(null);
-  const switchCloudLibraryHandlerRef = useRef<((libraryId: string, decision?: 'save' | 'discard') => Promise<void>) | null>(null);
+  const switchCloudLibraryHandlerRef = useRef<((libraryId: string, decision?: 'save' | 'discard', target?: SharedResourceTarget) => Promise<void>) | null>(null);
   const workspacePersistenceInFlightRef = useRef<Promise<void> | null>(null);
   const confirmedLibraryIds = useRef<Set<string> | null>(null);
   const revokedLibraryIdsRef = useRef(new Set<string>());
@@ -2342,6 +2348,12 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     legacy: legacyNavigation,
     explicitSetlistId: navigationLinkSetlistId,
     explicitProjectId: navigationLinkProjectId,
+    takeDestination: () => {
+      const destination = resourceDestination.current;
+      if (!destination || destination.userId !== authenticatedUser?.id || destination.libraryId !== activeLibraryId) return null;
+      resourceDestination.current = null;
+      return destination.location;
+    },
     current: {
       version: 1, workspaceMode, filter: setlistProjectFilter,
       view: setlistPanelView === 'detail' || setlistPanelView === 'addSongs' || setlistPanelView === 'setlistMembers' ? 'detail' : 'list',
@@ -3275,6 +3287,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         : hasSongs ? song.title || copy.untitledSong : (activeCloudLibrary?.name ?? copy.songLibrary);
 
   const handleSetlistProjectFilterChange = (nextFilter: SetlistProjectFilter) => {
+    resourceOpenSequence.current += 1;
     setProjectMembersTargetId(null);
     setSetlistProjectFilter(nextFilter);
     setShowArchivedSetlists(false);
@@ -4343,7 +4356,8 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     setShowArchivedSetlists(false);
   };
 
-  const handleSwitchCloudLibrary = async (libraryId: string, decision?: 'save' | 'discard') => {
+  const handleSwitchCloudLibrary = async (libraryId: string, decision?: 'save' | 'discard', target?: SharedResourceTarget) => {
+    resourceOpenSequence.current += 1;
     const repository = cloudRepositoryRef.current;
     const account = authenticatedUser;
     if (!account || (!usingStartupCache && !repository) || libraryId === activeLibraryId || libraryTransitionOwnerRef.current) return;
@@ -4354,12 +4368,12 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       return;
     }
     if (previewEditSessionRef.current?.dirty) {
-      if (!decision) { setPendingWorkspaceSwitch(libraryId); return; }
+      if (!decision) { setPendingWorkspaceSwitch({ libraryId, target }); return; }
       if (decision === 'save') commitPreviewEditSession(previewEditSessionRef.current);
       else setPreviewEditSession(null);
       // Read the newly committed/discarded draft from the next render.
       window.requestAnimationFrame(() => {
-        void switchCloudLibraryHandlerRef.current?.(libraryId, decision);
+        void switchCloudLibraryHandlerRef.current?.(libraryId, decision, target);
       });
       return;
     }
@@ -4380,7 +4394,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       if (!confirmed) return;
     }
     if (workspaceIsDirty && !isLeavingRevokedLibrary && !isAutoSaveEnabled && !decision) {
-      setPendingWorkspaceSwitch(libraryId);
+      setPendingWorkspaceSwitch({ libraryId, target });
       return;
     }
     const transitionOwner = Symbol('manual-library-switch');
@@ -4403,7 +4417,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         try {
           await persistWorkspace(songs, setlists, projects, { allowDuringLibraryTransition: true, manual: decision === 'save' });
         } catch (error) {
-          if (!decision && workspaceAccount.current === account.id) setPendingWorkspaceSwitch(libraryId);
+          if (!decision && workspaceAccount.current === account.id) setPendingWorkspaceSwitch({ libraryId, target });
           throw error;
         }
       }
@@ -4422,7 +4436,32 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       // at the current workspace until the complete target snapshot is ready.
       const current = () => workspaceAccount.current === account.id && cloudRepositoryRef.current === repository
         && libraryTransitionOwnerRef.current === transitionOwner && !revokedLibraryIdsRef.current.has(libraryId);
+      const rememberTarget = async (workspace: WorkspaceSnapshot) => {
+        const key = getNavigationStorageKey(account.id, libraryId);
+        const library = cloudLibraries.find(item => item.id === libraryId);
+        let location = target ? resourceLocation(target, workspace, library?.kind === 'personal') : null;
+        if (target && !location) throw new Error(language === 'zh' ? '這份內容已不在可存取的工作區。' : 'This item is no longer available in the destination workspace.');
+        if (!target && repository && library && navigator.onLine) {
+          const remembered = rememberedResource(loadNavigationLocation(key));
+          if (!remembered) return;
+          const shared = library.kind === 'personal';
+          if (!resourceLocation(remembered, workspace, shared)) return;
+          const otherWorkspace = shared
+            ? await readWorkspaceWithTimeout(findAdminResourceTeam(repository, cloudLibraries, remembered), language)
+            : await readWorkspaceWithTimeout(findDelegatedWorkspace(repository, cloudLibraries, library, account.id, workspace, remembered), language);
+          if (!otherWorkspace || !current()) return;
+          // The user selected this workspace explicitly. Show its list; opening
+          // the old shared item again will take them to their authorized editor.
+          location = { version: 1, workspaceMode: 'setlists', filter: { kind: 'all' }, parentFilter: { kind: 'all' },
+            view: 'list', setlistId: null, songId: null };
+        }
+        if (!location || !current()) return;
+        resourceDestination.current = { userId: account.id, libraryId, location };
+        // The cached-workspace path remounts the app; retain the same destination there.
+        saveNavigationLocation(key, location);
+      };
       const openCache = async () => {
+        if (target) return false;
         const cached = await getViewedLibrary(account.id, libraryId);
         if (!cached || !current()) return false;
         const libraries = cloudLibraries.filter(library => !revokedLibraryIdsRef.current.has(library.id)
@@ -4454,6 +4493,8 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
           workspace = await readWorkspaceWithTimeout(repository.loadLibraryWorkspace(libraryId), language);
           if (!current()) return;
           saveActiveLibraryPreference(account.id, libraryId);
+          await rememberTarget(workspace);
+          if (!current()) return;
           onOpenLibrary({ version: 1, cachedAt: Date.now(), user: account, library, libraries, workspace }, 'server');
           return;
         }
@@ -4463,6 +4504,8 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         if (isTemporaryWorkspaceFailure(error) && await openCache()) return;
         throw error;
       }
+      if (!current()) return;
+      await rememberTarget(workspace);
       if (!current()) return;
       manualLibrary.current = { userId: account.id, id: libraryId };
       repository.setActiveLibrary(libraryId);
@@ -4507,6 +4550,47 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     }
   };
   switchCloudLibraryHandlerRef.current = handleSwitchCloudLibrary;
+
+  const openSharedResource = async (
+    target: SharedResourceTarget, openHere: (isCurrent: () => boolean) => void | Promise<void>,
+  ) => {
+    const generation = ++resourceOpenSequence.current;
+    const repository = cloudRepositoryRef.current;
+    const originLibrary = activeLibraryIdRef.current;
+    const current = () => resourceOpenSequence.current === generation && cloudRepositoryRef.current === repository
+      && workspaceAccount.current === authenticatedUser?.id && activeLibraryIdRef.current === originLibrary;
+    try {
+      if (repository && hasVerifiedAuth && navigator.onLine) {
+        const resolved = await readWorkspaceWithTimeout(findAdminResourceTeam(repository, cloudLibraries, target), language);
+        if (!current()) return;
+        const team = resolved?.team;
+        if (resolved && resolved.libraries !== cloudLibraries) {
+          confirmedLibraryIds.current = new Set(resolved.libraries.map(library => library.id));
+          setCloudLibraries(resolved.libraries);
+        }
+        if (team && team.id === originLibrary) {
+          setWorkspaceMode('setlists');
+          if (target.kind === 'project') selectProjectInWorkspace(target.id);
+          else selectSetlistInWorkspace(target.id);
+          return;
+        }
+        let destination = team;
+        if (!team && isTeamWorkspace) {
+          const personal = cloudLibraries.find(library => library.kind === 'personal');
+          if (personal && repository.getSharedManagerScope
+              && await readWorkspaceWithTimeout(repository.getSharedManagerScope(target.kind, target.id), language)) destination = personal;
+        }
+        if (!current()) return;
+        if (destination) {
+          await switchCloudLibraryHandlerRef.current?.(destination.id, undefined, target);
+          return;
+        }
+      }
+      if (current()) await openHere(current);
+    } catch (error) {
+      if (current()) toast.error(getTeamFeatureErrorMessage(error, language));
+    }
+  };
 
   const refreshCloudLibraries = async () => {
     const repository = cloudRepositoryRef.current;
@@ -5297,7 +5381,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     setSetlistPanelView('manageProjects');
   };
 
-  const handleSelectProject = (nextProjectId: string | null) => {
+  const selectProjectInWorkspace = (nextProjectId: string | null) => {
     exitMultiSelect();
     setSetlistSearchQuery('');
     handleSetlistProjectFilterChange(nextProjectId
@@ -5547,7 +5631,8 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     toast.success(language === 'zh' ? `已複製到「${projectName}」` : `Copied to "${projectName}"`);
   };
 
-  const handleSelectSetlist = (nextSetlistId: string) => {
+  const selectSetlistInWorkspace = (nextSetlistId: string) => {
+    resourceOpenSequence.current += 1;
 
     setSetlistSongSearchQuery('');
     const nextSetlist = setlists.find((item) => item.id === nextSetlistId)
@@ -5569,8 +5654,34 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     }, () => { token = setlistOpening.begin(nextSetlistId, nextSetlist.name || copy.untitledSetlist); });
   };
 
+  const handleSelectSetlist = (id: string) => {
+    const setlist = setlists.find(item => item.id === id);
+    if (isTeamWorkspace && setlist && !setlist.archived && !canEditOwnedTeamSetlist(setlist)) {
+      void openSharedResource({ kind: 'setlist', id }, () => selectSetlistInWorkspace(id));
+    } else {
+      selectSetlistInWorkspace(id);
+    }
+  };
+
+  const handleSelectProject = (id: string | null) => {
+    const project = projects.find(item => item.id === id);
+    if (isTeamWorkspace && project && !canManageProject(project)) {
+      void openSharedResource({ kind: 'project', id: project.id }, () => selectProjectInWorkspace(project.id));
+    } else {
+      selectProjectInWorkspace(id);
+    }
+  };
+
   const handleSelectJoinedSetlist = (nextSetlistId: string) => {
-    handleSelectSetlist(nextSetlistId);
+    void openSharedResource({ kind: 'setlist', id: nextSetlistId }, () => handleSelectSetlist(nextSetlistId));
+  };
+
+  const handleSelectJoinedProject = (projectId: string) => {
+    void openSharedResource({ kind: 'project', id: projectId }, () => {
+      setSetlistSearchQuery('');
+      handleSetlistProjectFilterChange({ kind: 'shared-project', projectId });
+      setSetlistPanelView('list');
+    });
   };
 
   const savePersonalCapoOverride = (setlistSongId: string, capo: number) => {
@@ -5817,6 +5928,29 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     }
   };
 
+  const projectAppointmentRepository = (projectId: string) => {
+    const repository = cloudRepositoryRef.current;
+    if (!repository || selectedProjectForShareRef.current !== projectId
+        || activeProjectShareStatus?.resourceId !== projectId || !activeProjectShareStatus.canAppointProjectManagers) {
+      throw new Error(language === 'zh' ? '請重新確認專案管理權限。' : 'Refresh the project permissions.');
+    }
+    return repository;
+  };
+
+  const loadProjectManagerCandidates = async (projectId: string) => {
+    const repository = projectAppointmentRepository(projectId);
+    const candidates = await repository.listProjectManagerCandidates(projectId);
+    if (repository !== cloudRepositoryRef.current || selectedProjectForShareRef.current !== projectId) return [];
+    return candidates;
+  };
+
+  const appointProjectManager = async (projectId: string, userId: string) => {
+    const repository = projectAppointmentRepository(projectId);
+    await repository.appointProjectManager(projectId, userId);
+    if (repository !== cloudRepositoryRef.current || selectedProjectForShareRef.current !== projectId) return;
+    await refreshMemberRosters('project', projectId);
+  };
+
   const handleSharedMemberRoleChange = async (
     type: 'setlist' | 'project', id: string, member: ShareParticipant, role: SharedMemberRole
   ) => {
@@ -5988,34 +6122,39 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       return;
     }
 
-    // The membership was created server-side, so reload joined data to make the
-    // shared resource available before navigating to it.
-    if (repository) {
-      try {
-        const workspace = await repository.loadWorkspace();
-        setJoinedSetlists(workspace.joinedSetlists);
-        const refreshedJoinedProjects = workspace.joinedProjects ?? [];
-        setJoinedProjects(refreshedJoinedProjects);
-        if (notification.resourceType === 'project') {
-          const targetProject = refreshedJoinedProjects.find((item) => item.id === notification.resourceId);
-          const firstSetlist = targetProject?.setlists[0] ?? null;
-          setSelectedSetlistId(firstSetlist?.id ?? null);
-          setSelectedSetlistSongId(firstSetlist?.songs[0]?.id ?? null);
+    const kind = notification.resourceType === 'project' ? 'project' : 'setlist';
+    await openSharedResource({ kind, id: notification.resourceId }, async isCurrent => {
+      // The membership was created server-side, so reload joined data to make the
+      // shared resource available before navigating to it.
+      if (repository) {
+        try {
+          const workspace = await repository.loadWorkspace();
+          if (!isCurrent()) return;
+          setJoinedSetlists(workspace.joinedSetlists);
+          const refreshedJoinedProjects = workspace.joinedProjects ?? [];
+          setJoinedProjects(refreshedJoinedProjects);
+          if (notification.resourceType === 'project') {
+            const targetProject = refreshedJoinedProjects.find((item) => item.id === notification.resourceId);
+            const firstSetlist = targetProject?.setlists[0] ?? null;
+            setSelectedSetlistId(firstSetlist?.id ?? null);
+            setSelectedSetlistSongId(firstSetlist?.songs[0]?.id ?? null);
+          }
+        } catch {
+          // Navigate with whatever is already loaded.
         }
-      } catch {
-        // Navigate with whatever is already loaded.
       }
-    }
 
-    setWorkspaceMode('setlists');
-    if (notification.resourceType === 'project') {
-      handleSetlistProjectFilterChange({ kind: 'shared-project', projectId: notification.resourceId });
-      setSetlistPanelView('list');
-    } else {
-      handleSetlistProjectFilterChange({ kind: 'all' });
-      setSelectedSetlistId(notification.resourceId);
-      setSetlistPanelView('detail');
-    }
+      if (!isCurrent()) return;
+      setWorkspaceMode('setlists');
+      if (notification.resourceType === 'project') {
+        handleSetlistProjectFilterChange({ kind: 'shared-project', projectId: notification.resourceId });
+        setSetlistPanelView('list');
+      } else {
+        handleSetlistProjectFilterChange({ kind: 'all' });
+        setSelectedSetlistId(notification.resourceId);
+        setSetlistPanelView('detail');
+      }
+    });
   };
 
   useEffect(() => {
@@ -8259,10 +8398,31 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         const requestedTeam = requestedTeamId
           ? libraries.find((library) => library.id === requestedTeamId && library.kind === 'team') ?? null
           : null;
-        const targetLibrary = importedSongId ? libraries.find(library => library.kind === 'personal') : resolveInitialLibrary(libraries, {
+        let targetLibrary = importedSongId ? libraries.find(library => library.kind === 'personal') : resolveInitialLibrary(libraries, {
           requestedTeamId,
           rememberedLibraryId: selectedLibrary ?? (navigationLinkSetlistId || navigationLinkProjectId ? null : rememberedLibraryId)
         });
+
+        let destinationTarget: SharedResourceTarget | null = null;
+        let route: SharedResourceTarget | null = null;
+        if (!importedSongId) {
+          const rememberedLocation = targetLibrary
+            ? loadNavigationLocation(getNavigationStorageKey(authenticatedUser.id, targetLibrary.id)) : null;
+          const explicit = params.get('setlist') || params.get('project');
+          route = explicit
+            ? { kind: params.get('setlist') ? 'setlist' as const : 'project' as const, id: explicit }
+            : rememberedResource(rememberedLocation);
+          if (route) {
+            const resolved = await request(findAdminResourceTeam(repository, libraries, route));
+            if (isCancelled) return;
+            if (resolved) {
+              libraries = resolved.libraries;
+              confirmedLibraryIds.current = new Set(libraries.map(library => library.id));
+              targetLibrary = resolved.team;
+              destinationTarget = route;
+            }
+          }
+        }
         if (isCancelled) return;
         if (importedSongId && !targetLibrary) {
           throw new Error(language === 'zh' ? '找不到個人歌曲庫。' : 'Your personal library could not be found.');
@@ -8279,11 +8439,29 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         if (targetLibrary) {
           repository.setActiveLibrary(targetLibrary.id);
         }
-        const cloudWorkspace = prefetched && targetLibrary?.id === prefetched.library.id
+        let cloudWorkspace = prefetched && targetLibrary?.id === prefetched.library.id
           ? prefetched.workspace
           : await request(targetLibrary ? repository.loadLibraryWorkspace(targetLibrary.id) : repository.loadWorkspace());
         if (isCancelled) {
           return;
+        }
+
+        if (route && !destinationTarget && targetLibrary) {
+          const personal = await request(findDelegatedWorkspace(repository, libraries, targetLibrary, authenticatedUser.id, cloudWorkspace, route));
+          if (isCancelled) return;
+          if (personal) {
+            cloudWorkspace = await request(repository.loadLibraryWorkspace(personal.id));
+            if (isCancelled) return;
+            targetLibrary = personal;
+            repository.setActiveLibrary(personal.id);
+            destinationTarget = route;
+          }
+        }
+        if (isCancelled) return;
+        if (destinationTarget && targetLibrary) {
+          const location = resourceLocation(destinationTarget, cloudWorkspace, targetLibrary.kind === 'personal');
+          if (!location) throw new Error(language === 'zh' ? '這份內容已不在可存取的工作區。' : 'This item is no longer available in the destination workspace.');
+          resourceDestination.current = { userId: authenticatedUser.id, libraryId: targetLibrary.id, location };
         }
 
         const hasLocalData = initialLibrary.songs.length > 0 || initialSetlists.setlists.length > 0;
@@ -12508,15 +12686,16 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       onCreate={handleCreateProject} onToggleArchived={() => setShowArchivedProjects(current => !current)}
       onOpenProject={id => {
         if (id !== managedJoinedProject?.id) { handleSelectProject(id); return; }
-        handleSetlistProjectFilterChange({ kind: 'shared-project', projectId: id }); setSetlistPanelView('list');
+        handleSelectJoinedProject(id);
       }}
-      onOpenJoinedProject={id => { handleSetlistProjectFilterChange({ kind: 'shared-project', projectId: id }); setSetlistPanelView('list'); }}
+      onOpenJoinedProject={handleSelectJoinedProject}
       onOpenSetlist={handleSelectSetlist}
       onRename={project => { void (async () => { const name = await appDialog.prompt({ title: copy.renameProjectPrompt, defaultValue: project.name, confirmLabel: language === 'zh' ? '儲存名稱' : 'Save', cancelLabel: copy.cancel }); if (name !== null) handleRenameProject(project.id, name); })(); }}
       onArchive={project => handleSetProjectArchived(project.id, !project.archived)}
       onDelete={project => { void handleDeleteProject(project.id); }}
       onShare={project => { void handleCreateProjectShareLink(project.id); }}
       onRefreshMembers={id => { void loadProjectShareStatus(id); }}
+      loadProjectManagerCandidates={loadProjectManagerCandidates} onAppointProjectManager={appointProjectManager}
       onRoleChange={(project, member, role) => handleSharedMemberRoleChange('project', project.id, member, role)}
       onRemoveMember={(project, member) => { void handleRemoveSharedMember('project', project.id, member); }}
       pinnedProjectIds={pinnedProjectIds} onTogglePin={toggleProjectPin}
@@ -12587,7 +12766,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
           {isSetlistRoot && !normalizedSetlistSearchQuery && <div className="setlist-folder-list" data-setlist-folders>
             {rootProjectFolders.map(project => <div key={project.id} className="setlist-folder-item" data-project-folder-row={project.id} data-pinned={pinnedProjectIds.has(project.id) || undefined}>
               <button type="button" className="setlist-folder-row" data-project-folder={project.id} onClick={() => {
-                if (project.shared) { setSetlistSearchQuery(''); handleSetlistProjectFilterChange({ kind: 'shared-project', projectId: project.id }); }
+                if (project.shared) handleSelectJoinedProject(project.id);
                 else handleSelectProject(project.id);
               }}><Folder size={22}/><span><strong>{project.name}{pinnedProjectIds.has(project.id) && <Pin size={13} className="setlist-folder-pin" aria-label={language === 'zh' ? '已置頂' : 'Pinned'}/>}</strong><small>{project.count}{language === 'zh' ? ' 份歌單' : ' setlists'}{project.shared ? (language === 'zh' ? ' · 與我共享' : ' · Shared') : ''}</small></span><ChevronRight size={17}/></button>
               <ManagementActions label={language === 'zh' ? `專案操作：${project.name}` : `Project actions: ${project.name}`} actions={project.owned ? ownedProjectActions(project.owned) : [projectPinAction(project.id)]}/>
@@ -16303,8 +16482,8 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         workspaceName={activeCloudLibrary?.name}
         changes={workspaceSwitchChanges}
         onCancel={() => setPendingWorkspaceSwitch(null)}
-        onSave={() => { const id = pendingWorkspaceSwitch; setPendingWorkspaceSwitch(null); void handleSwitchCloudLibrary(id, 'save'); }}
-        onDiscard={() => { const id = pendingWorkspaceSwitch; setPendingWorkspaceSwitch(null); void handleSwitchCloudLibrary(id, 'discard'); }}
+        onSave={() => { const {libraryId, target} = pendingWorkspaceSwitch; setPendingWorkspaceSwitch(null); void handleSwitchCloudLibrary(libraryId, 'save', target); }}
+        onDiscard={() => { const {libraryId, target} = pendingWorkspaceSwitch; setPendingWorkspaceSwitch(null); void handleSwitchCloudLibrary(libraryId, 'discard', target); }}
       />}
       </AnimatePresence>
       <AnimatePresence custom={uiMotion}>

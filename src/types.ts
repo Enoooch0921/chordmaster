@@ -291,6 +291,8 @@ export interface Project {
 }
 
 export interface JoinedSetlist extends Setlist {
+  // The original invitation can be weaker than the current team role.
+  directRole?: SharedMemberRole;
   role?: SharedMemberRole;
   isJoined: true;
 }
@@ -306,8 +308,8 @@ export interface WorkspaceSnapshot {
 
 export interface JoinedProject extends Project {
   isJoined: true;
-  // The current user's role on this shared project. 'manager' may edit the
-  // project's shared key + song order; 'viewer' is read-only.
+  // An administrator can manage the project even with a direct viewer grant.
+  directRole?: SharedMemberRole;
   role: SharedMemberRole;
   setlists: Setlist[];
 }
@@ -400,7 +402,13 @@ export interface ShareParticipant {
   teamRole?: LibraryRole;
 }
 
+export interface ProjectManagerCandidate {
+  userId: string;
+  name: string;
+}
+
 export interface SetlistShareStatus {
+  canAppointProjectManagers?: boolean;
   canManageMembers?: boolean;
   activeToken: string | null;
   activeCreatedAt: string | null;

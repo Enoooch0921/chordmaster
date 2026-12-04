@@ -47,9 +47,17 @@ insert into public.user_project_memberships(project_id,user_id,role) values
 insert into public.user_setlist_memberships(setlist_id,user_id,role) values
   ('A',pg_temp.account(3),'viewer'),('A',pg_temp.account(4),'manager'),('A',pg_temp.account(5),null),
   ('B',pg_temp.account(4),'viewer'),('C',pg_temp.account(6),'manager'),('D',pg_temp.account(6),'manager'),
-  ('A',pg_temp.account(8),'viewer');
+  ('A',pg_temp.account(8),'viewer'),('E',pg_temp.account(8),'viewer');
 insert into public.share_links(resource_type,resource_id,token,created_by) values
   ('setlist','A','test-setlist-invite',pg_temp.account(1)),('project','P','test-project-invite',pg_temp.account(1));
+
+insert into public.songs(id,library_id,title,content_json,created_by,updated_by) values
+  ('roster-song','roster-lib','Song','{"title":"Song","originalKey":"C","sections":[]}',pg_temp.account(1),pg_temp.account(1)),
+  ('foreign-song','other-lib','Other','{"title":"Other","originalKey":"C","sections":[]}',pg_temp.account(9),pg_temp.account(9));
+insert into public.setlist_songs(id,setlist_id,song_id,order_index,override_json) values
+  ('roster-entry','A','roster-song',0,'{"overrideKey":"C"}'),
+  ('archived-entry','B','roster-song',0,'{}'),
+  ('foreign-entry','E','foreign-song',0,'{}');
 
 set local role authenticated;
 select set_config('request.jwt.claim.sub',pg_temp.account(1)::text,true);
@@ -100,9 +108,9 @@ begin
       or (p ? 'teamRole' and p->>'teamRole' not in ('owner','admin'))),
     'viewer cannot obtain profile email, email-valued names or avatars, ordinary team roles, account IDs, or join metadata');
   perform pg_temp.check_roster(project->'participants' @> '[{"name":"Test person1","teamRole":"owner","sources":[]},{"name":"Test person7","teamRole":"admin","role":"manager","sources":[]}]'
-    and sunday->'participants' @> '[{"name":"Test person8","teamRole":"admin","role":"manager","sources":[{"kind":"project","role":"viewer"},{"kind":"setlist","role":"viewer"}]}]'
+    and sunday->'participants' @> '[{"name":"Test person8","teamRole":"admin","role":"manager","sources":[]}]'
     and not (project->'participants' @> '[{"name":"Test person10"}]'),
-    'read-only project viewer sees only this team’s administrators with owner/admin designations; redundant grants remain distinct');
+    'read-only project viewer sees team administrators once with their team-wide designation');
   perform pg_temp.check_roster(not public.can_manage_share_resource('project','P') and not public.can_manage_share_resource('setlist','A'),
     'read-only visibility gives no invitation privileges');
 end; $$;
@@ -140,11 +148,105 @@ select pg_temp.expect_denied($q$select public.get_share_member_roster('project',
 select pg_temp.expect_denied($q$select public.get_share_member_roster('setlist','B')$q$);
 select pg_temp.expect_denied($q$select public.get_share_member_roster('setlist','A')$q$);
 
+-- A real team role overrides a weaker saved invitation, without changing the
+-- grant that will apply again after a demotion.
+reset role;
+insert into public.projects(id,library_id,name,created_by,updated_by) values
+  ('editor-P','roster-lib','Owned by editor',pg_temp.account(6),pg_temp.account(6));
+insert into public.user_project_memberships(project_id,user_id,role) values ('editor-P',pg_temp.account(2),'viewer');
+set local role authenticated;
+select set_config('request.jwt.claim.sub',pg_temp.account(6)::text,true);
+select pg_temp.check_roster(public.can_write_project('editor-P')
+  and public.get_share_member_roster('project','editor-P') @> '{"canManageMembers":true,"canAppointProjectManagers":false}',
+  'a project creator can manage ordinary sharing without appointment authority');
+select pg_temp.expect_denied($q$select public.set_project_member_role('editor-P',pg_temp.account(2),'manager')$q$);
+select pg_temp.expect_denied($q$select public.appoint_project_manager('editor-P',pg_temp.account(2))$q$);
+
+select set_config('request.jwt.claim.sub',pg_temp.account(8)::text,true);
+select pg_temp.check_roster(public.get_admin_resource_library('setlist','A')='roster-lib'
+  and public.get_admin_resource_library('project','P')='roster-lib'
+  and public.get_admin_resource_library('setlist','E') is null
+  and public.get_admin_resource_library('song','roster-song') is null
+  and public.get_admin_resource_library('project','personal-P') is null
+  and public.get_joined_setlists() @> '[{"id":"A","role":"manager","directRole":"viewer"},{"id":"E","role":"viewer"}]'
+  and public.get_joined_projects() @> '[{"id":"P","role":"manager","directRole":"viewer"}]',
+  'same-team admin resolves the canonical library and the effective joined role');
+select pg_temp.check_roster((select jsonb_array_length(m->'sources')=0 from jsonb_array_elements(
+  public.get_share_member_roster('setlist','A')->'participants') m where m->>'name'='Test person8'),
+  'only the top team role appears even with a historical viewer grant');
+select public.set_shared_entry_key_checked('roster-entry','C','D');
+select pg_temp.check_roster(public.save_shared_setlist_song_settings('A','roster-entry','{"tempo":95}') @> '{"tempo":95}',
+  'admin using shared APIs can really persist key and tempo');
+select public.reorder_workspace_setlist('A','["roster-entry"]','["roster-entry"]');
+select public.reorder_project_setlist('A','["roster-entry"]');
+select pg_temp.expect_denied($q$select public.set_project_setlist_song_key('archived-entry','D')$q$);
+select pg_temp.expect_denied($q$select public.set_project_setlist_song_key('foreign-entry','D')$q$);
+select pg_temp.expect_denied($q$select public.reorder_project_setlist('D','[]')$q$);
+
+select pg_temp.check_roster(public.get_share_member_roster('project','P')->>'canAppointProjectManagers'='true'
+  and public.get_share_member_roster('setlist','A') ? 'canAppointProjectManagers' = false,
+  'team manager authority is specific to this project');
+select pg_temp.check_roster((select array_agg(c->>'userId' order by c->>'userId') =
+  array[pg_temp.account(2)::text,pg_temp.account(4)::text,pg_temp.account(5)::text,pg_temp.account(6)::text]
+  and position('@' in jsonb_agg(c)::text)=0 from jsonb_array_elements(public.list_project_manager_candidates('P')) c),
+  'only team or scoped share participants appear as candidates, excluding already appointed and team admins');
+select pg_temp.expect_denied($q$select public.appoint_project_manager('foreign-P',pg_temp.account(5))$q$);
+select pg_temp.expect_denied($q$select public.appoint_project_manager('P',pg_temp.account(9))$q$);
+select pg_temp.expect_denied($q$select public.appoint_project_manager('P',pg_temp.account(7))$q$);
+select pg_temp.expect_denied($q$select public.set_project_member_role('P',pg_temp.account(8),'manager')$q$);
+select pg_temp.expect_denied($q$select public.set_setlist_member_role('A',pg_temp.account(8),'manager')$q$);
+select public.appoint_project_manager('P',pg_temp.account(5));
+select public.appoint_project_manager('P',pg_temp.account(5));
+select public.appoint_project_manager('P',pg_temp.account(6));
+
+select set_config('request.jwt.claim.sub',pg_temp.account(5)::text,true);
+select pg_temp.check_roster(public.get_shared_manager_scope('project','P')='project'
+  and public.get_shared_manager_scope('setlist','A')='project'
+  and public.get_joined_setlists() @> '[{"id":"A","role":"manager","directRole":"viewer"}]'
+  and public.get_shared_manager_scope('setlist','B') is null
+  and public.get_shared_manager_scope('setlist','C') is null
+  and public.get_admin_resource_library('project','P') is null
+  and public.get_share_member_roster('project','P')->>'canAppointProjectManagers'='false',
+  'child-only viewer becomes manager across the project, with no sibling or team authority');
+select public.set_shared_entry_key_checked('roster-entry','D','E');
+select pg_temp.expect_denied($q$select public.appoint_project_manager('P',pg_temp.account(4))$q$);
+select pg_temp.expect_denied($q$select public.list_project_manager_candidates('P')$q$);
+select pg_temp.check_roster((select count(*)=1 from public.notifications where type='member_promoted'
+  and resource_type='project' and resource_id='P' and recipient_user_id=auth.uid()), 'repeated appointment is idempotent');
+select set_config('request.jwt.claim.sub',pg_temp.account(6)::text,true);
+select pg_temp.check_roster(public.get_shared_manager_scope('setlist','A')='project'
+  and public.get_shared_manager_scope('setlist','C')='setlist'
+  and public.get_admin_resource_library('setlist','A') is null, 'ordinary team role can use assigned scope');
+select set_config('request.jwt.claim.sub',pg_temp.account(1)::text,true);
+select public.share_to_contacts('setlist','A',array[pg_temp.account(7)]);
+select public.share_to_contacts('project','P',array[pg_temp.account(7)]);
+select set_config('request.jwt.claim.sub',pg_temp.account(7)::text,true);
+select public.join_shared_setlist('test-setlist-invite');
+select public.join_shared_project('test-project-invite');
+select pg_temp.check_roster(public.get_joined_projects()='[]' and public.get_joined_setlists()='[]',
+  'opening an invitation creates no subordinate membership for a team administrator');
+select set_config('request.jwt.claim.sub',pg_temp.account(1)::text,true);
+select pg_temp.check_roster(public.get_admin_resource_library('setlist','A')='roster-lib'
+  and public.get_admin_resource_library('project','personal-P') is null, 'team owner resolution excludes personal data');
+select public.update_team_member_role('roster-lib',pg_temp.account(8),'viewer');
+select set_config('request.jwt.claim.sub',pg_temp.account(8)::text,true);
+select pg_temp.check_roster(public.get_admin_resource_library('setlist','A') is null
+  and public.get_joined_setlists() @> '[{"id":"A","role":"viewer"}]'
+  and public.get_joined_projects() @> '[{"id":"P","role":"viewer"}]', 'demotion immediately restores the original sharing level');
+select pg_temp.expect_denied($q$select public.set_project_setlist_song_key('roster-entry','F')$q$);
+select pg_temp.expect_denied($q$select public.appoint_project_manager('P',pg_temp.account(2))$q$);
+
 select set_config('request.jwt.claim.sub',pg_temp.account(1)::text,true);
 select public.remove_shared_member('project','P',pg_temp.account(2));
 select set_config('request.jwt.claim.sub',pg_temp.account(2)::text,true);
 select pg_temp.expect_denied($q$select public.get_share_member_roster('setlist','A')$q$);
 reset role;
+select pg_temp.check_roster(bool_and(has_function_privilege('authenticated', f, 'execute')
+  and not has_function_privilege('anon', f, 'execute') and not (select prosecdef from pg_proc where oid = f::regprocedure)),
+  'new public endpoints use invoker security and require authentication') from unnest(array[
+  'public.get_admin_resource_library(text,text)', 'public.get_shared_manager_scope(text,text)',
+  'public.list_project_manager_candidates(text)', 'public.appoint_project_manager(text,uuid)'
+]) f;
 select pg_temp.check_roster(not has_function_privilege('anon','public.get_share_member_roster(text,text)','execute')
   and not has_function_privilege('anon','chordmaster_private.share_member_roster(text,text)','execute'),
   'anonymous role cannot call roster functions');

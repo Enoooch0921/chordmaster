@@ -223,4 +223,23 @@
 .pm-member-grant{flex-wrap:wrap;row-gap:0}
 .pm-member-grant>span:first-child,.pm-member-source>span:first-child{min-width:0;overflow-wrap:anywhere}
 .pm-member-source>span:last-child{flex-shrink:0}
-.pm-member-source.pm-team-authority{font-weight:600;color:var(--color-text)}
+.pm-member-source.pm-team-authority{flex-wrap:wrap;row-gap:0;font-weight:600;color:var(--color-text)}
+.pm-additional-sharing{width:100%;font-size:12px;color:var(--color-text-muted)}
+.pm-additional-sharing summary{display:inline-flex;align-items:center;gap:4px;min-height:44px;max-width:100%;border-radius:6px;cursor:pointer}
+.pm-additional-sharing summary::-webkit-details-marker{display:none}
+.pm-additional-sharing summary:focus-visible{outline:2px solid var(--color-indigo-600);outline-offset:2px}
+.pm-additional-sharing summary svg{flex-shrink:0;transition:transform var(--ui-release-duration) var(--ease-ui-out)}
+.pm-additional-sharing[open] summary svg{transform:rotate(90deg)}
+.pm-additional-sharing p{margin:0 0 6px;line-height:1.65;text-wrap:pretty}
+@media(prefers-reduced-motion:reduce){.pm-additional-sharing summary svg{transition:none}}
+.pm-appointment{margin:0 0 8px;font-size:13px;color:var(--color-text)}
+.pm-appointment-trigger{display:inline-flex;align-items:center;gap:4px;min-height:44px;color:var(--color-indigo-700);font-weight:600;border-radius:6px}
+.dark .pm-appointment-trigger{color:var(--color-indigo-300)}
+.pm-appointment-trigger svg{transition:transform var(--ui-release-duration) var(--ease-ui-out)}
+.pm-appointment-trigger[aria-expanded=true] svg{transform:rotate(90deg)}
+.pm-appointment-trigger:focus-visible,.pm-appointment select:focus-visible{outline:2px solid var(--color-indigo-600);outline-offset:2px}
+.pm-appointment p{margin:4px 0;color:var(--color-text-muted);line-height:1.6}
+.pm-appointment label{display:grid;gap:4px}
+.pm-appointment select{width:100%;min-width:0;min-height:44px;padding:0 8px;border-radius:6px;border:1px solid var(--color-border-strong);background:var(--color-surface);color:var(--color-text)}
+@media(max-width:600px){.pm-appointment select{font-size:16px}}
+@media(prefers-reduced-motion:reduce){.pm-appointment-trigger svg{transition:none}}

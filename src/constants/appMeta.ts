@@ -95,6 +95,15 @@ const localizedMeta: Record<AppLanguage, {
       {
         version: APP_VERSION,
         date: '2026-12-04',
+        title: 'Team administrators can manage shared setlists',
+        bullets: [
+          'Opening a setlist or project belonging to your team now uses your team administrator or owner access, including from a shared link or your personal workspace.',
+          'Team administrators and owners can appoint project managers in Members and permissions.'
+        ]
+      },
+      {
+        version: '26.12.4',
+        date: '2026-12-04',
         title: 'Setlist and project role names',
         bullets: [
           'Member lists, role menus and notifications now name the setlist or project role. The member list also explains which permissions apply in each workspace.'
@@ -1732,6 +1741,15 @@ const localizedMeta: Record<AppLanguage, {
     changelogEntries: [
       {
         version: APP_VERSION,
+        date: '2026-12-04',
+        title: '總管理員可直接管理共享歌單',
+        bullets: [
+          '團隊總管理員與擁有者從分享連結或個人區開啟團隊歌單與專案，會直接使用團隊管理權限。',
+          '在專案的「成員與權限」可任命專案管理員，讓對方負責這個專案的歌單。'
+        ]
+      },
+      {
+        version: '26.12.4',
         date: '2026-12-04',
         title: '分辨歌單與專案管理員',
         bullets: [

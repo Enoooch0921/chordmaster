@@ -12,6 +12,7 @@ interface Options {
   legacy: SetlistNavigationLocation;
   explicitSetlistId: string | null;
   explicitProjectId?: string | null;
+  takeDestination?: () => SetlistNavigationLocation | null;
   onRestore: (location: SetlistNavigationLocation) => void;
 }
 
@@ -24,6 +25,13 @@ export function useSetlistNavigationMemory(options: Options) {
   useLayoutEffect(() => {
     if (!ready || !storageKey || restoredKey === storageKey) return;
     const value = latest.current;
+    const destination = value.takeDestination?.();
+    if (destination) {
+      value.onRestore(destination);
+      explicitLinkHandled.current = true;
+      setRestoredKey(storageKey);
+      return;
+    }
     const projectId = !explicitLinkHandled.current && !value.explicitSetlistId ? value.explicitProjectId : null;
     const projectKind = projectId && workspace.projects.some(project => project.id === projectId && !project.archived)
       ? 'owned-project' : projectId && workspace.joinedProjects.some(project => project.id === projectId && !project.archived) ? 'shared-project' : null;
