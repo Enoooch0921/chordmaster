@@ -47,7 +47,7 @@ export default function PreviewBarMenuActions(props: Props) {
     }
   }}>
     {page !== 'main' ? <>
-      <button type="button" role="menuitem" className={`${rowClass} border-b border-[var(--color-border)]`} onClick={() => setPage('main')} aria-label={zh ? '返回小節操作' : 'Back to bar actions'}>
+      <button type="button" role="menuitem" className={`${rowClass} border-b border-[var(--color-border)]`} onClick={() => setPage('main')} aria-label={zh ? '返回小節操作' : 'Back to bar actions'} aria-keyshortcuts="Escape ArrowLeft">
         <ArrowLeft size={16} aria-hidden="true" /><span>{page === 'paste' ? (zh ? '貼上' : 'Paste') : (zh ? '房子' : 'Ending')}</span>
       </button>
       {page === 'paste' ? <>

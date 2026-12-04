@@ -141,7 +141,7 @@ export default function SetlistLyricsWorkspace({ title, entries, language, selec
               <button type="button" aria-pressed={false} onClick={() => changeMode('reading')}>{zh ? '閱讀' : 'Read'}</button>
               <button type="button" aria-label={zh ? '列印排版' : 'Print layout'} aria-pressed={mode === 'print'} onClick={() => changeMode('print')}>{zh ? '列印' : 'Print'}</button>
             </div>}
-            <button ref={optionsTriggerRef} type="button" className="slw-icon" aria-label={zh ? (mode === 'print' ? '列印設定' : '閱讀設定') : (mode === 'print' ? 'Print settings' : 'Reading settings')} aria-expanded={optionsOpen} aria-controls={optionsId} onClick={() => { setOptionsOpen(value => !value); }}><Settings2 size={20} aria-hidden="true"/></button>
+            <button ref={optionsTriggerRef} type="button" className="slw-icon" aria-label={zh ? (mode === 'print' ? '列印設定' : '閱讀設定') : (mode === 'print' ? 'Print settings' : 'Reading settings')} aria-expanded={optionsOpen} aria-controls={optionsId} aria-keyshortcuts={optionsOpen ? 'Escape' : undefined} data-shortcut-label={optionsOpen ? (zh ? '關閉設定' : 'Close settings') : undefined} onClick={() => { setOptionsOpen(value => !value); }}><Settings2 size={20} aria-hidden="true"/></button>
             {mode === 'reading' && onSongChange && <button type="button" className="slw-edit" aria-label={zh ? '編輯' : 'Edit'} disabled={!current} onClick={() => changeMode('edit')}><Pencil size={18} aria-hidden="true"/><span>{zh ? '編輯' : 'Edit'}</span></button>}
           </>)}
         </div>
@@ -150,7 +150,7 @@ export default function SetlistLyricsWorkspace({ title, entries, language, selec
           <Square size={13} fill="currentColor" aria-hidden="true"/>{zh ? '停止' : 'Stop'}
         </button>}
         {showPractice && <div className="slw-practice" ref={setControlsHost} data-keyboard-refined/>}
-        {isFocused ? <button type="button" className="slw-focus-exit" aria-label={zh ? '離開專注閱讀' : 'Exit focused reading'} onClick={() => changeFocus(false)}><Minimize2 size={20} aria-hidden="true"/><span>{zh ? '離開專注' : 'Exit focus'}</span></button> : mode === 'reading' && <button ref={focusTriggerRef} type="button" className="slw-focus" disabled={!current} aria-label={zh ? '專注閱讀' : 'Focus reading'} onClick={() => changeFocus(true)}><Maximize2 size={18} aria-hidden="true"/><span>{zh ? '專注閱讀' : 'Focus'}</span></button>}
+        {isFocused ? <button type="button" className="slw-focus-exit" aria-label={zh ? '離開專注閱讀' : 'Exit focused reading'} aria-keyshortcuts={optionsOpen ? undefined : 'Escape'} onClick={() => changeFocus(false)}><Minimize2 size={20} aria-hidden="true"/><span>{zh ? '離開專注' : 'Exit focus'}</span></button> : mode === 'reading' && <button ref={focusTriggerRef} type="button" className="slw-focus" disabled={!current} aria-label={zh ? '專注閱讀' : 'Focus reading'} onClick={() => changeFocus(true)}><Maximize2 size={18} aria-hidden="true"/><span>{zh ? '專注閱讀' : 'Focus'}</span></button>}
       </div>
       <AnimatedDisclosure open={mode === 'print'}><div className="slw-print-actions">
         <label>{zh ? 'A4 版面' : 'A4 layout'}<select aria-label={zh ? 'A4 版面' : 'A4 layout'} value={printSettings.layout ?? 'readable'} onChange={event => onPrintSettingsChange({ ...printSettings, layout: event.target.value as LyricsBookSettings['layout'] })}><option value="readable">{zh ? '易讀版' : 'Readable'}</option><option value="compact">{zh ? '省紙版' : 'Compact'}</option></select></label>

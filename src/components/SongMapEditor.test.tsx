@@ -164,8 +164,23 @@ it('offers keyboard reordering and leaves edits local until Save', () => {
   expect(sequence()[2]).toHaveAttribute('aria-keyshortcuts', 'Alt+ArrowLeft');
   fireEvent.keyDown(sequence()[2], { key:'ArrowLeft', altKey:true });
   expect(sequence()[1]).toHaveAttribute('aria-label', '第 2 段 Ending，共 1 遍');
-  fireEvent.click(button('取消'));
+  expect(button('取消')).toHaveAttribute('aria-keyshortcuts', 'Escape');
+  fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
   expect(close).toHaveBeenCalled(); expect(onSave).not.toHaveBeenCalled();
+});
+it('does not offer or dispatch Escape while saving a map', async () => {
+  let finishSave!: () => void;
+  const onSave = vi.fn(() => new Promise<void>(resolve => { finishSave = resolve; }));
+  const close = vi.fn();
+  render(<SongMapEditor steps={initial} title="Song" language="zh" close={close}
+    options={{ scope: 'setlist', sections: initial, fallback: initial, onSave }} />);
+  fireEvent.click(button('儲存曲序'));
+  expect(button('取消')).toBeDisabled();
+  expect(button('取消')).not.toHaveAttribute('aria-keyshortcuts');
+  fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
+  expect(close).not.toHaveBeenCalled();
+  await act(async () => { finishSave(); });
+  expect(close).toHaveBeenCalledOnce();
 });
 it('continues edge scrolling while the pointer is stationary and stops on cancellation', () => {
   vi.useFakeTimers(); setup();

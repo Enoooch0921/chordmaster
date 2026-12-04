@@ -844,7 +844,7 @@ export default function DrummerMode({ id, name, entries, initialId, userId, lang
     </div>}
     <AnimatePresence initial={false}>
     {soundOpen && <DrummerSettingsSurface key="sound-settings" panelRef={soundPanel} className="drummer-sound-panel" titleId="drummer-sound-title" onClose={() => setSoundOpen(false)}>
-        <header><h2 id="drummer-sound-title">{t('節拍器設定', 'Metronome settings')}</h2><button aria-label={t('關閉節拍器設定', 'Close metronome settings')} onClick={() => setSoundOpen(false)}><X size={22}/></button></header>
+        <header><h2 id="drummer-sound-title">{t('節拍器設定', 'Metronome settings')}</h2><button aria-label={t('關閉節拍器設定', 'Close metronome settings')} aria-keyshortcuts="Escape" onClick={() => setSoundOpen(false)}><X size={22}/></button></header>
           <div className="drummer-settings-body">
             <div className="drummer-tempo-field">
               <label htmlFor="drummer-manual-tempo">{t('速度（BPM）', 'Tempo (BPM)')}</label>

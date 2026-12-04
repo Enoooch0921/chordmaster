@@ -83,7 +83,9 @@ describe('setlist lyrics reading workspace', () => {
     expect(within(dialog).getByLabelText('當頁歌詞')).toHaveFocus();
     expect(document.querySelector('[data-reading-song]')).toHaveAttribute('data-reading-song', 'first-entry');
     expect(document.body.style.overflow).toBe('hidden');
-    fireEvent.keyDown(screen.getByRole('button', { name: '離開專注閱讀' }), { key: 'Escape' });
+    const exit = screen.getByRole('button', { name: '離開專注閱讀' });
+    expect(exit).toHaveAttribute('aria-keyshortcuts', 'Escape');
+    fireEvent.keyDown(exit, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(document.querySelector('[data-reading-song]')).toHaveAttribute('data-reading-song', 'first-entry');
     expect(document.body.style.overflow).not.toBe('hidden');
@@ -145,7 +147,9 @@ describe('setlist lyrics reading workspace', () => {
     const { rerender } = render(<Harness/>);
     expect(screen.queryByRole('button', { name: '編輯' })).toBeNull();
     const trigger = screen.getByRole('button', { name: '閱讀設定' });
+    expect(trigger).not.toHaveAttribute('aria-keyshortcuts');
     fireEvent.click(trigger);
+    expect(trigger).toHaveAttribute('aria-keyshortcuts', 'Escape');
     const font = screen.getByRole('combobox', { name: '歌詞字體' });
     font.focus();
     fireEvent.keyDown(font, { key: 'Escape' });

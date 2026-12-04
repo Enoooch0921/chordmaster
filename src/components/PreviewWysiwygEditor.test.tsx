@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { Song } from '../types';
 import type { PreviewEditorDeviceLayout } from '../lib/previewEditorLayout';
@@ -242,7 +242,9 @@ describe('PreviewWysiwygEditor song information panel', () => {
       />
     );
 
-    fireEvent.keyDown(screen.getByRole('dialog', { name: '歌曲資訊' }), { key: 'Escape' });
+    const close = within(screen.getByRole('dialog', { name: '歌曲資訊' })).getByRole('button', { name: '關閉', exact: true });
+    expect(close).toHaveAttribute('aria-keyshortcuts', 'Escape');
+    fireEvent.keyDown(close, { key: 'Escape' });
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   });
 });

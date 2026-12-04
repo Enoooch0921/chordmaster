@@ -32,7 +32,7 @@ export default function ResponsiveDialog({ title, subtitle, subtitleBelow = fals
             <h2 id={titleId} className="break-words text-lg font-bold tracking-tight">{title}</h2>
             {subtitle && subtitleBelow ? <p className="mt-1 text-xs text-gray-500">{subtitle}</p> : null}
           </div>
-          <button type="button" autoFocus onClick={onClose} disabled={busy} aria-label={closeLabel} className="ui-press flex size-11 shrink-0 items-center justify-center rounded-full text-gray-500 transition-colors hover:bg-gray-100 disabled:opacity-40"><X size={21} /></button>
+          <button type="button" autoFocus onClick={onClose} disabled={busy} aria-label={closeLabel} aria-keyshortcuts={busy ? undefined : 'Escape'} className="ui-press flex size-11 shrink-0 items-center justify-center rounded-full text-gray-500 transition-colors hover:bg-gray-100 disabled:opacity-40"><X size={21} /></button>
         </header>
         {children}
       </div>

@@ -13,6 +13,7 @@ it('accepts decimal input, applies by Enter, and keeps +/- immediately connected
   fireEvent.click(screen.getByRole('button', { name: '速度 92 BPM' }));
   const input = screen.getByRole('textbox', { name: '速度 BPM' });
   fireEvent.change(input, { target: { value: '93.25' } });
+  expect(screen.getByRole('button', { name: '套用' })).toHaveAttribute('aria-keyshortcuts', 'Enter');
   expect(changed).not.toHaveBeenCalled();
   fireEvent.submit(input.closest('form')!);
   expect(changed).toHaveBeenLastCalledWith(93.25);
@@ -33,6 +34,7 @@ it('rejects invalid values, bounds the stepper, and allows removing an unspecifi
   fireEvent.change(input, { target: { value: '19' } });
   expect(input).toHaveAttribute('aria-invalid', 'true');
   expect(screen.getByRole('button', { name: '套用' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: '套用' })).not.toHaveAttribute('aria-keyshortcuts');
   fireEvent.submit(input.closest('form')!);
   expect(changed).not.toHaveBeenCalled();
   fireEvent.change(input, { target: { value: '' } });
@@ -45,7 +47,9 @@ it('dismisses an unfinished number without writing and respects read-only contro
   const trigger = screen.getByRole('button', { name: 'Tempo 80 BPM' });
   fireEvent.click(trigger);
   fireEvent.change(screen.getByRole('textbox', { name: 'Tempo BPM' }), { target: { value: '100' } });
-  fireEvent.keyDown(window, { key: 'Escape' });
+  const close = screen.getByRole('button', { name: 'Close' });
+  expect(close).toHaveAttribute('aria-keyshortcuts', 'Escape');
+  fireEvent.keyDown(close, { key: 'Escape' });
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(changed).not.toHaveBeenCalled();
   expect(trigger).toHaveFocus();

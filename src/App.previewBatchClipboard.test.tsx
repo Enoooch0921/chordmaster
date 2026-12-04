@@ -283,7 +283,9 @@ it('opens paste choices before modifying data, supports Escape, and reuses the f
   nativeClipboardEvent('paste', clipboard);
   const menu = screen.getByRole('menu', { name: '選擇貼上內容' });
   expect(within(bar(5)).getAllByRole('button', { name: /Select rhythm note/ })).toHaveLength(2);
-  fireEvent.keyDown(menu, { key: 'Escape' });
+  const cancel = within(menu).getByRole('button', { name: '取消貼上' });
+  expect(cancel).toHaveAttribute('aria-keyshortcuts', 'Escape');
+  fireEvent.keyDown(cancel, { key: 'Escape' });
   expect(screen.queryByRole('menu', { name: '選擇貼上內容' })).toBeNull();
   nativeClipboardEvent('paste', clipboard);
   fireEvent.click(screen.getByRole('menuitem', { name: '貼上節奏' }));
@@ -458,6 +460,7 @@ it('opens ending options only on request and returns keyboard focus to the paren
   await start();
   fireEvent.contextMenu(bar(0), { clientX: 150, clientY: 150 });
   fireEvent.click(screen.getByRole('menuitem', { name: '房子…' }));
+  expect(screen.getByRole('menuitem', { name: '返回小節操作' })).toHaveAttribute('aria-keyshortcuts', 'Escape ArrowLeft');
   expect(screen.getByRole('menuitem', { name: '清除房子' })).toBeInTheDocument();
   fireEvent.keyDown(screen.getByRole('menuitem', { name: '1' }), { key: 'Escape' });
   expect(screen.getByRole('menuitem', { name: '房子…' })).toHaveFocus();

@@ -134,7 +134,7 @@ const PreviewSectionActionMenu: React.FC<PreviewSectionActionMenuProps> = ({
                 {title.trim() || (language === 'zh' ? '未命名段落' : 'Untitled section')}
               </div>
             </div>
-            <button type="button" onClick={onClose} className="ui-press flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-500" aria-label={language === 'zh' ? '關閉段落操作' : 'Close section actions'}>
+            <button type="button" onClick={onClose} className="ui-press flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-slate-100 text-slate-500" aria-label={language === 'zh' ? '關閉段落操作' : 'Close section actions'} aria-keyshortcuts="Escape">
               <X size={18} />
             </button>
           </div>

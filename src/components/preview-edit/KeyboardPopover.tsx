@@ -6,9 +6,10 @@ import { AnimatedPopover, PresenceSurface } from '../ui/InteractionMotion';
 import { useUiMotion } from '../../hooks/useUiMotion';
 import { notificationVariants } from '../../lib/uiMotion';
 
-export default function KeyboardPopover({ label, triggerLabel = label, closeLabel, children }: {
+export default function KeyboardPopover({ label, triggerLabel = label, triggerDescription, closeLabel, children }: {
   label: string;
   triggerLabel?: string;
+  triggerDescription?: string;
   closeLabel: string;
   children: React.ReactNode;
 }) {
@@ -55,6 +56,8 @@ export default function KeyboardPopover({ label, triggerLabel = label, closeLabe
   }, [open, position, present, phoneDock]);
   return <>
     <button ref={trigger} type="button" aria-label={label} aria-expanded={open} aria-haspopup="dialog"
+      aria-description={open ? undefined : triggerDescription}
+      data-shortcut-details={!open && triggerDescription ? '' : undefined}
       className="flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-medium text-slate-600"
       onClick={event => { setPhoneDock(event.currentTarget.closest<HTMLElement>('[data-phone-note-dock]')); setPosition(null); setOpen(value => !value); }}>{triggerLabel}</button>
     {hasOpened && createPortal(<AnimatedPopover animateOnMount open={open && present} ready={Boolean(position || phoneDock)} instantExit={!present}

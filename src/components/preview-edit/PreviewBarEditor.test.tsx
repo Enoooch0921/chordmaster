@@ -1056,12 +1056,19 @@ describe('PreviewBarEditor', () => {
 
     fireEvent.keyDown(capture, { key: '¯', code: 'Comma', altKey: true, shiftKey: true });
     expect(fireEvent.keyDown(capture, { key: 'V', code: 'KeyV', shiftKey: true })).toBe(false);
+    fireEvent.keyDown(capture, { key: 'Dead', code: 'Backquote', altKey: true, shiftKey: true });
     fireEvent.keyDown(document.body, { key: 'V', code: 'KeyV', shiftKey: true });
     expect(onApplyDraft).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: '選擇演奏記號' }));
     const button = screen.getByRole('button', { name: '提前 ¼ 拍' });
     expect(button).toBeDisabled();
     expect(button).toHaveAttribute('data-shortcut-details');
+    expect(button).toHaveAttribute('data-shortcut-hint', 'Alt+Shift+,');
+    for (const [label, shortcut] of [['重音', 'Shift+V Alt+Shift+6'], ['延長記號', 'Alt+Shift+`']]) {
+      const key = screen.getByRole('button', { name: label });
+      expect(key).toHaveAttribute('data-shortcut-hint', shortcut);
+      expect(key).not.toHaveAttribute('aria-keyshortcuts');
+    }
   });
 
   it.each([
@@ -1233,8 +1240,13 @@ describe('PreviewBarEditor', () => {
   it('offers sixteenth triplet notes and rests in the rhythm keyboard', () => {
     const rhythmTarget = { ...target, field: 'rhythm' as const, slotIndex: 0, cursor: { kind: 'rhythm' as const, cursorUnit: 0 } };
     const { onApplyDraft } = renderEditor({ session: createPreviewEditSession({ song, target: rhythmTarget, inputMode: 'letters' }), deviceLayout: 'phone' });
-    fireEvent.click(screen.getByRole('button', { name: '進階' }));
-    fireEvent.click(screen.getByRole('button', { name: /^十六分三連音$/ }));
+    const advanced = screen.getByRole('button', { name: '進階' });
+    expect(advanced).toHaveAttribute('data-shortcut-details');
+    expect(advanced).toHaveAccessibleDescription('選取四分、八分或十六分的音符或休止符後，按 3 切換三連音。');
+    fireEvent.click(advanced);
+    const triplet = screen.getByRole('button', { name: /^十六分三連音$/ });
+    expect(triplet).not.toHaveAttribute('aria-keyshortcuts');
+    fireEvent.click(triplet);
     expect(onApplyDraft.mock.calls.at(-1)?.[0].sections[0].bars[0].rhythm).toBe('s3');
     expect(screen.getByRole('button', { name: /^十六分三連休止$/ })).toBeEnabled();
   });
@@ -1562,7 +1574,7 @@ describe('PreviewBarEditor', () => {
     };
     const session = createPreviewEditSession({ song: source, target: rhythmTarget });
     const { onApplyDraft, rerenderSession } = renderEditor({ session });
-    expect(screen.getByRole('button', { name: '切換節奏重音' })).toHaveAttribute('aria-keyshortcuts', 'Shift+V ^');
+    expect(screen.getByRole('button', { name: '切換節奏重音' })).toHaveAttribute('aria-keyshortcuts', 'Shift+V');
 
     expect(fireEvent.keyDown(document.body, { key: 'V', code: 'KeyV', shiftKey: true, repeat: true })).toBe(false);
     expect(onApplyDraft).not.toHaveBeenCalled();
@@ -2013,8 +2025,12 @@ describe('PreviewBarEditor', () => {
     renderEditor({ session: createPreviewEditSession({ song, target: jianpuTarget, inputMode: 'letters' }) });
     const pitchGlyph = screen.getByRole('button', { name: '輸入簡譜 4' }).querySelector('[data-jianpu-input-glyph]');
     const lowOctave = screen.getByRole('button', { name: '切換低八度簡譜' });
-    expect(screen.getByRole('button', { name: '切換簡譜八分音符' })).toHaveAttribute('aria-keyshortcuts', 'K E');
-    expect(screen.getByRole('button', { name: '切換簡譜十六分音符' })).toHaveAttribute('aria-keyshortcuts', 'L S');
+    const eighth = screen.getByRole('button', { name: '切換簡譜八分音符' });
+    const sixteenth = screen.getByRole('button', { name: '切換簡譜十六分音符' });
+    expect(eighth).toHaveAttribute('aria-keyshortcuts', 'K E');
+    expect(eighth).toHaveAttribute('data-shortcut-label', '選擇八分時值');
+    expect(sixteenth).toHaveAttribute('aria-keyshortcuts', 'L S');
+    expect(sixteenth).toHaveAttribute('data-shortcut-label', '選擇十六分時值');
     expect(lowOctave).toHaveAttribute('aria-keyshortcuts', 'ArrowDown');
 
     fireEvent.keyDown(document.body, { key: 'k', code: 'KeyK' });
@@ -2497,7 +2513,10 @@ describe('PreviewBarEditor', () => {
     const wrongBeatSession = createPreviewEditSession({ song: emptySong, target, inputMode: 'letters' });
     rerenderSession(wrongBeatSession);
     expect(restMenu).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByRole('button', { name: '輸入多小節休止數量' })).toBeDisabled();
+    const blockedCount = screen.getByRole('button', { name: '輸入多小節休止數量' });
+    expect(blockedCount).toBeDisabled();
+    expect(blockedCount).toHaveAttribute('data-shortcut-hint', 'Alt+Shift+0');
+    expect(blockedCount).not.toHaveAttribute('aria-keyshortcuts');
     expect(screen.getByRole('status')).toHaveTextContent('只能放在第一拍');
 
     const occupiedFirstBeat = createPreviewEditSession({ song, target: firstBeatTarget, inputMode: 'letters' });
@@ -2516,6 +2535,29 @@ describe('PreviewBarEditor', () => {
     expect(fireEvent.keyDown(capture, { key: '‚', code: 'Digit0', altKey: true, shiftKey: true })).toBe(false);
     await waitFor(() => expect(screen.getByRole('textbox', { name: '多小節休止數量' })).toHaveFocus());
     expect(screen.getByRole('button', { name: '輸入多小節休止數量' })).toHaveAttribute('aria-keyshortcuts', 'Alt+Shift+0');
+    expect(onApplyDraft).not.toHaveBeenCalled();
+  });
+
+  it('keeps chord symbol shortcuts visible when the selected subdivision blocks them', () => {
+    const cursor = { kind: 'chord', slotIndex: 1, rawChordIndex: null, editOffset: 0.25, auditionOffset: 0.25 } as const;
+    const session = createPreviewEditSession({ song, target: { ...target, cursor }, inputMode: 'letters' });
+    const { onApplyDraft } = renderEditor({ session });
+    fireEvent.click(screen.getByRole('button', { name: '休止符與整小節符號' }));
+    const picker = screen.getByRole('dialog', { name: /休止與整小節符號/ });
+
+    for (const [label, shortcut] of [
+      ['拍點斜線', '/ Alt+/'], ['重複前一小節', '%'], ['全休止', 'G Shift+W'], ['二分休止', 'H Shift+H'],
+      ['四分休止', 'J Shift+Q R'],
+    ]) {
+      const button = within(picker).getByRole('button', { name: label });
+      expect(button).toBeDisabled();
+      expect(button).toHaveAttribute('data-shortcut-hint', shortcut);
+      expect(button).not.toHaveAttribute('aria-keyshortcuts');
+      expect(button).toHaveAttribute('aria-description', '請先選擇正拍。');
+    }
+    expect(picker.querySelector('[data-chord-rest-guide]')).toHaveTextContent('請先選擇正拍。');
+    expect(within(picker).queryByRole('button', { name: '八分休止' })).not.toBeInTheDocument();
+    fireEvent.keyDown(within(picker).getByRole('button', { name: '補滿延拍斜線' }), { key: '/', code: 'Slash' });
     expect(onApplyDraft).not.toHaveBeenCalled();
   });
 

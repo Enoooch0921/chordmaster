@@ -31,7 +31,7 @@ export default function DrummerMidiSettings({ midi, zh, onClose, onPrepareAudio,
   const conflict = midi.notice.startsWith('conflict:') ? midi.notice.slice(9) as MidiAction : null;
   const message = keyConflict ? t(`這個按鍵已用於「${keyLabel(keyConflict)}」，請換一個。`, `This key is already mapped to ${keyLabel(keyConflict)}.`) : conflict ? t(`這個控制已用於「${midiActionLabel(conflict, zh)}」，請換一個。`, `This control is already mapped to ${midiActionLabel(conflict, zh)}. Choose another.`) : notices[midi.notice];
   return <DrummerSettingsSurface panelRef={panelRef} source={midi.source} titleId="drummer-midi-title" onClose={onClose}>
-      <header><div><h2 id="drummer-midi-title">{t('MIDI 與鍵盤', 'MIDI & keyboard')}</h2><p>{t('接上、學習，存成自己的配置。', 'Connect, learn, and save your controls.')}</p></div><button aria-label={t('關閉 MIDI 設定', 'Close MIDI settings')} onClick={onClose}><X size={22}/></button></header>
+      <header><div><h2 id="drummer-midi-title">{t('MIDI 與鍵盤', 'MIDI & keyboard')}</h2><p>{t('接上、學習，存成自己的配置。', 'Connect, learn, and save your controls.')}</p></div><button aria-label={t('關閉 MIDI 設定', 'Close MIDI settings')} aria-keyshortcuts="Escape" onClick={onClose}><X size={22}/></button></header>
       <div className="drummer-midi-body">
         <div className="drummer-input-sources" role="group" aria-label={t('控制來源', 'Control source')}><button aria-pressed={midi.source === 'midi'} onClick={() => midi.setSource('midi')}>{t('MIDI 控制器', 'MIDI controller')}</button><button aria-pressed={midi.source === 'keyboard'} onClick={() => { void onPrepareAudio(); midi.setSource('keyboard'); }}>{t('電腦鍵盤', 'Computer keyboard')}</button></div>
         {midi.source === 'midi' && <>

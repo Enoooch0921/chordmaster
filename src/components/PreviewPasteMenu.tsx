@@ -63,7 +63,7 @@ export default function PreviewPasteMenu({ language, count, left, top, onChoose,
     }}>
     <div className="flex items-center justify-between px-1 text-sm font-semibold text-slate-800">
       <span>{language === 'zh' ? '選擇貼上內容' : 'Choose what to paste'}</span>
-      <button type="button" onClick={onClose} aria-label={language === 'zh' ? '取消貼上' : 'Cancel paste'} className="flex h-8 w-8 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100"><X size={16} /></button>
+      <button type="button" onClick={onClose} aria-label={language === 'zh' ? '取消貼上' : 'Cancel paste'} aria-keyshortcuts="Escape" className="flex h-8 w-8 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100"><X size={16} /></button>
     </div>
     <PreviewPasteChoices language={language} count={count} onChoose={onChoose} />
   </AnimatedPopover>;

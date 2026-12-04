@@ -28,7 +28,7 @@ export default function WorkspaceSaveDialog({ language, workspaceName, changes, 
         </li>)}
       </ul>
       <div className="mt-5 flex flex-wrap justify-end gap-2">
-        <button type="button" onClick={onCancel} className="ui-press min-h-11 rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50">{zh ? '取消' : 'Cancel'}</button>
+        <button type="button" onClick={onCancel} aria-keyshortcuts="Escape" className="ui-press min-h-11 rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50">{zh ? '取消' : 'Cancel'}</button>
         <button type="button" onClick={onDiscard} className="ui-press min-h-11 rounded-xl border border-rose-200 px-3 py-2.5 text-sm font-semibold text-rose-700 hover:bg-rose-50">{zh ? '捨棄並切換' : 'Discard and switch'}</button>
         <button type="button" onClick={onSave} className="ui-press min-h-11 rounded-xl bg-indigo-600 px-3 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700">{zh ? '儲存並切換' : 'Save and switch'}</button>
       </div>

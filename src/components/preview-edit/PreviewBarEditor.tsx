@@ -931,11 +931,13 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
     }
   }
 
-  function chordSymbolTooltip(symbol: ChordSymbol, disabledReason?: string | null) {
+  function chordSymbolTooltip(symbol: ChordSymbol, disabledReason?: string | null, pickerShortcut?: string) {
     const { shortcut, detail } = CHORD_SYMBOL_OPTIONS[symbol];
+    const shortcuts = pickerShortcut ? `${pickerShortcut} ${shortcut}` : shortcut;
     return {
-      'aria-keyshortcuts': disabledReason ? undefined : shortcut,
+      'aria-keyshortcuts': disabledReason ? undefined : shortcuts,
       'aria-description': disabledReason || detail[language],
+      'data-shortcut-hint': disabledReason ? shortcuts : undefined,
       'data-shortcut-details': '',
     };
   }
@@ -1804,7 +1806,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
         disabled={Boolean(whyDisabled)}
         aria-label={label[language]} aria-pressed={pressed}
         aria-description={hint} aria-keyshortcuts={canUseShortcut ? shortcut : undefined} data-shortcut-details
-        data-shortcut-hint={timingArrow && !canUseShortcut ? shortcut : undefined}
+        data-shortcut-hint={canUseShortcut ? undefined : shortcut}
         onClick={() => applyChordArticulation(modifier)}>
         {modifier === '^' ? <span aria-hidden="true" className="text-xl">&gt;</span>
           : modifier === '~' ? <span aria-hidden="true" className="font-rhythm text-[22px] leading-none">ß</span>
@@ -1814,13 +1816,11 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
   };
   const renderChordRestKeys = (compact = false) => (compact ? CHORD_RESTS : [...CHORD_RESTS].reverse()).map(([symbol, base]) => {
     const disabledReason = offbeatSymbolError || (symbol === 'half' ? halfRestPlacementError : null);
-    const tooltip = chordSymbolTooltip(symbol, disabledReason);
+    const tooltip = chordSymbolTooltip(symbol, disabledReason, compact ? undefined : RHYTHM_ADJACENT_NOTE_KEYS[base].key);
     const token = CHORD_SYMBOL_TOKENS[symbol];
     const selected = storedChord === token && !disabledReason;
     return <button key={symbol} type="button" disabled={Boolean(disabledReason)}
       {...tooltip}
-      aria-keyshortcuts={!compact && tooltip['aria-keyshortcuts']
-        ? `${RHYTHM_ADJACENT_NOTE_KEYS[base].key} ${tooltip['aria-keyshortcuts']}` : tooltip['aria-keyshortcuts']}
       data-shortcut-input={disabledReason ? undefined : token}
       className={`${buttonClass} ${compact ? '!min-h-8' : 'min-h-0'} px-0 disabled:cursor-not-allowed ${selected ? activeButtonClass : ''}`}
       onClick={() => applyChordSymbol(symbol)}
@@ -2338,10 +2338,13 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
               className={`${utilityKeyClass} min-h-0 px-0`}
               disabled={bar.chordKeyUnspecified}
               onClick={() => onInputModeChange(numberModeKey ? 'nashville' : 'letters')}
-              aria-label={bar.chordKeyUnspecified ? inputModeHint : (language === 'zh' ? `切換為${inputModeLabel}` : `Switch to ${inputModeLabel}`)}
-              title={bar.chordKeyUnspecified ? inputModeHint : undefined}
-              aria-description={bar.chordKeyUnspecified ? undefined : inputModeHint}
+              aria-label={bar.chordKeyUnspecified
+                ? (language === 'zh' ? '切換和弦輸入模式' : 'Switch chord input mode')
+                : (language === 'zh' ? `切換為${inputModeLabel}` : `Switch to ${inputModeLabel}`)}
+              aria-description={inputModeHint}
               aria-keyshortcuts={bar.chordKeyUnspecified ? undefined : CHORD_FUNCTION_SHORTCUTS.inputMode}
+              data-shortcut-hint={bar.chordKeyUnspecified ? CHORD_FUNCTION_SHORTCUTS.inputMode : undefined}
+              data-shortcut-details={bar.chordKeyUnspecified ? '' : undefined}
             >
               <span className="chord-function-label">
                 {language === 'zh'
@@ -2457,8 +2460,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
                 <div className="flex min-h-0 flex-1 flex-col gap-1.5">
                   <div className="grid min-h-0 flex-1 grid-cols-8 gap-1.5">
                     <button type="button" className={`${buttonClass} min-h-0 px-0 text-base`} disabled={Boolean(offbeatSymbolError)}
-                      {...chordSymbolTooltip('slash', offbeatSymbolError)}
-                      aria-keyshortcuts={offbeatSymbolError ? undefined : `/ ${CHORD_SYMBOL_OPTIONS.slash.shortcut}`}
+                      {...chordSymbolTooltip('slash', offbeatSymbolError, '/')}
                       onClick={() => applyChordSymbol('slash')} aria-label={language === 'zh' ? '拍點斜線' : 'Beat slash'}>/</button>
                     <button type="button" className={`${buttonClass} min-h-0 px-0 text-xs`} {...chordSymbolTooltip('fill')}
                       onClick={fillChordSymbolSlashes} aria-label={language === 'zh' ? '補滿延拍斜線' : 'Fill remaining slashes'}>/…</button>
@@ -2505,7 +2507,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
                   <p className="shrink-0 text-[10px] leading-tight text-slate-600" data-chord-rest-guide>
                     {canEnterEighthChordRest
                       ? (language === 'zh' ? 'K 八分休止' : 'K Eighth rest')
-                      : (language === 'zh' ? 'G 全休止 · H 二分 · J 四分 · ↑／↓ 調時值' : 'G Whole · H Half · J Quarter · ↑/↓ Adjust duration')}
+                      : offbeatSymbolError ?? (language === 'zh' ? 'G 全休止 · H 二分 · J 四分 · ↑／↓ 調時值' : 'G Whole · H Half · J Quarter · ↑/↓ Adjust duration')}
                   </p>
                   {(halfRestPlacementError || multiRestPlacementError || multiRestActionError) && <p role="status" className="shrink-0 truncate text-[9px] font-bold text-amber-700">{multiRestActionError || halfRestPlacementError || multiRestPlacementError}</p>}
                 </div>
@@ -2668,6 +2670,9 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
             ))}
             <KeyboardPopover label={language === 'zh' ? '進階' : 'More rhythm options'}
               triggerLabel={language === 'en' ? 'More' : undefined}
+              triggerDescription={language === 'zh'
+                ? '選取四分、八分或十六分的音符或休止符後，按 3 切換三連音。'
+                : 'Press 3 on a selected quarter, eighth, or sixteenth note or rest to toggle triplet timing.'}
               closeLabel={language === 'zh' ? '關閉進階' : 'Close rhythm options'}>{rhythmAdvancedKeys}</KeyboardPopover>
           </div>
           <div className="grid min-h-0 grid-cols-5 gap-1.5" data-rhythm-key-row="rests" data-key-surface="character" style={wideKeyGrid?{gridColumn:"span 6"}:undefined}>
@@ -2681,7 +2686,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
           </div>
           <div className={`grid min-h-0 grid-cols-5 gap-1.5`} data-rhythm-key-row="modifiers" data-key-surface="utility" style={wideKeyGrid?{gridColumn:"span 12"}:undefined}>
             <button type="button" disabled={!selectedRhythmEvent || selectedRhythmEvent.triplet || selectedRhythmEvent.isSlash} className={`${utilityKeyClass} min-h-0 px-0 ${selectedRhythmEvent?.dotted ? activeButtonClass : ''}`} onClick={() => applyRhythmAction({ type: 'toggle-dot' })} aria-keyshortcuts="." aria-pressed={Boolean(selectedRhythmEvent?.dotted)} aria-label={language === 'zh' ? '切換節奏附點' : 'Toggle rhythm dot'}><span className="h-2 w-2 rounded-full bg-current" aria-hidden="true" /></button>
-            <button type="button" disabled={!selectedRhythmEvent || selectedRhythmEvent.isRest || selectedRhythmEvent.isSlash} className={`${utilityKeyClass} min-h-0 px-0 ${selectedRhythmEvent?.accent ? activeButtonClass : ''}`} onClick={() => applyRhythmAction({ type: 'toggle-accent' })} aria-keyshortcuts={`${NOTATION_ACCENT_SHORTCUT} ^`} aria-pressed={Boolean(selectedRhythmEvent?.accent)} aria-label={language === 'zh' ? '切換節奏重音' : 'Toggle rhythm accent'}><svg viewBox="0 0 24 17.3" className="h-[14.4px] w-5" aria-hidden="true"><path fill="currentColor" d="M0 0L24 8.65L0 17.3L0 15.05L19.68 8.65L0 2.25Z"/></svg></button>
+            <button type="button" disabled={!selectedRhythmEvent || selectedRhythmEvent.isRest || selectedRhythmEvent.isSlash} className={`${utilityKeyClass} min-h-0 px-0 ${selectedRhythmEvent?.accent ? activeButtonClass : ''}`} onClick={() => applyRhythmAction({ type: 'toggle-accent' })} aria-keyshortcuts={NOTATION_ACCENT_SHORTCUT} aria-pressed={Boolean(selectedRhythmEvent?.accent)} aria-label={language === 'zh' ? '切換節奏重音' : 'Toggle rhythm accent'}><svg viewBox="0 0 24 17.3" className="h-[14.4px] w-5" aria-hidden="true"><path fill="currentColor" d="M0 0L24 8.65L0 17.3L0 15.05L19.68 8.65L0 2.25Z"/></svg></button>
             <button type="button" disabled={!rhythmTieSource || rhythmTieSource.isRest || rhythmTieSource.isSlash} className={`${utilityKeyClass} min-h-0 px-0 ${rhythmTieSource?.tieAfter ? activeButtonClass : ''}`} onClick={() => applyRhythmAction({ type: 'toggle-tie' })} aria-pressed={Boolean(rhythmTieSource?.tieAfter)} data-notation-function="link" aria-keyshortcuts="T ~" aria-description={language === 'zh' ? '連接或移除下一個節奏音的延音線' : 'Add or remove a tie to the next rhythm note'} aria-label={language === 'zh' ? '切換節奏延音線' : 'Toggle rhythm tie'}><NotationLinkKey label={language === 'zh' ? '延音線' : 'Tie'} /></button>
             <button type="button" className={`${utilityKeyClass} min-h-0 px-0 ${selectedRhythmEvent?.isSlash ? activeButtonClass : ''}`} onClick={() => applyRhythmAction({ type: 'insert', token: '/' })} aria-keyshortcuts="/" aria-label={language === 'zh' ? '插入節奏佔用拍' : 'Insert rhythm slash placeholder'}><span className="text-[20px] leading-none" aria-hidden="true"><BeatSlashGlyph /></span></button>
             <button type="button" disabled={!selectedRhythmEvent || selectedRhythmEvent.isRest || selectedRhythmEvent.isSlash || selectedRhythmEvent.base === 'w' || selectedRhythmEvent.base === 'h'} className={`${utilityKeyClass} min-h-0 px-0 ${selectedRhythmEvent?.crossHead ? activeButtonClass : ''}`} onClick={() => applyRhythmAction({ type: 'cycle-cross-head' })} aria-label={language === 'zh' ? '切換叉形音頭：一般、上方、實心' : 'Cycle notehead: cross, raised cross, solid'} aria-pressed={Boolean(selectedRhythmEvent?.crossHead)} aria-keyshortcuts="X" aria-description={language === 'zh' ? '實心 → 叉形 → 上方叉形 → 實心' : 'Solid → cross → raised cross → solid'}><span className="text-[20px] leading-none" aria-hidden="true">{selectedRhythmEvent?.crossHead === 'upper' ? '×↑' : '×'}</span></button>
@@ -2723,6 +2728,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
               return <button key={duration} type="button" className={`${utilityKeyClass} min-h-0 min-w-0 px-0 ${jianpuInputMode.duration === duration ? activeButtonClass : ''}`}
                 onClick={() => toggleJianpuDuration(duration)} aria-pressed={jianpuInputMode.duration === duration}
                 aria-label={language === 'zh' ? `切換簡譜${label}音符` : `Toggle jianpu ${duration} note`}
+                data-shortcut-label={language === 'zh' ? `選擇${label}時值` : `Select ${duration} duration`}
                 aria-keyshortcuts={`${key} ${shortcut}`}
                 aria-description={language === 'zh'
                   ? `${key} 選${label}時值，${shortcut} 切換，${quarterKey} 回四分。`

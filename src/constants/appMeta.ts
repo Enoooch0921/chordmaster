@@ -95,6 +95,15 @@ const localizedMeta: Record<AppLanguage, {
       {
         version: APP_VERSION,
         date: '2026-12-04',
+        title: 'Clearer notation shortcut hints',
+        bullets: [
+          'Hover over or focus a function key to see its simplest shortcut, including rhythm accent and editor close controls.',
+          'Press / in the rests and symbols picker to insert a beat slash. Timing arrow hints show their shortcuts and explain when a chord needs to be selected.'
+        ]
+      },
+      {
+        version: '0.12.102',
+        date: '2026-12-04',
         title: 'Share songs from your personal library',
         bullets: [
           'Share one song from its menu, or select up to 100 songs for one link.',
@@ -1677,6 +1686,15 @@ const localizedMeta: Record<AppLanguage, {
     changelogEntries: [
       {
         version: APP_VERSION,
+        date: '2026-12-04',
+        title: '精簡編譜快捷鍵提示',
+        bullets: [
+          '滑鼠停在功能鍵上或以鍵盤選到功能鍵時，會顯示最簡單的快捷鍵，包含節奏重音和關閉工具。',
+          '休止符選單可按 / 插入拍點斜線。搶拍與拖拍會顯示按法，並提示何時需要先選取和弦。'
+        ]
+      },
+      {
+        version: '0.12.102',
         date: '2026-12-04',
         title: '分享個人歌曲庫裡的歌曲',
         bullets: [

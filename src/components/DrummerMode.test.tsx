@@ -764,6 +764,22 @@ it('shows Escape on the control it activates in standard and performance modes',
   fireEvent.click(screen.getByRole('button', { name: /^本曲節拍細分/ }));
   expect(stage).not.toHaveAttribute('aria-keyshortcuts');
 });
+it('shows and uses Escape to close only the open metronome or MIDI settings', () => {
+  const close = vi.fn();
+  render(<DrummerMode {...session} language="zh" onClose={close}/>);
+  for (const [openSettings, closeSettings] of [
+    ['節拍器設定', '關閉節拍器設定'],
+    ['設定 MIDI 控制器', '關閉 MIDI 設定'],
+  ]) {
+    fireEvent.click(screen.getByRole('button', { name: openSettings }));
+    const button = screen.getByRole('button', { name: closeSettings });
+    expect(button).toHaveAttribute('aria-keyshortcuts', 'Escape');
+    fireEvent.keyDown(button, { key: 'Escape', code: 'Escape' });
+    expect(screen.queryByRole('button', { name: closeSettings })).toBeNull();
+    expect(close).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: '退出鼓手模式' })).toHaveAttribute('aria-keyshortcuts', 'Escape');
+  }
+});
 it('shows immediate press feedback for all mapped keys without delaying their actions', () => {
   vi.useFakeTimers();
   try {

@@ -42,6 +42,7 @@ export default function TempoPicker({ value, onChange, language, disabled = fals
   const { panelStyle, isPositioned, transformOrigin } = useAnchoredPortalPanel({ isOpen: open, align, triggerRef, panelRef, onRequestClose: close });
   const numericDraft = draft.trim() ? Number(draft) : undefined;
   const valid = isValidTempoDraft(draft);
+  const canApply = valid && !disabled && !busy;
   const toggle = () => {
     if (open) { close(); return; }
     setDraft(formatTempoBpm(value));
@@ -154,7 +155,10 @@ export default function TempoPicker({ value, onChange, language, disabled = fals
             </>}
           </div>}
           {error && <p className="tempo-hint is-error" role="alert">{error}</p>}
-          <div className="tempo-footer"><button type="button" disabled={busy} onClick={() => { close(); triggerRef.current?.focus({ preventScroll: true }); }}>{zh ? '關閉' : 'Close'}</button><button type="submit" disabled={!valid || disabled || busy}>{saving ? (zh ? '儲存中…' : 'Saving…') : showOriginalTempo ? (zh ? '套用到歌單' : 'Apply to setlist') : (zh ? '套用' : 'Apply')}</button></div>
+          <div className="tempo-footer">
+            <button type="button" disabled={busy} aria-keyshortcuts={busy ? undefined : 'Escape'} onClick={() => { close(); triggerRef.current?.focus({ preventScroll: true }); }}>{zh ? '關閉' : 'Close'}</button>
+            <button type="submit" disabled={!canApply} aria-keyshortcuts={canApply ? 'Enter' : undefined}>{saving ? (zh ? '儲存中…' : 'Saving…') : showOriginalTempo ? (zh ? '套用到歌單' : 'Apply to setlist') : (zh ? '套用' : 'Apply')}</button>
+          </div>
         </form>
       </AnimatedPopover>, document.body)}
   </div>;
