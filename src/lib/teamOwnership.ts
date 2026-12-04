@@ -49,6 +49,11 @@ export const teamOwnership = {
   revokeTestingAccess(id: string, userId: string) {
     return request<void>('revoke_team_tester', { p_library_id: id, p_user_id: userId });
   },
+  promoteTesterToAdmin(id: string, userId: string, grantedAt: string) {
+    return request<void>('promote_team_tester_to_admin', {
+      p_library_id: id, p_user_id: userId, p_expected_designated_at: grantedAt,
+    });
+  },
   observerSnapshot(id: string) {
     return request<TeamObserverSnapshot>('get_team_tester_dashboard', { p_library_id: id });
   },

@@ -9,6 +9,7 @@ function setup(blockers: string[] = [], management = false) {
     remove: vi.fn().mockResolvedValue(undefined), revokeAccess: vi.fn().mockResolvedValue(undefined),
     previewDeletion: vi.fn().mockResolvedValue({name: '主日團隊', ownerUserId: 'owner', revision: 'first', songCount: 3, projectCount: 2, setlistCount: 5, memberCount: 2, blockers}),
     loadAccess: vi.fn().mockResolvedValue([{userId: 'tester', name: '測試同工', canRead: true, canViewManagementDirectory: management, grantedAt:'2026-12-05T00:00:00Z'}]),
+    promoteTester: vi.fn().mockResolvedValue(undefined),
     setObserverVisibility: vi.fn().mockResolvedValue(undefined), onBusyChange: vi.fn(),
   };
   render(<TeamOwnerSettings {...actions} teamName="主日團隊" language="zh" members={[
@@ -92,4 +93,73 @@ it.each([false, true])('confirms changing an active directory grant (currently %
   expect(setObserverVisibility).toHaveBeenCalledExactlyOnceWith('tester',!granted,'2026-12-05T00:00:00Z');
   expect((checkbox as HTMLInputElement).checked).toBe(!granted);
   expect(revokeAccess).not.toHaveBeenCalled();
+});
+
+
+it('confirms a named administrator appointment, refreshes access records, and blocks duplicate submissions', async () => {
+  const {user, promoteTester, loadAccess, revokeAccess, setObserverVisibility, onBusyChange} = setup();
+  let finish: (() => void) | undefined;
+  promoteTester.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+  await user.click(screen.getByRole('button',{name:'特殊存取紀錄'}));
+  const appoint = await screen.findByRole('button',{name:'任命為總管理員'});
+  await user.click(appoint);
+  expect(screen.getByRole('status')).toHaveTextContent('只有團隊擁有者可以刪除團隊或轉讓所有權');
+  expect(screen.getByRole('status')).toHaveTextContent('測試同工');
+  expect(screen.getByRole('button',{name:'取消'})).toHaveFocus();
+  await user.click(screen.getByRole('button',{name:'取消'}));
+  expect(appoint).toHaveFocus();
+  expect(promoteTester).not.toHaveBeenCalled();
+  await user.click(appoint);
+  await user.click(screen.getByRole('button',{name:'確認任命總管理員'}));
+  expect(screen.getByRole('button',{name:'確認任命總管理員'})).toBeDisabled();
+  expect(onBusyChange).toHaveBeenLastCalledWith(true);
+  expect(promoteTester).toHaveBeenCalledExactlyOnceWith('tester','2026-12-05T00:00:00Z');
+  loadAccess.mockResolvedValueOnce([{userId:'tester',name:'測試同工',canRead:false,canViewManagementDirectory:false,revokedAt:'2026-12-05T01:00:00Z'}]);
+  finish!();
+  expect(await screen.findByText('測試身分已結束 · 現任總管理員')).toBeVisible();
+  expect(screen.getByText('已任命「測試同工」為總管理員。')).toHaveFocus();
+  expect(loadAccess).toHaveBeenCalledTimes(2);
+  expect(onBusyChange).toHaveBeenLastCalledWith(false);
+  expect(revokeAccess).not.toHaveBeenCalled();
+  expect(setObserverVisibility).not.toHaveBeenCalled();
+  expect(screen.queryByRole('button',{name:'任命為總管理員'})).toBeNull();
+  expect(screen.queryByRole('checkbox')).toBeNull();
+});
+
+it('reloads an outdated designation before allowing a new confirmation', async () => {
+  const {user, promoteTester, loadAccess} = setup();
+  promoteTester.mockRejectedValueOnce({code:'40001'});
+  await user.click(screen.getByRole('button',{name:'特殊存取紀錄'}));
+  await user.click(await screen.findByRole('button',{name:'任命為總管理員'}));
+  await user.click(screen.getByRole('button',{name:'確認任命總管理員'}));
+  expect(await screen.findByRole('alert')).toHaveTextContent('請重新讀取最新紀錄');
+  expect(screen.queryByRole('button',{name:'確認任命總管理員'})).toBeNull();
+  loadAccess.mockResolvedValueOnce([{userId:'tester',name:'測試同工',canRead:false}]);
+  await user.click(screen.getByRole('button',{name:'重新讀取'}));
+  expect(await screen.findByText('已撤銷')).toBeVisible();
+  expect(screen.queryByRole('button',{name:'任命為總管理員'})).toBeNull();
+  expect(promoteTester).toHaveBeenCalledTimes(1);
+});
+
+it('keeps a successful appointment distinct from a failed record refresh',async () => {
+  const {user, loadAccess, promoteTester}=setup();
+  await user.click(screen.getByRole('button',{name:'特殊存取紀錄'}));
+  await user.click(await screen.findByRole('button',{name:'任命為總管理員'}));
+  loadAccess.mockRejectedValueOnce(new TypeError('offline'));
+  await user.click(screen.getByRole('button',{name:'確認任命總管理員'}));
+  expect(await screen.findByRole('alert')).toHaveTextContent('任命已完成');
+  expect(screen.getByText('已任命「測試同工」為總管理員。')).toBeVisible();
+  expect(promoteTester).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole('button',{name:'確認任命總管理員'})).toBeNull();
+});
+
+
+it('shows the current administrator role on a reopened access record without offering tester actions', async () => {
+  const {user, loadAccess} = setup();
+  loadAccess.mockResolvedValueOnce([{userId:'admin',name:'管理同工',canRead:false,revokedAt:'2026-12-05T01:00:00Z'}]);
+  await user.click(screen.getByRole('button',{name:'特殊存取紀錄'}));
+  expect(await screen.findByText('測試身分已結束 · 現任總管理員')).toBeVisible();
+  expect(screen.queryByText(/正式團隊唯讀/)).toBeNull();
+  expect(screen.queryByRole('button',{name:'任命為總管理員'})).toBeNull();
+  expect(screen.queryByRole('checkbox')).toBeNull();
 });

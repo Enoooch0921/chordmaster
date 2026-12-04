@@ -5,6 +5,9 @@ import type { AppLanguage, TeamMember } from '../types';
 import type { TeamDeletionPreview, TeamTestingAccess } from '../lib/teamOwnership';
 
 type Action = 'rename' | 'transfer' | 'delete' | 'access';
+type AccessConfirmation =
+  | { kind: 'promote' | 'revoke'; userId: string; grantedAt: string }
+  | { kind: 'visibility'; userId: string; grantedAt: string; enabled: boolean };
 type Props = {
   language: AppLanguage; teamName: string; members: TeamMember[];
   rename: (previous: string, name: string) => Promise<void>;
@@ -13,6 +16,7 @@ type Props = {
   remove: (name: string, revision: string) => Promise<void>;
   loadAccess: () => Promise<TeamTestingAccess[]>;
   revokeAccess: (userId: string) => Promise<void>;
+  promoteTester?: (userId: string, grantedAt: string) => Promise<void>;
   setObserverVisibility?: (userId: string, enabled: boolean, grantedAt: string) => Promise<void>;
   onBusyChange: (busy: boolean) => void;
 };
@@ -37,7 +41,13 @@ export default function TeamOwnerSettings(props: Props) {
   const [person, setPerson] = useState('');
   const [confirmTransfer, setConfirmTransfer] = useState(false);
   const [access, setAccess] = useState<TeamTestingAccess[]>([]);
-  const [pendingVisibility, setPendingVisibility] = useState<{ userId: string; enabled: boolean; grantedAt: string } | null>(null);
+  const [accessConfirmation, setAccessConfirmation] = useState<AccessConfirmation | null>(null);
+  const promotionTrigger = useRef<HTMLButtonElement | null>(null);
+  const promotionPanel = useRef<HTMLDivElement>(null);
+  const cancelPromotion = useRef<HTMLButtonElement>(null);
+  const successMessage = useRef<HTMLParagraphElement>(null);
+  const [justPromoted, setJustPromoted] = useState('');
+  const confirmingPromotion = accessConfirmation?.kind === 'promote';
   const [preview, setPreview] = useState<TeamDeletionPreview | null>(null);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -53,12 +63,16 @@ export default function TeamOwnerSettings(props: Props) {
     : { rename: 'Rename team', transfer: 'Transfer ownership', delete: 'Delete team', access: 'Special access records' };
   const candidates = props.members.filter(member => member.role === 'admin');
   const chosen = candidates.find(member => member.userId === person);
+  useContentSwitchMotion(promotionPanel, accessConfirmation?.kind === 'promote' ? accessConfirmation.userId : '', true);
   useContentSwitchMotion(content, action ?? 'overview', true);
   useEffect(() => { if (action) back.current?.focus(); else lastAction.current?.focus(); }, [action]);
   useEffect(() => () => { generation.current++; }, []);
+  useEffect(() => { if (confirmingPromotion) cancelPromotion.current?.focus(); }, [confirmingPromotion, accessConfirmation?.userId]);
+  useEffect(() => { if (justPromoted) successMessage.current?.focus(); }, [justPromoted]);
 
   const readableError = (cause: unknown) => {
     const code = typeof cause === 'object' && cause ? (cause as { code?: string }).code : undefined;
+    if (code === '40001' && action === 'access') return zh ? '這筆測試身分已變更，請重新讀取最新紀錄。' : 'This tester designation changed. Reload the current access record.';
     if (code === '40001') return zh ? '團隊資料剛有變動。請返回並重新開啟，確認最新資料。' : 'The team changed. Go back and reopen to review the latest information.';
     if (code === '42501') return zh ? '目前帳號沒有執行這項操作的權限。' : 'Your account cannot perform this action.';
     if (code === '22023' && action === 'access') return zh ? '請重新讀取這筆存取紀錄後再試。' : 'Reload this access record and try again.';
@@ -70,7 +84,7 @@ export default function TeamOwnerSettings(props: Props) {
   };
   const open = async (next: Action) => {
     const current = ++generation.current;
-    setAction(next); setError(''); setSuccess(''); setPerson(''); setPendingVisibility(null); setConfirmTransfer(false);
+    setAction(next); setError(''); setSuccess(''); setPerson(''); setAccessConfirmation(null); setJustPromoted(''); setConfirmTransfer(false);
     setOriginal(props.teamName); setName(next === 'rename' ? props.teamName : '');
     setPreview(null); setAccess([]); setLoading(next === 'delete' || next === 'access');
     try {
@@ -90,17 +104,41 @@ export default function TeamOwnerSettings(props: Props) {
         setSuccess(zh ? '已更新團隊名稱。' : 'Team name updated.'); setAction(null);
       } else if (action === 'transfer' && chosen) await props.transfer(chosen.userId);
       else if (action === 'delete' && preview && name === preview.name && !preview.blockers.length) await props.remove(name, preview.revision);
-      else if (action === 'access' && pendingVisibility && props.setObserverVisibility) {
-        const {userId, enabled, grantedAt} = pendingVisibility;
-        if (!access.some(row => row.userId === userId && row.canRead && row.grantedAt === grantedAt)) return;
-        await props.setObserverVisibility(userId, enabled, grantedAt);
-        setAccess(rows => rows.map(row => row.userId === userId ? {...row, canViewManagementDirectory: enabled} : row));
-        setPendingVisibility(null);
-        setSuccess(zh ? '已更新管理資料的可見範圍。' : 'Management directory access updated.');
-      } else if (action === 'access' && person) {
-        await props.revokeAccess(person); setPerson('');
-        setAccess(rows => rows.map(row => row.userId === person ? {...row, canRead: false, canViewManagementDirectory: false} : row));
-        setSuccess(zh ? '已撤銷正式團隊的讀取權。' : 'Team read access revoked.');
+      else if (action === 'access' && accessConfirmation) {
+        const {userId, grantedAt} = accessConfirmation;
+        const row = access.find(record => record.userId === userId && record.canRead && record.grantedAt === grantedAt);
+        if (!row) return;
+        switch (accessConfirmation.kind) {
+          case 'promote': {
+            if (!props.promoteTester) return;
+            await props.promoteTester(userId, grantedAt);
+            setAccess(rows => rows.map(record => record.userId === userId ? {...record, canRead: false, canViewManagementDirectory: false} : record));
+            setAccessConfirmation(null);
+            setSuccess(zh ? `已任命「${row.name || row.email}」為總管理員。` : `${row.name || row.email} is now a team administrator.`);
+            setJustPromoted(userId);
+            try {
+              setAccess(await props.loadAccess());
+            } catch {
+              setError(zh ? '任命已完成。請重新讀取特殊存取紀錄。' : 'The appointment was saved. Reload the special access records.');
+            }
+            break;
+          }
+          case 'visibility': {
+            if (!props.setObserverVisibility) return;
+            const {enabled} = accessConfirmation;
+            await props.setObserverVisibility(userId, enabled, grantedAt);
+            setAccess(rows => rows.map(record => record.userId === userId ? {...record, canViewManagementDirectory: enabled} : record));
+            setAccessConfirmation(null);
+            setSuccess(zh ? '已更新管理資料的可見範圍。' : 'Management directory access updated.');
+            break;
+          }
+          case 'revoke':
+            await props.revokeAccess(userId);
+            setAccess(rows => rows.map(record => record.userId === userId ? {...record, canRead: false, canViewManagementDirectory: false} : record));
+            setAccessConfirmation(null);
+            setSuccess(zh ? '已撤銷正式團隊的讀取權。' : 'Team read access revoked.');
+            break;
+        }
       }
     } catch (e) { setError(readableError(e)); }
     finally { locked.current = false; setBusy(false); props.onBusyChange(false); }
@@ -134,34 +172,59 @@ export default function TeamOwnerSettings(props: Props) {
             <button disabled={busy || name !== preview.name} className={button + ' bg-rose-700 text-white'}>{zh ? '確認刪除團隊' : 'Confirm team deletion'}</button></>}
       </>}
       {action === 'access' && !loading && !error && <>{!access.length && <p>{zh ? '沒有特殊存取紀錄。' : 'No special access records.'}</p>}
-        {access.map(row=><div key={row.userId} className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-100 py-2">
+        {access.map(row=>{
+          const name = row.name || row.email;
+          const currentRole = props.members.find(member => member.userId === row.userId)?.role;
+          const isAdmin = currentRole === 'admin' || (justPromoted === row.userId && !currentRole && !row.canRead);
+          const isTester = row.canRead && (!currentRole || currentRole === 'viewer');
+          const confirmation = accessConfirmation?.userId === row.userId ? accessConfirmation : null;
+          return <div key={row.userId} className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-100 py-2">
           <div className="min-w-0"><p className="break-words font-semibold">{row.name || row.email}</p>
-            <span>{row.canRead ? (zh ? '開發測試人員 · 正式團隊唯讀' : 'Developer tester · Team read-only') : (zh ? '已撤銷' : 'Revoked')}</span>
+            <span>{isAdmin ? (zh ? '測試身分已結束 · 現任總管理員' : 'Tester access ended · Team administrator') : isTester ? (zh ? '開發測試人員 · 正式團隊唯讀' : 'Developer tester · Team read-only') : (zh ? '已撤銷' : 'Revoked')}</span>
             {!row.canRead && row.revokedAt && <time dateTime={row.revokedAt} className="ml-2 text-xs">{new Date(row.revokedAt).toLocaleDateString(zh ? 'zh-TW' : 'en')}</time>}</div>
-          {row.canRead && (person === row.userId ? <div><button type="button" className={button} disabled={busy} onClick={()=>setPerson('')}>{zh ? '取消' : 'Cancel'}</button><button className={button + ' text-rose-700'} disabled={busy}>{zh ? '確認撤銷' : 'Confirm revocation'}</button></div>
-            : <button type="button" disabled={busy} className={button} onClick={()=>{setPendingVisibility(null); setSuccess(''); setPerson(row.userId);}}>{zh ? '撤銷讀取權' : 'Revoke access'}</button>)}
-          {row.canRead && props.setObserverVisibility && <div className="basis-full">
+          {isTester && <div className="flex flex-wrap gap-1">
+            {props.promoteTester && <button type="button" className={button + ' text-indigo-700'} disabled={busy}
+              aria-expanded={confirmation?.kind === 'promote'} aria-controls={confirmation?.kind === 'promote' ? id + '-promotion' : undefined}
+              onClick={event => {
+                promotionTrigger.current = event.currentTarget;
+                setSuccess(''); setAccessConfirmation({kind:'promote',userId:row.userId,grantedAt:row.grantedAt});
+              }}>{zh ? '任命為總管理員' : 'Appoint as team administrator'}</button>}
+            {confirmation?.kind === 'revoke' ? <div><button type="button" className={button} disabled={busy} onClick={()=>setAccessConfirmation(null)}>{zh ? '取消' : 'Cancel'}</button><button type="submit" className={button + ' text-rose-700'} disabled={busy}>{zh ? '確認撤銷' : 'Confirm revocation'}</button></div>
+              : <button type="button" disabled={busy} className={button} onClick={()=>{setSuccess(''); setAccessConfirmation({kind:'revoke',userId:row.userId,grantedAt:row.grantedAt});}}>{zh ? '撤銷讀取權' : 'Revoke access'}</button>}
+          </div>}
+          {isTester && confirmation?.kind === 'promote' && <div ref={promotionPanel} id={id + '-promotion'} className="basis-full space-y-2 rounded-lg bg-stone-100 p-3 dark:bg-surface-sunken">
+            <p role="status">{zh
+              ? `「${name}」會出現在正式團隊的成員名單，並可管理團隊的歌曲、專案、歌單及成員。只有團隊擁有者可以刪除團隊或轉讓所有權。專屬測試區的資料會保留。`
+              : `${name} will appear in the team directory and can manage its songs, projects, setlists and members. Only the owner can delete the team or transfer ownership. Their test workspace data will be preserved.`}</p>
+            <div className="flex flex-wrap gap-1">
+              <button ref={cancelPromotion} type="button" className={button} disabled={busy} onClick={() => {
+                setAccessConfirmation(null); promotionTrigger.current?.focus();
+              }}>{zh ? '取消' : 'Cancel'}</button>
+              <button type="submit" className={button + ' bg-indigo-700 text-white'} disabled={busy}>{zh ? '確認任命總管理員' : 'Confirm administrator appointment'}</button>
+            </div>
+          </div>}
+          {isTester && props.setObserverVisibility && <div className="basis-full">
             <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 font-medium">
               <input type="checkbox" name="managementDirectory" className="size-4 accent-indigo-700 focus-visible:outline-indigo-600"
                 aria-label={zh ? `允許${row.name || row.email}查看管理資料` : `Allow ${row.name || row.email} to view management records`}
                 checked={row.canViewManagementDirectory} disabled={busy}
-                onChange={event => { setPerson(''); setSuccess(''); setPendingVisibility({userId: row.userId, enabled: event.target.checked, grantedAt: row.grantedAt}); }}/>
+                onChange={event => { setSuccess(''); setAccessConfirmation({kind:'visibility', userId: row.userId, enabled: event.target.checked, grantedAt: row.grantedAt}); }}/>
               {zh ? '查看專案與歌單成員權限、邀請狀態' : 'View project and setlist access and invitation status'}
             </label>
-            {pendingVisibility?.userId === row.userId && <div className="space-y-1 rounded-lg bg-stone-100 p-3">
-              <p role="status">{pendingVisibility.enabled
+            {confirmation?.kind === 'visibility' && <div className="space-y-1 rounded-lg bg-stone-100 p-3">
+              <p role="status">{confirmation.enabled
                 ? (zh ? `允許「${row.name || row.email}」查看各專案與歌單的成員權限，以及團隊邀請狀態？` : `Allow ${row.name || row.email} to view project and setlist permissions and team invitation status?`)
                 : (zh ? `收回「${row.name || row.email}」的管理資料檢視權？之後只能查看成員名單。` : `Limit ${row.name || row.email} to the member directory again?`)}</p>
-              <button type="button" className={button} disabled={busy} onClick={() => setPendingVisibility(null)}>{zh ? '取消' : 'Cancel'}</button>
-              <button type="submit" className={button + ' text-indigo-800'} disabled={busy}>{pendingVisibility.enabled
+              <button type="button" className={button} disabled={busy} onClick={() => setAccessConfirmation(null)}>{zh ? '取消' : 'Cancel'}</button>
+              <button type="submit" className={button + ' text-indigo-800'} disabled={busy}>{confirmation.enabled
                 ? (zh ? '確認開放管理資料' : 'Confirm directory access') : (zh ? '確認收回管理資料' : 'Confirm restricted access')}</button>
             </div>}
           </div>}
-        </div>)}</>}
+        </div>;})}</>}
       {error && <p role="alert" className="text-rose-700">{error}</p>}
       {error && (action==='delete' || action==='access') && <button className={button} type="button" disabled={busy || loading} onClick={()=>void open(action)}>{zh ? '重新讀取' : 'Reload'}</button>}
       {busy && <p role="status">{zh ? '儲存中…' : 'Saving…'}</p>}
     </form>}
-    {success && <p role="status">{success}</p>}
+    {success && <p ref={successMessage} tabIndex={-1} role="status">{success}</p>}
   </div>;
 }

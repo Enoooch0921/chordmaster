@@ -95,6 +95,12 @@ const localizedMeta: Record<AppLanguage, {
       {
         version: APP_VERSION,
         date: '2026-12-05',
+        title: 'Appoint a developer tester as team administrator',
+        bullets: ['Team owners can change a developer tester to a team administrator from Special access records.']
+      },
+      {
+        version: '26.12.11',
+        date: '2026-12-05',
         title: 'Use the full width of unlabeled measures',
         bullets: ['Only the measure that displays a voice name reserves space for it.']
       },
@@ -1791,6 +1797,12 @@ const localizedMeta: Record<AppLanguage, {
     changelogEntries: [
       {
         version: APP_VERSION,
+        date: '2026-12-05',
+        title: '任命開發測試人員為總管理員',
+        bullets: ['團隊擁有者可從「特殊存取紀錄」將開發測試人員任命為總管理員。']
+      },
+      {
+        version: '26.12.11',
         date: '2026-12-05',
         title: '各小節依聲部名稱安排欄寬',
         bullets: ['簡譜和節奏只有顯示聲部名稱的小節才會留名稱欄。']
