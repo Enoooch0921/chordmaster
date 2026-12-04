@@ -3564,7 +3564,10 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     let backup: TeamDraft | null = null;
     const rememberFailedSave = () => {
       if (!authenticatedUser || !activeLibraryId || !teamSaveScope) return;
-      queueTeamRetry(backup ?? compactTeamDraft({ version: 2, userId: authenticatedUser.id, libraryId: activeLibraryId, savedAt: Date.now(),
+      // A queued request backs up the latest keyboard edit, even if its own
+      // payload was captured earlier. Only its dispatched values might have committed.
+      queueTeamRetry((!request.queued && backup) || compactTeamDraft({ version: 2, writerId: backup?.writerId,
+        userId: authenticatedUser.id, libraryId: activeLibraryId, savedAt: Date.now(),
         workspace: { songs: nextSongs, setlists: nextSetlists, projects: nextProjects },
         baseline: { songs: savedSongs, setlists: savedSetlists, projects: savedProjects } }));
     };
