@@ -78,12 +78,41 @@ select pg_temp.expect_sqlstate($q$select public.delete_team_library('handoff',pg
 update public.songs set title='Updated',content_json='{"id":"piece","title":"Updated","sections":[]}',updated_by=auth.uid() where id='piece';
 select pg_temp.expect_sqlstate($q$select public.delete_team_library('handoff',pg_temp.person(2),'新團隊',current_setting('fixture.revision'))$q$,'40001');
 reset role;
-insert into public.song_share_imports(user_id,source_song_id,imported_song_id) values(pg_temp.person(4),'piece','other');
+select set_config('request.jwt.claim.sub','',true);
+-- A shared-song import is an independent personal chart. Older team imports
+-- also carried the source's IDs as metadata on an independent team chart.
+insert into public.libraries(id,name,kind,owner_user_id) values('recipient-personal','Recipient','personal',pg_temp.person(4));
+insert into public.library_members(library_id,user_id,role) values('recipient-personal',pg_temp.person(4),'owner');
+insert into public.songs(id,library_id,title,content_json,created_by,updated_by) values
+ ('personal-copy','recipient-personal','Copied Praise','{"id":"personal-copy","title":"Copied Praise","sections":[]}',pg_temp.person(4),pg_temp.person(4));
+insert into public.song_share_imports(user_id,source_song_id,imported_song_id) values(pg_temp.person(4),'piece','personal-copy');
+-- New team imports accept personal sources only. Represent a historic mapping
+-- and a deliberately inconsistent destination to exercise existing NAS rows.
+alter table public.team_song_imports disable trigger team_song_imports_integrity;
+insert into public.team_song_imports(team_library_id,source_library_id,source_song_id,team_song_id,imported_by)
+ values('unrelated','handoff','piece','other',pg_temp.person(4)),('unrelated','recipient-personal','personal-copy','piece',pg_temp.person(4));
+alter table public.team_song_imports enable trigger team_song_imports_integrity;
+insert into public.setlists(id,library_id,name,display_mode,created_by,updated_by)
+ values('recipient-set','unrelated','Recipient Set','chord-fixed-key',pg_temp.person(4),pg_temp.person(4));
+insert into public.setlist_songs(id,setlist_id,song_id,order_index) values('recipient-entry','recipient-set','other',0);
+insert into public.user_setlist_memberships(user_id,setlist_id,role) values(pg_temp.person(6),'recipient-set','viewer');
 set local role authenticated;
-select pg_temp.check(public.get_team_deletion_preview('handoff')->'blockers' @> '["external_import"]','external provenance protected');
+select pg_temp.sign_in(2);
+select pg_temp.check(public.get_team_deletion_preview('handoff')->'blockers' @> '["external_import"]','an external destination FK to the real original still blocks');
 select pg_temp.expect_sqlstate($q$select public.delete_team_library('handoff',pg_temp.person(2),'新團隊',current_setting('fixture.revision'))$q$,'P0001');
 reset role;
-delete from public.song_share_imports where imported_song_id='other';
+delete from public.team_song_imports where team_library_id='unrelated' and team_song_id='piece';
+set local role authenticated;
+select pg_temp.check(public.get_team_deletion_preview('handoff')->'blockers'='[]'::jsonb,'source-only provenance on either independent copy is safe to retain');
+reset role;
+alter table public.setlist_songs disable trigger setlist_songs_same_library;
+insert into public.setlist_songs(id,setlist_id,song_id,order_index) values('original-cross-reference','recipient-set','piece',1);
+alter table public.setlist_songs enable trigger setlist_songs_same_library;
+set local role authenticated;
+select pg_temp.check(public.get_team_deletion_preview('handoff')->'blockers' @> '["external_setlist"]','a real foreign setlist entry using the source must block deletion');
+select pg_temp.expect_sqlstate($q$select public.delete_team_library('handoff',pg_temp.person(2),'新團隊',current_setting('fixture.revision'))$q$,'P0001');
+reset role;
+delete from public.setlist_songs where id='original-cross-reference';
 create table public.fixture_extension_reference(id uuid primary key, song_id text references public.songs(id) on delete cascade);
 insert into public.fixture_extension_reference values(gen_random_uuid(),'piece');
 set local role authenticated;
@@ -102,6 +131,16 @@ select pg_temp.check(not exists(select 1 from public.share_links where resource_
  not exists(select 1 from public.team_invites where library_id='handoff') and not exists(select 1 from public.notifications where resource_id='event')
  and not exists(select 1 from public.user_project_memberships where project_id='event') and not exists(select 1 from public.setlist_songs where id='entry')
  and exists(select 1 from public.songs where id='other' and library_id='unrelated'),'removes links, receipts, roles and owned data only');
+set local role authenticated;
+select pg_temp.sign_in(4);
+select pg_temp.check(public.can_edit_library_content('recipient-personal') and public.can_edit_library_content('unrelated')
+ and (select song_id='other' from public.setlist_songs where id='recipient-entry'),'both copied charts and the recipient setlist keep their own permissions');
+update public.songs set title='Personal edit after deletion',content_json=jsonb_set(content_json,'{title}','"Personal edit after deletion"'),updated_by=auth.uid() where id='personal-copy';
+update public.songs set title='Team edit after deletion',content_json=jsonb_set(content_json,'{title}','"Team edit after deletion"'),updated_by=auth.uid() where id='other';
+select pg_temp.sign_in(6);
+select pg_temp.check(exists(select 1 from public.setlist_songs where id='recipient-entry') and not public.can_edit_library_content('unrelated'),
+ 'shared recipient retains only its former read access to the copy');
+reset role;
 select pg_temp.check(not has_table_privilege('authenticated','chordmaster_private.deleted_team_backups','SELECT')
  and not has_function_privilege('authenticated','chordmaster_private.team_deletion_snapshot(text)','EXECUTE')
  and not has_function_privilege('anon','public.delete_team_library(text,uuid,text,text)','EXECUTE'), 'no access to backup contents or anonymous actions');
@@ -128,5 +167,10 @@ select pg_temp.check(exists(select 1 from chordmaster_private.team_test_workspac
  and user_id=pg_temp.person(7)) and exists(select 1 from chordmaster_private.team_test_access_history where library_id='handoff' and user_id=pg_temp.person(6))
  and exists(select 1 from public.songs where id='testing-copy' and library_id='sandbox'),
  'operator revalidates an existing isolated sandbox during controlled recovery');
+select pg_temp.check(exists(select 1 from public.song_share_imports where user_id=pg_temp.person(4) and source_song_id='piece' and imported_song_id='personal-copy')
+ and exists(select 1 from public.team_song_imports where team_library_id='unrelated' and source_library_id='handoff' and source_song_id='piece' and team_song_id='other')
+ and exists(select 1 from public.songs where id='personal-copy' and content_json->>'title'='Personal edit after deletion')
+ and exists(select 1 from public.songs where id='other' and content_json->>'title'='Team edit after deletion')
+ and exists(select 1 from public.setlist_songs where id='recipient-entry' and song_id='other'), 'source recovery never replays or overwrites independently edited destination charts');
 select pg_temp.expect_sqlstate($q$select chordmaster_private.restore_deleted_team(current_setting('fixture.deleted_receipt')::uuid)$q$,'P0001');
 rollback;

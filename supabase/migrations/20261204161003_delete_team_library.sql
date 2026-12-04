@@ -163,9 +163,11 @@ returns jsonb language sql stable security invoker set search_path='' as $$
         where e.song_id in(select id from songs) and s.library_id<>p_library_id)
       union all select 'external_bundle' where exists(select 1 from public.song_share_bundle_items i join public.song_share_bundles b on b.id=i.bundle_id
         where i.song_id in(select id from songs) and b.library_id<>p_library_id)
-      union all select 'external_import' where exists(select 1 from public.team_song_imports i where
-        (i.source_library_id=p_library_id or i.source_song_id in(select id from songs) or i.team_song_id in(select id from songs)) and i.team_library_id<>p_library_id)
-        or exists(select 1 from public.song_share_imports where source_song_id in(select id from songs) and imported_song_id not in(select id from songs))
+      -- The source IDs on both import maps are historical text. An external
+      -- copy owns its content and map; removing this source affects neither.
+      -- Only a mismatched destination FK would cascade into another team's map.
+      union all select 'external_import' where exists(select 1 from public.team_song_imports i
+        where i.team_song_id in(select id from songs) and i.team_library_id<>p_library_id)
       union all select 'external_project' where exists(select 1 from public.setlists s where s.project_id in(select id from projects) and s.library_id<>p_library_id)
       union all select 'external_reference' where chordmaster_private.has_additional_team_reference(p_snapshot) or exists(select 1 from public.song_library_preferences p where p.song_id in(select id from songs) and p.library_id<>p_library_id)
         or exists(select 1 from chordmaster_private.workspace_trash wt join public.share_links link

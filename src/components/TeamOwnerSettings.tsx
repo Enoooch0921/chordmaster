@@ -22,7 +22,7 @@ const deletionReasons: Record<string, [string, string]> = {
   test_workspace: ['這是使用中的開發測試區，請先解除測試區連結。', 'Unlink this active test workspace first.'],
   external_setlist: ['其他曲庫的歌單仍引用此團隊的歌曲，請先處理這些引用。', 'Setlists in another library still use songs from this team.'],
   external_bundle: ['其他曲庫的分享組合仍引用此團隊的歌曲。', 'A shared bundle in another library still uses team songs.'],
-  external_import: ['其他曲庫的匯入紀錄仍連結到這個團隊。', 'Imports in another library are still linked to this team.'],
+  external_import: ['其他曲庫的匯入項目仍直接使用這個團隊的原譜。', 'An import in another library still uses the original team score.'],
   external_project: ['其他曲庫的歌單仍連結到此團隊的專案。', 'A setlist in another library still links to a team project.'],
   external_reference: ['其他曲庫仍有相關資料，請先解除連結。', 'Another library still has linked data. Remove those links first.'],
 };
@@ -116,8 +116,8 @@ export default function TeamOwnerSettings(props: Props) {
         {candidates.length === 0 && <p>{zh ? '請先在成員名單任命一位總管理員。' : 'Appoint a team administrator in the member directory first.'}</p>}
         {confirmTransfer && chosen && <p role="status">{zh ? `交接後，${chosen.name || chosen.email} 將成為「${props.teamName}」的擁有者，你會成為一般成員。` : `${chosen.name || chosen.email} will own ${props.teamName}. You will become a regular member.`}</p>}
         <button disabled={!chosen || busy} className={button + ' bg-indigo-700 text-white'}>{confirmTransfer ? (zh ? '確認轉讓所有權' : 'Confirm transfer') : (zh ? '檢查交接資料' : 'Review transfer')}</button></>}
-      {action === 'delete' && preview && <><p>{zh ? `「${preview.name}」有 ${preview.songCount} 首歌曲、${preview.projectCount} 個專案和 ${preview.setlistCount} 份歌單。刪除後，成員將無法開啟團隊或原有的分享連結。`
-          : `${preview.name} has ${preview.songCount} songs, ${preview.projectCount} projects and ${preview.setlistCount} setlists. Members will lose access to the team and its shared links.`}</p>
+      {action === 'delete' && preview && <><p>{zh ? `「${preview.name}」有 ${preview.songCount} 首歌曲、${preview.projectCount} 個專案和 ${preview.setlistCount} 份歌單。刪除後，原有的分享連結會失效。其他曲庫已匯入的獨立副本會保留。`
+          : `${preview.name} has ${preview.songCount} songs, ${preview.projectCount} projects and ${preview.setlistCount} setlists. Shared links will stop working. Independent copies imported into other libraries will be kept.`}</p>
         {preview.blockers.length ? <ul className="list-disc pl-5">{preview.blockers.map(reason => <li key={reason}>{(deletionReasons[reason] ?? deletionReasons.external_reference)[zh ? 0 : 1]}</li>)}</ul> :
           <><label className="block" htmlFor={id}>{zh ? '輸入完整團隊名稱以確認刪除' : 'Enter the full team name to confirm deletion'}</label>
             <input id={id} className={inputClass} autoComplete="off" value={name} disabled={busy} onChange={e=>setName(e.target.value)}/>
