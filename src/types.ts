@@ -394,23 +394,21 @@ export interface ShareParticipant {
   picture?: string;
   joinedAt: string;
   inheritsProjectManager?: boolean;
-  // Older sharing snapshots omit the role and are treated as viewer.
+  // A child-only participant has no role on the project itself.
   role?: SharedMemberRole;
+  sources?: { kind: 'project' | 'setlist'; id: string; name: string; role: SharedMemberRole }[];
+  teamRole?: LibraryRole;
 }
 
 export interface SetlistShareStatus {
+  canManageMembers?: boolean;
   activeToken: string | null;
   activeCreatedAt: string | null;
   participantCount: number;
   participants: ShareParticipant[];
 }
 
-export interface ProjectShareStatus {
-  activeToken: string | null;
-  activeCreatedAt: string | null;
-  participantCount: number;
-  participants: ShareParticipant[];
-}
+export type ProjectShareStatus = SetlistShareStatus;
 
 // A person the current user has shared with before (joined one of their
 // libraries). Used to re-share directly without sending a link again.

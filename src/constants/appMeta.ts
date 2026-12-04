@@ -95,6 +95,16 @@ const localizedMeta: Record<AppLanguage, {
       {
         version: APP_VERSION,
         date: '2026-12-04',
+        title: 'Project and setlist members',
+        bullets: [
+          'In a setlist, see who joined it directly and who has access through the project.',
+          'In a project, see which setlists each member can access and their role in each. Members with overlapping access appear once.',
+          'Team owners and administrators appear on every team project and setlist. Their roles apply to the whole team.'
+        ]
+      },
+      {
+        version: '26.12.2',
+        date: '2026-12-04',
         title: 'Automatic retries for team drafts',
         bullets: [
           'After a temporary save failure, ChordMaster keeps your team draft on this device and checks the cloud copy before retrying. Conflicting edits stay available for review.',
@@ -1714,6 +1724,16 @@ const localizedMeta: Record<AppLanguage, {
     changelogEntries: [
       {
         version: APP_VERSION,
+        date: '2026-12-04',
+        title: '查看專案與歌單的成員權限',
+        bullets: [
+          '從歌單名單可看出誰直接加入、誰透過專案加入，以及每個人的角色。',
+          '從專案名單可看出每個人能看哪些歌單、在哪些歌單是管理員。同一個人只列一次。',
+          '團隊擁有者和總管理員會出現在團隊每個專案與歌單的名單，並標明權限涵蓋全團隊。'
+        ]
+      },
+      {
+        version: '26.12.2',
         date: '2026-12-04',
         title: '團隊歌單草稿自動重試',
         bullets: [

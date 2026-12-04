@@ -11,7 +11,8 @@ describe('team role copy', () => {
 
   it('makes the difference between song and setlist permissions explicit', () => {
     expect(getTeamRoleDescription('editor', 'zh')).toContain('管理團隊歌曲');
-    expect(getTeamRoleDescription('setlist_manager', 'zh')).toContain('不能更改團隊歌曲');
+    expect(getTeamRoleDescription('setlist_manager', 'zh')).toContain('從團隊曲庫選歌');
+    expect(getTeamRoleDescription('setlist_manager', 'zh')).toContain('團隊曲庫為唯讀');
   });
 
   it('allows owners and admins to promote members while protecting existing admins and invitation defaults', () => {

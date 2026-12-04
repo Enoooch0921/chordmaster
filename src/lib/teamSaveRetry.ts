@@ -1,4 +1,6 @@
-import type { Setlist } from '../types';
+import type { LibraryRole, Setlist } from '../types';
+import { getDefaultSectionOrder } from '../utils/setlistUtils';
+import { sameScoreContent } from './chartRevision';
 import { historySignature, type HistoryValue, type WorkspaceHistoryChange } from './workspaceHistory';
 import type { TeamDraft } from './teamDrafts';
 import type { WorkspaceData } from './workspaceMerge';
@@ -20,7 +22,32 @@ const signature = (value: HistoryValue | undefined) => {
   return historySignature('sections' in value ? { ...value, archivedAt: value.archivedAt ?? null } : { ...value, archived: value.archived ?? false });
 };
 
-export function isTeamDraftApplied(draft: TeamDraft, remote: WorkspaceData) {
+// A manager selects a song ID. The database inserts its canonical score and
+// section IDs. Recognize that representation only for a newly selected entry.
+function withCanonicalManagerSelections(draft: TeamDraft, remote: WorkspaceData, role?: LibraryRole): TeamDraft {
+  if (role !== 'setlist_manager' || !draft.workspace.setlists.length) return draft;
+  const sources = new Map(remote.songs.map(song => [song.id, song]));
+  const remoteLists = new Map(remote.setlists.map(list => [list.id, list]));
+  const originals = new Map(draft.baseline.setlists.map(list => [list.id, list]));
+  const setlists = draft.workspace.setlists.map(list => {
+    const existingIds = new Set(originals.get(list.id)?.songs.map(entry => entry.id));
+    const actual = new Map(remoteLists.get(list.id)?.songs.map(entry => [entry.id, entry]));
+    return { ...list, songs: list.songs.map(entry => {
+      if (existingIds.has(entry.id) || entry.songData || entry.copySourceId) return entry;
+      const cloud = actual.get(entry.id);
+      const source = sources.get(entry.songId);
+      if (!cloud?.songData || cloud.songId !== entry.songId || !source || source.archivedAt || !sameScoreContent(source, cloud.songData)) return entry;
+      const canonicalSections = source.sections.flatMap(section => section.id ? [section.id] : []);
+      if (historySignature(entry.sectionOrder) !== historySignature(getDefaultSectionOrder(source))
+          || historySignature(cloud.sectionOrder) !== historySignature(canonicalSections)) return entry;
+      return { ...entry, songData: cloud.songData, sectionOrder: cloud.sectionOrder };
+    }) };
+  });
+  return { ...draft, workspace: { ...draft.workspace, setlists } };
+}
+
+export function isTeamDraftApplied(snapshot: TeamDraft, remote: WorkspaceData, role?: LibraryRole) {
+  const draft = withCanonicalManagerSelections(snapshot, remote, role);
   return collections.every(key => {
     const expected = new Map(draft.workspace[key].map(row => [row.id, row] as const));
     const actual = new Map(remote[key].map(row => [row.id, row] as const));
@@ -31,7 +58,9 @@ export function isTeamDraftApplied(draft: TeamDraft, remote: WorkspaceData) {
 
 // Reconcile the durable intent against a fresh read, including an earlier
 // request that may already have committed despite losing its HTTP response.
-export function planTeamSaveRetry(draft: TeamDraft, remote: WorkspaceData, previous?: TeamDraft) {
+export function planTeamSaveRetry(snapshot: TeamDraft, remote: WorkspaceData, previousAttempt?: TeamDraft, role?: LibraryRole) {
+  const draft = withCanonicalManagerSelections(snapshot, remote, role);
+  const previous = previousAttempt && withCanonicalManagerSelections(previousAttempt, remote, role);
   const workspace = { songs: [...remote.songs], setlists: [...remote.setlists], projects: [...remote.projects] };
   const changes: WorkspaceHistoryChange[] = [];
   for (const key of collections) {

@@ -1,7 +1,7 @@
 import { IDBFactory } from 'fake-indexeddb';
 import { expect, it, vi } from 'vitest';
 import { readTeamDraft, removeTeamDraft, setTeamDraftRetry, writeTeamDraft } from './teamDrafts';
-import { planTeamSaveRetry, TeamSaveConflict } from './teamSaveRetry';
+import { isTeamDraftApplied, planTeamSaveRetry, TeamSaveConflict } from './teamSaveRetry';
 import type { WorkspaceData } from './workspaceMerge';
 
 const workspace = (name: string): WorkspaceData => ({
@@ -42,4 +42,22 @@ it('never clears a newer unrelated deletion when cleaning up a compact retry', a
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+it.each([true, false])('recognizes only the canonical server copy of a manager selection (section has ID: %s)', hasId => {
+  const baseline = workspace('Sunday');
+  const song = { id: 'source', title: 'Hymn', originalKey: 'D' as const, currentKey: 'D' as const, updatedAt: 1,
+    timeSignature: '4/4', sections: [{ id: hasId ? 'verse' : undefined, title: 'Verse', bars: [] }] };
+  baseline.songs.push(song);
+  const local = structuredClone(baseline);
+  local.setlists[0].songs = [{ id: 'new', setlistId: 'list', songId: song.id, order: 0,
+    sectionOrder: [hasId ? 'verse' : 'section-0'], overrideKey: 'D' }];
+  const draft = { version: 2 as const, userId: 'user', libraryId: 'team', savedAt: 2, workspace: local, baseline };
+  const remote = structuredClone(local);
+  remote.setlists[0].songs[0] = { ...remote.setlists[0].songs[0], songData: song, sectionOrder: hasId ? ['verse'] : [] };
+  expect(planTeamSaveRetry(draft, remote, undefined, 'setlist_manager').changes).toEqual([]);
+  expect(isTeamDraftApplied(draft, remote, 'setlist_manager')).toBe(true);
+  expect(() => planTeamSaveRetry(draft, remote, undefined, 'editor')).toThrow(TeamSaveConflict);
+  remote.setlists[0].songs[0].songData = { ...song, tempo: 190 };
+  expect(() => planTeamSaveRetry(draft, remote, undefined, 'setlist_manager')).toThrow(TeamSaveConflict);
 });

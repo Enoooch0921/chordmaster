@@ -52,3 +52,55 @@ it('shows empty member and setlist guidance without inventing participants',()=>
  render(<ProjectManagementPanel {...props({project,setlists:[],memberStatus:{activeToken:null,activeCreatedAt:null,participantCount:0,participants:[]}})}/>);
  expect(screen.getByText(/尚無共享成員/)).toBeVisible();
 });
+
+it('lists only the individually shared setlists for a child-only member and keeps their controls in the setlist', () => {
+  const setlistMember = { ...member, teamRole:'editor' as const, sources: [
+    { kind: 'setlist' as const, id: 'first', name: '上午聚會', role: 'manager' as const },
+    { kind: 'setlist' as const, id: 'second', name: '晚禱', role: 'viewer' as const },
+  ] };
+  const options = props({ project, memberStatus: { activeToken:null, activeCreatedAt:null, canManageMembers:true, participantCount:1, participants:[setlistMember] } });
+  render(<ProjectManagementPanel {...options}/>);
+  expect(screen.getAllByText(member.name)).toHaveLength(1);
+  expect(screen.getByText('個別歌單 · 上午聚會').parentElement).toHaveTextContent('管理員');
+  expect(screen.getByText('個別歌單 · 晚禱').parentElement).toHaveTextContent('唯讀');
+  expect(screen.queryByText('整個專案')).toBeNull();
+  expect(screen.getByText('團隊曲庫').parentElement).toHaveTextContent('歌曲管理員');
+  expect(screen.queryByRole('combobox')).toBeNull();
+  expect(screen.queryByRole('button', { name:'安娜的成員操作' })).toBeNull();
+});
+
+it('keeps direct and scoped memberships on one row and shows only confirmed mutation permissions', () => {
+  const mixed = { ...member, sources: [
+    { kind: 'project' as const, id: project.id, name: project.name, role: 'viewer' as const },
+    { kind: 'setlist' as const, id: list.id, name: list.name, role: 'manager' as const },
+  ] };
+  const options = props({ project, memberStatus: { activeToken:null, activeCreatedAt:null, canManageMembers:true, participantCount:1, participants:[mixed] } });
+  const view = render(<ProjectManagementPanel {...options}/>);
+  expect(screen.getAllByText(member.name)).toHaveLength(1);
+  expect(screen.getByRole('combobox')).toHaveValue('viewer');
+  expect(screen.getByRole('combobox')).toHaveAccessibleDescription('整個專案');
+  expect(screen.getByText('個別歌單 · 聚會一').parentElement).toHaveTextContent('管理員');
+  view.rerender(<ProjectManagementPanel {...options} memberStatus={{ ...options.memberStatus!, canManageMembers:false }}/>);
+  expect(screen.queryByRole('combobox')).toBeNull();
+  expect(screen.queryByRole('button', { name:'安娜的成員操作' })).toBeNull();
+  expect(screen.getByText('整個專案').parentElement).toHaveTextContent('唯讀');
+});
+
+it.each(['owner','admin'] as const)('shows team-wide %s access without granting a share role or offering a member action', teamRole => {
+  const manager = { ...member, role:'manager' as const, sources:[], teamRole };
+  const options = props({project, memberStatus:{activeToken:null, activeCreatedAt:null, canManageMembers:true, participantCount:1, participants:[manager]}});
+  const view = render(<ProjectManagementPanel {...options}/>);
+  const label = teamRole === 'owner' ? '團隊擁有者' : '總管理員';
+  expect(screen.getByText('全團隊').parentElement).toHaveTextContent(label);
+  expect(screen.queryByRole('combobox')).toBeNull();
+  expect(screen.queryByRole('button', {name:'安娜的成員操作'})).toBeNull();
+  const direct = {...manager, sources:[{kind:'project' as const, id:project.id, name:project.name, role:'viewer' as const}]};
+  const status = {...options.memberStatus!, participants:[direct]};
+  view.rerender(<ProjectManagementPanel {...options} memberStatus={status}/>);
+  expect(screen.getByRole('combobox')).toHaveValue('viewer');
+  expect(screen.getByText('全團隊').parentElement).toHaveTextContent(label);
+  view.rerender(<ProjectManagementPanel {...options} memberStatus={{...status, canManageMembers:false}}/>);
+  expect(screen.queryByRole('combobox')).toBeNull();
+  expect(screen.getByText('整個專案').parentElement).toHaveTextContent('唯讀');
+  expect(screen.getByText('全團隊').parentElement).toHaveTextContent(label);
+});

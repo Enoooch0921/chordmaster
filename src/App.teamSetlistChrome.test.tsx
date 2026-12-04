@@ -5,15 +5,15 @@ import App from './App';
 import { ToastProvider } from './components/Toast';
 import type { LibraryRole, WorkspaceSnapshot } from './types';
 import { getNavigationStorageKey, saveNavigationLocation } from './lib/setlistNavigationMemory';
-const state = vi.hoisted(() => ({ refresh: vi.fn(() => false), role: 'viewer' as LibraryRole, presenceFailed: false, editors: [] as import('./lib/songEditingPresence').SongEditorPresence[] }));
+const state = vi.hoisted(() => ({ refresh: vi.fn(() => false), saveSetlist: vi.fn(), retryVersions: vi.fn(async () => ({ set: "fixture-version" })), saveSong: vi.fn(), deleteSong: vi.fn(), role: 'viewer' as LibraryRole, presenceFailed: false, editors: [] as import('./lib/songEditingPresence').SongEditorPresence[] }));
 let fixture: WorkspaceSnapshot;
 vi.mock('./lib/auth', () => ({ useSupabaseAuth: () => ({ user: { id: 'review-user', email: 'review@example.invalid', name: 'Review', picture: '' }, session: { access_token: 'test-session' }, status: 'signed-in', isConfigured: true, signInWithGoogle: vi.fn(), signOut: vi.fn() }) }));
 vi.mock('./lib/workspace', async original => ({ ...await original<typeof import('./lib/workspace')>(), loadPersistentWorkspaceSnapshot: async () => fixture }));
-vi.mock('./lib/repository', () => ({ createCloudRepository: () => ({ listLibraries: async () => [{ id: 'team', name: '測試團隊', kind: 'team', role: state.role, ownerUserId: 'owner', createdAt: '', updatedAt: '' }], setActiveLibrary: vi.fn(), loadLibraryWorkspace: async () => fixture, getSetlistShareStatus: async () => ({ activeToken: null, activeCreatedAt: null, participantCount: 0, participants: [] }), getSetlistEditorAssignments: async () => ({ members: [], assignments: [] }), getNotifications: async () => [], getShareContacts: async () => [], getPendingTeamInvites: async () => [], subscribeToLibraryChanges: () => () => {} }) }));
+vi.mock('./lib/repository', () => ({ createCloudRepository: () => ({ listLibraries: async () => [{ id: 'team', name: '測試團隊', kind: 'team', role: state.role, ownerUserId: 'owner', createdAt: '', updatedAt: '' }], setActiveLibrary: vi.fn(), saveSetlist: state.saveSetlist, getSetlistRetryVersions: state.retryVersions, saveSong: state.saveSong, deleteSong: state.deleteSong, loadLibraryWorkspace: async () => fixture, getSetlistShareStatus: async () => ({ activeToken: null, activeCreatedAt: null, participantCount: 0, participants: [] }), getSetlistEditorAssignments: async () => ({ members: [], assignments: [] }), getNotifications: async () => [], getShareContacts: async () => [], getPendingTeamInvites: async () => [], subscribeToLibraryChanges: () => () => {} }) }));
 vi.mock('./hooks/useLibraryWorkspaceRefresh', () => ({ useLibraryWorkspaceRefresh: state.refresh }));
 vi.mock('./hooks/useJoinedWorkspaceRefresh', () => ({ useJoinedWorkspaceRefresh: () => false }));
 vi.mock('./hooks/useSongEditingPresence', () => ({ useSongEditingPresence: () => ({ editors: state.editors, failed: state.presenceFailed }) }));
-vi.mock('./hooks/useTeamWorkspaceDraft', () => ({ useTeamWorkspaceDraft: () => ({ ready: true, pending: null, error: null, dismiss: vi.fn(), restored: vi.fn() }) }));
+vi.mock('./hooks/useTeamWorkspaceDraft', () => ({ useTeamWorkspaceDraft: () => ({ ready: true, pending: null, error: null, dismiss: vi.fn(), restored: vi.fn(), backupForCloudSave: vi.fn(async () => null) }) }));
 beforeAll(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   window.matchMedia = vi.fn().mockImplementation(() => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
@@ -173,3 +173,85 @@ it('hides notation-only source updates, then shows a real remote chord change wi
  await waitFor(()=>expect(document.querySelector('[data-setlist-song-id="entry"] [data-source-status]')).not.toBeNull());
  expect(document.querySelector('[data-setlist-preview-song-id="entry"]')).toBe(preview);
 },15000);
+
+it.each(['created', 'assigned', 'unassigned'])('team setlist manager can select existing songs only for an authorized list (%s)', async access => {
+  state.role = 'setlist_manager';
+  fixture.setlists[0].createdBy = access === 'created' ? 'review-user' : 'owner';
+  fixture.setlists[0].assignedToCurrentUser = access === 'assigned';
+  const librarySong = { ...fixture.songs[0], id: 'other-song', title: '平安的歌' };
+  fixture.songs.push(librarySong);
+  saveNavigationLocation(getNavigationStorageKey('review-user', 'team'), { version: 1, workspaceMode: 'setlists',
+    filter: { kind: 'all' }, parentFilter: { kind: 'all' }, view: 'detail', setlistId: 'set', songId: 'entry' });
+  render(<MemoryRouter><ToastProvider><App /></ToastProvider></MemoryRouter>);
+  await waitFor(() => expect(document.querySelector('[data-setlist-song-id="entry"]')).toBeInTheDocument());
+  if (access === 'unassigned') {
+    expect(screen.queryByRole('button', { name: '加入歌曲' })).not.toBeInTheDocument();
+    return;
+  }
+  fireEvent.click(await screen.findByRole('button', { name: '加入歌曲' }));
+  const search = await screen.findByPlaceholderText('搜尋要加入的歌曲');
+  fireEvent.change(search, { target: { value: '平安' } });
+  fireEvent.click(await screen.findByRole('button', { name: /平安的歌/ }));
+  fireEvent.click(await screen.findByRole('button', { name: '加入 1 首' }));
+  await waitFor(() => expect(state.saveSetlist).toHaveBeenCalled(), { timeout: 5000 });
+  const [saved, original, options] = state.saveSetlist.mock.lastCall!;
+  expect(saved.id).toBe('set');
+  expect(saved.songs.map((item: { songId: string }) => item.songId)).toEqual(['song', 'other-song']);
+  expect(saved.songs[1]).not.toHaveProperty('songData');
+  expect(original.songs).toHaveLength(1);
+  expect(options.teamRole).toBe('setlist_manager');
+  expect(state.saveSong).not.toHaveBeenCalled();
+  expect(state.deleteSong).not.toHaveBeenCalled();
+}, 15000);
+
+it('team setlist manager browses source songs without source creation, row management, or score edit controls', async () => {
+  state.role = 'setlist_manager';
+  localStorage.setItem('chordmaster.workspace-mode.v1', 'songs');
+  render(<MemoryRouter><ToastProvider><App /></ToastProvider></MemoryRouter>);
+  const source = await screen.findByRole('button', { name: '開啟歌曲：團隊顯示檢查' });
+  fireEvent.click(source);
+  expect(screen.queryByRole('button', { name: /^歌曲操作：/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '新歌' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('textbox', { name: '和弦直接輸入' })).not.toBeInTheDocument();
+  expect(state.saveSong).not.toHaveBeenCalled();
+  expect(state.deleteSong).not.toHaveBeenCalled();
+}, 15000);
+
+it('recognizes the canonical selection after the manager loses the cloud acknowledgement', async () => {
+  state.role = 'setlist_manager';
+  fixture.setlists[0].createdBy = 'review-user';
+  saveNavigationLocation(getNavigationStorageKey('review-user', 'team'), { version: 1, workspaceMode: 'setlists',
+    filter: { kind: 'all' }, parentFilter: { kind: 'all' }, view: 'detail', setlistId: 'set', songId: 'entry' });
+  const source = fixture.songs[0];
+  state.saveSetlist.mockImplementationOnce(async (saved: WorkspaceSnapshot['setlists'][number]) => {
+    fixture = { ...fixture, setlists: [{ ...saved, songs: saved.songs.map(entry => ({ ...entry, songData: source })) }] };
+    throw new TypeError('Failed to fetch');
+  });
+  render(<MemoryRouter><ToastProvider><App /></ToastProvider></MemoryRouter>);
+  fireEvent.click(await screen.findByRole('button', { name: '加入歌曲' }));
+  fireEvent.click(await screen.findByRole('button', { name: /團隊顯示檢查.*已加入/ }));
+  fireEvent.click(await screen.findByRole('button', { name: '加入 1 首' }));
+  await waitFor(() => expect(state.retryVersions).toHaveBeenCalledWith('team', ['set']), { timeout: 7000 });
+  await waitFor(() => expect(document.querySelector('[data-team-save-status]')).toHaveTextContent('雲端同步已同步'));
+  expect(state.saveSetlist).toHaveBeenCalledTimes(1);
+  expect(fixture.setlists[0].songs).toHaveLength(2);
+  expect(state.saveSong).not.toHaveBeenCalled();
+}, 15000);
+
+it('lets a team administrator without shared memberships create a source song and edit another author’s source', async () => {
+  state.role = 'admin';
+  fixture.songs[0].createdBy = 'owner';
+  localStorage.setItem('chordmaster.workspace-mode.v1', 'songs');
+  render(<MemoryRouter><ToastProvider><App /></ToastProvider></MemoryRouter>);
+  await screen.findByRole('button', { name: '開啟歌曲：團隊顯示檢查' });
+  fireEvent.click(screen.getAllByRole('button', { name: '新歌' })[0]);
+  await waitFor(() => expect(state.saveSong.mock.calls.some(([song]) => song.title === '新歌')).toBe(true), { timeout: 6000 });
+  fireEvent.click(screen.getByRole('button', { name: '歌曲庫操作' }));
+  fireEvent.click(await screen.findByText('管理歌曲'));
+  const title = await screen.findByRole('textbox', { name: '歌曲名稱：團隊顯示檢查' });
+  fireEvent.change(title, { target: { value: '總管理員修訂' } });
+  fireEvent.blur(title);
+  await waitFor(() => expect(state.saveSong.mock.calls.some(([song]) => song.id === 'song' && song.title === '總管理員修訂')).toBe(true), { timeout: 6000 });
+  expect(fixture.joinedProjects).toEqual([]);
+  expect(fixture.joinedSetlists).toEqual([]);
+}, 15000);

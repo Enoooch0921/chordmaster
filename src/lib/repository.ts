@@ -2631,7 +2631,7 @@ export const createCloudRepository = (params: {
 
     async getSetlistShareStatus(setlistId) {
       if (!supabase) throw new Error('Supabase is not configured.');
-      const { data, error } = await supabase.rpc('get_setlist_share_status', { p_setlist_id: setlistId });
+      const { data, error } = await supabase.rpc('get_share_member_roster', { p_resource_type: 'setlist', p_resource_id: setlistId });
       if (error) throw error;
       return data as SetlistShareStatus;
     },
@@ -2661,7 +2661,7 @@ export const createCloudRepository = (params: {
 
     async getProjectShareStatus(projectId) {
       if (!supabase) throw new Error('Supabase is not configured.');
-      const { data, error } = await supabase.rpc('get_project_share_status', { p_project_id: projectId });
+      const { data, error } = await supabase.rpc('get_share_member_roster', { p_resource_type: 'project', p_resource_id: projectId });
       if (error) throw error;
       return data as ProjectShareStatus;
     },

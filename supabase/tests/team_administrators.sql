@@ -42,6 +42,9 @@ insert into public.setlists(id,library_id,name,display_mode,project_id,created_b
 insert into public.setlist_songs(id,setlist_id,song_id,override_json) values
  ('admin-test-original','admin-test-owner-list','admin-test-song','{"overrideKey":"D","songData":{"title":"Approved arrangement","sections":[{"id":"chorus"}]},"sectionOrder":["chorus"]}'),
  ('admin-test-other-entry','admin-test-other-list','admin-test-other-song','{}');
+-- A guest manages one shared project but has no team role in this library.
+insert into public.user_project_memberships(project_id,user_id,role) values
+ ('admin-test-project','10000000-0000-0000-0000-000000000007','manager');
 -- An invitation issued before an owner promoted its recipient must not demote them.
 insert into public.team_invites(library_id,email,role,token,invited_by) values
  ('admin-test-team','admin-test-2@example.invalid','viewer','admin-test-stale-token','10000000-0000-0000-0000-000000000001');
@@ -58,6 +61,12 @@ select pg_temp.expect_error($q$update public.libraries set owner_user_id='100000
 
 select set_config('request.jwt.claim.sub','10000000-0000-0000-0000-000000000002',true);
 select pg_temp.assert_true(not public.is_library_owner('admin-test-team'),'admin is not owner');
+select pg_temp.assert_true(not exists(select 1 from public.user_project_memberships where user_id=auth.uid())
+  and not exists(select 1 from public.user_setlist_memberships where user_id=auth.uid()),'admin has no shared membership');
+insert into public.songs(id,library_id,title,content_json,created_by,updated_by)
+values ('admin-test-new-source','admin-test-team','Admin original','{"title":"Admin original","sections":[]}',auth.uid(),auth.uid());
+select pg_temp.assert_true(exists(select 1 from public.songs where id='admin-test-new-source' and created_by=auth.uid()),
+  'team admin creates a source song through RLS');
 select pg_temp.assert_true(public.can_manage_library_members('admin-test-team'),'admin manages members');
 select pg_temp.assert_true(public.can_edit_library_content('admin-test-team'),'admin manages song library');
 select pg_temp.assert_true(public.can_write_library('admin-test-team'),'legacy edge-function helper recognizes admin');
@@ -120,8 +129,34 @@ select pg_temp.assert_true((select role='admin' from public.library_members wher
 select public.remove_team_member('admin-test-team','10000000-0000-0000-0000-000000000006');
 select pg_temp.assert_true(not exists(select 1 from public.library_members where library_id='admin-test-team' and user_id='10000000-0000-0000-0000-000000000006'),'admin removes ordinary members');
 
+-- A shared project manager can arrange its own lists, but does not become a team administrator.
+select set_config('request.jwt.claim.sub','10000000-0000-0000-0000-000000000007',true);
+select public.set_project_setlist_song_key('admin-test-original','D');
+select pg_temp.assert_true(not public.can_edit_library_content('admin-test-team')
+  and not public.can_manage_library_members('admin-test-team')
+  and not public.can_write_setlist('admin-test-manager-list'),
+  'a shared project role grants no team-wide access');
+select pg_temp.expect_error($q$insert into public.songs(id,library_id,title,content_json,created_by,updated_by)
+  values ('admin-test-guest-source','admin-test-team','Guest','{"sections":[]}',auth.uid(),auth.uid())$q$,
+  'shared project manager cannot add team source songs');
+update public.songs set title='Guest edit',updated_by=auth.uid() where id='admin-test-song';
+select pg_temp.assert_true((select title='Admin edit' from public.songs where id='admin-test-song'),
+  'shared project manager can read the shared song but cannot change its source');
+select pg_temp.expect_error($q$select public.update_team_member_role('admin-test-team','10000000-0000-0000-0000-000000000005','admin')$q$,
+  'shared project manager cannot grant team roles');
+
 -- Managers choose songs/order/Key; the server exclusively supplies protected score fields.
 select set_config('request.jwt.claim.sub','10000000-0000-0000-0000-000000000004',true);
+select pg_temp.assert_true(exists(select 1 from public.songs where id='admin-test-song' and library_id='admin-test-team'),
+  'setlist manager can browse active source songs');
+select pg_temp.expect_error($q$insert into public.songs(id,library_id,title,content_json,created_by,updated_by)
+  values ('admin-test-manager-source','admin-test-team','New','{"title":"New","sections":[]}',auth.uid(),auth.uid())$q$,
+  'setlist manager cannot add source songs');
+update public.songs set title='Unwanted edit',updated_by=auth.uid() where id='admin-test-song';
+update public.songs set archived_at=now(),archived_by=auth.uid(),updated_by=auth.uid() where id='admin-test-song';
+delete from public.songs where id='admin-test-song';
+select pg_temp.assert_true(exists(select 1 from public.songs where id='admin-test-song' and title='Admin edit' and archived_at is null),
+  'setlist manager cannot edit, archive or delete the source song');
 select pg_temp.expect_error($q$insert into public.setlist_songs(id,setlist_id,song_id,override_json) values ('admin-test-no-marker','admin-test-manager-list','admin-test-song','{}')$q$,'legacy manager insert fails visibly until reload');
 insert into public.setlist_songs(id,setlist_id,song_id,override_json) values
  ('admin-test-legacy-entry','admin-test-manager-list','admin-test-legacy-song','{"expectedTeamRole":"setlist_manager"}');

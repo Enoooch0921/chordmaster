@@ -221,3 +221,10 @@
   .setlist-add-scroll .setlist-detail-scroll{overflow:visible;padding-bottom:8px}
   .setlist-add-actions{padding:8px 12px max(8px,env(safe-area-inset-bottom))}
 }
+
+.pm-roster-note{margin:0 0 10px;color:var(--color-text-muted);font-size:12px;line-height:1.65;text-wrap:pretty}
+.pm-member-grant,.pm-member-source{display:flex;align-items:baseline;justify-content:space-between;gap:8px;width:100%;font-size:12px;line-height:1.65;color:var(--color-text-muted)}
+.pm-member-grant>span:first-child,.pm-member-source>span:first-child{min-width:0;overflow-wrap:anywhere}
+.pm-member-source>span:last-child{flex-shrink:0}
+.pm-effective-role{font-size:12px;line-height:1.65;font-weight:600;color:var(--color-text)}
+.pm-member-source.pm-team-authority{font-weight:600;color:var(--color-text)}

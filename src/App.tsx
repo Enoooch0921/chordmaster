@@ -33,6 +33,7 @@ import { useUiMotion } from './hooks/useUiMotion';
 import { UI_DRAWER_EASE, UI_EASE_OUT, backdropVariants, modalVariants, drawerVariants, notificationVariants, popoverVariants, floatingActionVariants } from './lib/uiMotion';
 import SetlistSongActions from './components/SetlistSongActions';
 import './components/SongLibraryPanel.css';
+import { canManageShareMembers, directShareRole } from './lib/sharedMemberAccess';
 import ProjectManagementPanel, { ManagementActions, MembersButton, MembersPanel } from './components/ProjectManagementPanel';
 import SetlistBrowserHeader from './components/SetlistBrowserHeader';
 import { useWorkspaceHistory } from './hooks/useWorkspaceHistory';
@@ -1792,7 +1793,6 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   const [projectMembersTargetId, setProjectMembersTargetId] = useState<string | null>(null);
   const [projectShareStatusError, setProjectShareStatusError] = useState(false);
   const [isLoadingProjectShareStatus, setIsLoadingProjectShareStatus] = useState(false);
-  const [pendingRevokeShareSetlistId, setPendingRevokeShareSetlistId] = useState<string | null>(null);
   const [isRevokingSetlistShare, setIsRevokingSetlistShare] = useState(false);
   const [pendingShare, setPendingShare] = useState<{
     url: string;
@@ -2500,9 +2500,6 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       }
     : null
   ), [selectedSetlist, personalSetlistDisplay.modes, personalSetlistRows.rowCounts]);
-  const pendingRevokeShareSetlist = pendingRevokeShareSetlistId
-    ? setlists.find((item) => item.id === pendingRevokeShareSetlistId) ?? null
-    : null;
   const selectedSetlistSong = selectedSetlist?.songs.find((item) => item.id === selectedSetlistSongId) ?? selectedSetlist?.songs[0] ?? null;
   const selectedSetlistSourceSong = React.useMemo(() => (
     selectedSetlistSong
@@ -3234,14 +3231,17 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   const selectedProject = setlistProjectFilter.kind === 'owned-project'
     ? projects.find((item) => item.id === setlistProjectFilter.projectId) ?? null
     : null;
+  const managedJoinedProject = setlistPanelView === 'manageProjects'
+    ? joinedProjects.find(project => project.id === projectMembersTargetId) ?? null : null;
   const managedProject = setlistPanelView === 'manageProjects'
-    ? projects.find(project => project.id === projectMembersTargetId) ?? null
+    ? projects.find(project => project.id === projectMembersTargetId) ?? managedJoinedProject
     : null;
-  const projectShareContext = managedProject ?? selectedProject ?? null;
-  const canViewProjectMembers = Boolean(projectShareContext && !isLoadingCloudWorkspace && !isSwitchingLibrary
-    && workspaceOwnerId === authenticatedUser?.id && canShareProject(projectShareContext));
-  const canViewSetlistMembers = Boolean(authenticatedUser && workspaceOwnerId === authenticatedUser.id
-    && !isLoadingCloudWorkspace && !isSwitchingLibrary && selectedSetlist && canShareSelectedSetlist);
+  const projectShareContext = managedProject ?? selectedProject ?? selectedJoinedProject;
+  const rosterAvailable = Boolean(authenticatedUser && workspaceOwnerId === authenticatedUser.id
+    && !usingStartupCache && !isLoadingCloudWorkspace && !isSwitchingLibrary);
+  const canViewProjectMembers = Boolean(rosterAvailable && projectShareContext
+    && (projectShareContext === managedJoinedProject || projectShareContext === selectedJoinedProject || canShareProject(projectShareContext)));
+  const canViewSetlistMembers = Boolean(rosterAvailable && selectedSetlist && (canShareSelectedSetlist || selectedSetlistJoinedProject));
   selectedSetlistForShareRef.current = selectedSetlist?.id ?? null;
   selectedProjectForShareRef.current = projectShareContext?.id ?? null;
   const activeSetlistShareStatus = selectedSetlistShareStatus?.resourceId === selectedSetlist?.id
@@ -5687,19 +5687,37 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     }
   };
 
-  // Owner-only: kick a specific participant from a shared setlist/project, then
-  // refresh the participant list. Backed by the remove_shared_member RPC which
-  // re-checks can_write_library (RLS alone only allows self-leave).
+  const editableShareRole = (kind: 'project' | 'setlist', id: string, member: ShareParticipant) => {
+    const status = kind === 'project' ? activeProjectShareStatus : activeSetlistShareStatus;
+    const legacyManagement = kind === 'project' ? !managedJoinedProject && !selectedJoinedProject && canViewProjectMembers : canShareSelectedSetlist;
+    if (status?.resourceId !== id || !canManageShareMembers(status, legacyManagement)) return null;
+    return directShareRole(member, kind, id);
+  };
+
+  const refreshMemberRosters = (kind: 'setlist' | 'project', id: string) => {
+    const selectedParentId = selectedSetlist?.projectId ?? selectedSetlistJoinedProject?.id;
+    const changedParentId = kind === 'project' ? id : setlists.find(list => list.id === id)?.projectId
+      ?? joinedProjects.find(project => project.setlists.some(list => list.id === id))?.id;
+    const setlistId = kind === 'setlist' ? id : selectedParentId === id ? selectedSetlist?.id : null;
+    const projectId = kind === 'project' ? id : changedParentId === projectShareContext?.id ? changedParentId : null;
+    return Promise.all([
+      canViewSetlistMembers && setlistId ? loadSetlistShareStatus(setlistId) : undefined,
+      canViewProjectMembers && projectId ? loadProjectShareStatus(projectId) : undefined,
+    ]);
+  };
+
   const handleRemoveSharedMember = async (
     resourceType: 'setlist' | 'project',
     resourceId: string,
     participant: ShareParticipant
   ) => {
     const repository = cloudRepositoryRef.current;
-    if (!repository || removingMemberKey) return;
+    if (!repository || removingMemberKey || !editableShareRole(resourceType, resourceId, participant)) return;
     const confirmed = await appDialog.confirm({
       title: language === 'zh' ? '移除共享成員' : 'Remove member',
-      message: copy.removeMemberConfirm,
+      message: resourceType === 'project'
+        ? (language === 'zh' ? '移除這位成員的專案權限？透過團隊及個別歌單取得的權限會保留。' : 'Remove this member’s project access? Their team and individual setlist access will remain.')
+        : (language === 'zh' ? '移除這位成員在這份歌單的直接權限？透過團隊及專案取得的權限會保留。' : 'Remove direct access to this setlist? Their team and project access will remain.'),
       confirmLabel: language === 'zh' ? '移除成員' : 'Remove',
       cancelLabel: copy.cancel,
       tone: 'danger',
@@ -5708,11 +5726,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     setRemovingMemberKey(`${resourceType}:${resourceId}:${participant.userId}`);
     try {
       await repository.removeSharedMember(resourceType, resourceId, participant.userId);
-      if (resourceType === 'setlist') {
-        await loadSetlistShareStatus(resourceId);
-      } else {
-        await loadProjectShareStatus(resourceId);
-      }
+      await refreshMemberRosters(resourceType, resourceId);
     } catch (error) {
       const reason = error instanceof Error ? error.message.trim() : '';
       toast.error(reason ? `${copy.removeMemberError}\n\n${reason}` : copy.removeMemberError);
@@ -5732,7 +5746,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       return;
     }
 
-    if (!savedSetlists.some((setlist) => setlist.id === setlistId)) {
+    if (!selectedSetlistJoinedProject && !savedSetlists.some((setlist) => setlist.id === setlistId)) {
       if (selectedSetlistForShareRef.current !== setlistId) return;
       setSelectedSetlistShareStatus({ ...inactiveSetlistShareStatus, resourceId: setlistId });
       setIsLoadingSetlistShareStatus(false);
@@ -5771,8 +5785,6 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     void loadSetlistShareStatus(selectedSetlist.id);
   }, [authenticatedUser, activeLibraryId, canViewSetlistMembers, isSetlistMode, selectedSetlistIsSaved, selectedSetlist?.id]);
 
-  // Project "who joined" — mirrors the setlist share status, but for the whole
-  // project. Only loadable for owned/manageable projects (not joined ones).
   const loadProjectShareStatus = async (projectId: string) => {
     if (selectedProjectForShareRef.current !== projectId) return;
     const repository = cloudRepositoryRef.current;
@@ -5806,19 +5818,12 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     type: 'setlist' | 'project', id: string, member: ShareParticipant, role: SharedMemberRole
   ) => {
     const repository = cloudRepositoryRef.current;
-    if (!repository || role === (member.role ?? 'viewer')) return;
+    const directRole = editableShareRole(type, id, member);
+    if (!repository || !directRole || role === directRole) return;
     try {
-      if (type === 'project') {
-        await repository.setProjectMemberRole(id, member.userId, role);
-        await loadProjectShareStatus(id);
-      } else {
-        await repository.setSetlistMemberRole(id, member.userId, role);
-        if (repository !== cloudRepositoryRef.current || selectedSetlistForShareRef.current !== id) return;
-        setSelectedSetlistShareStatus(current => current?.resourceId === id ? {
-          ...current, participants: current.participants.map(item => item.userId === member.userId ? { ...item, role } : item)
-        } : current);
-        await loadSetlistShareStatus(id);
-      }
+      if (type === 'project') await repository.setProjectMemberRole(id, member.userId, role);
+      else await repository.setSetlistMemberRole(id, member.userId, role);
+      await refreshMemberRosters(type, id);
     } catch {
       toast.error(language === 'zh' ? '更新成員權限失敗，請重試。' : 'Failed to update member role. Please try again.');
     }
@@ -5928,9 +5933,8 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     try {
       setIsSharingToContacts(true);
       const count = await repository.shareToContacts(resourceType, resourceId, userIds);
-      // Reflect the new participants in the open share-status panel.
-      if (resourceType === 'setlist' && selectedSetlist?.id === resourceId) {
-        void loadSetlistShareStatus(resourceId);
+      if (repository === cloudRepositoryRef.current && (resourceType === 'setlist' || resourceType === 'project')) {
+        await refreshMemberRosters(resourceType, resourceId);
       }
       return count;
     } catch (error) {
@@ -6320,7 +6324,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
 
     const newSetlistSongs = songIds
       .map((songId) => {
-        const sourceSong = songs.find((item) => item.id === songId);
+        const sourceSong = activeLibrarySongs.find((item) => item.id === songId);
         return sourceSong ? createStoredSetlistSong(songId, selectedSetlist.id, sourceSong) : null;
       })
       .filter((item): item is SetlistSong => item !== null);
@@ -8646,7 +8650,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         const remote = await repository.loadLibraryWorkspace(draft.libraryId);
         assertCurrent();
         target = latestTarget();
-        const { workspace, changes } = planTeamSaveRetry(target, remote, previous);
+        const { workspace, changes } = planTeamSaveRetry(target, remote, previous, team.role);
         assertTeamWorkspaceSaveAllowed(team.role, draft.userId, workspace, remote);
         const lists = changes.filter(change => change.resource === 'setlist');
         // An entry added while the read was in flight needs its own fresh token.
@@ -8676,10 +8680,10 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         assertCurrent();
         const verified = changes.length ? await repository.loadLibraryWorkspace(draft.libraryId) : remote;
         assertCurrent();
-        if (planTeamSaveRetry(target, verified, previous).changes.length) throw new TeamSaveConflict();
+        if (planTeamSaveRetry(target, verified, previous, team.role).changes.length) throw new TeamSaveConflict();
         try {
           await removeTeamDraft(draft.userId, draft.libraryId, target);
-          if (target !== draft && isTeamDraftApplied(draft, verified)) {
+          if (target !== draft && isTeamDraftApplied(draft, verified, team.role)) {
             await removeTeamDraft(draft.userId, draft.libraryId, draft);
           }
         } catch {
@@ -8691,7 +8695,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         const latest = newer ? compactTeamDraft({ ...target,
           baseline: { songs: requested.songs, setlists: requested.setlists, projects: requested.projects },
           workspace: { songs: current.songs, setlists: current.setlists, projects: current.projects } }) : null;
-        const visible = latest ? planTeamSaveRetry(latest, verified).workspace : verified;
+        const visible = latest ? planTeamSaveRetry(latest, verified, undefined, team.role).workspace : verified;
         // Preserve edits made while verification or the conditional draft cleanup was running.
         setSavedSongs(verified.songs); setSavedSetlists(verified.setlists); setSavedProjects(verified.projects);
         setSongs(visible.songs); setSetlists(visible.setlists); setProjects(visible.projects);
@@ -12069,24 +12073,26 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     toast.error(copy.shareCopyFailed);
   };
 
-  const handleRevokeSetlistSharing = async (setlistId: string) => {
+  const handleRevokeSetlistSharing = async (setlist: Setlist) => {
     const repository = cloudRepositoryRef.current;
-    if (!repository) return;
-
+    if (!repository || isRevokingSetlistShare || !canShareSelectedSetlist) return;
+    const setlistId = setlist.id;
+    const confirmed = await appDialog.confirm({
+      title: copy.setlistSharingCancelConfirm,
+      message: (setlist.name || copy.untitledSetlist) + '\n\n' + (language === 'zh'
+        ? '這份歌單的分享連結與直接授權將移除。團隊和專案權限會保留。'
+        : 'The link and direct setlist grants will be removed. Team and project access will remain.'),
+      confirmLabel: copy.setlistSharingCancel, cancelLabel: copy.cancel, tone: 'danger',
+    });
+    if (!confirmed || selectedSetlistForShareRef.current !== setlistId || repository !== cloudRepositoryRef.current) return;
     try {
       setIsRevokingSetlistShare(true);
       await repository.revokeSetlistSharing(setlistId);
+      if (repository !== cloudRepositoryRef.current) return;
       if (selectedSetlistForShareRef.current === setlistId) {
-        setlistShareStatusGenerationRef.current += 1;
-        setSelectedSetlistShareStatus({
-          resourceId: setlistId,
-          activeToken: null,
-          activeCreatedAt: null,
-          participantCount: 0,
-          participants: []
-        });
+        setSelectedSetlistShareStatus(null);
       }
-      setPendingRevokeShareSetlistId(null);
+      await refreshMemberRosters('setlist', setlistId);
       toast.success(copy.setlistSharingCancelled);
     } catch (error) {
       const reason = error instanceof Error ? error.message.trim() : '';
@@ -12242,11 +12248,11 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     <MembersPanel key={selectedSetlist.id} language={language} kind="setlist" id={selectedSetlist.id} name={selectedSetlist.name || copy.untitledSetlist}
       meta={selectedSetlist.songs.length + (language === 'zh' ? ' 首歌曲' : ' songs')}
       actions={[
-        ...(activeSetlistShareStatus?.activeToken ? [{ label: copy.setlistSharingCancel, icon: <LogOut size={16}/>, danger: true,
-          disabled: isRevokingSetlistShare, run: () => setPendingRevokeShareSetlistId(selectedSetlist.id) }] : [])
+        ...(canShareSelectedSetlist && activeSetlistShareStatus?.activeToken ? [{ label: copy.setlistSharingCancel, icon: <LogOut size={16}/>, danger: true,
+          disabled: isRevokingSetlistShare, run: () => void handleRevokeSetlistSharing(selectedSetlist) }] : [])
       ]}
       backLabel={language === 'zh' ? '歌單內容' : 'Setlist details'} onBack={backFromSetlistMembers}
-      canViewMembers={canViewSetlistMembers} canShare={canShareSelectedSetlist} memberStatus={activeSetlistShareStatus}
+      canViewMembers={canViewSetlistMembers} canShare={canShareSelectedSetlist} allowLegacyManagement={!isJoinedSetlist} memberStatus={activeSetlistShareStatus}
       membersLoading={isLoadingSetlistShareStatus} membersError={setlistShareStatusError}
       sharing={creatingSetlistShareLinkId === selectedSetlist.id} onRefresh={() => void loadSetlistShareStatus(selectedSetlist.id)}
       onShare={() => void handleCreateShareLink('setlist', selectedSetlist.id)}
@@ -12488,16 +12494,19 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
 
   const desktopSetlistProjectsPanel = isSetlistMode && setlistPanelView === 'manageProjects' ? (
     <ProjectManagementPanel language={language} projects={showArchivedProjects && !selectedProject ? projects.filter(project => project.archived) : visibleProjects} archivedOnly={showArchivedProjects && !selectedProject} joinedProjects={joinedProjects}
-      setlists={setlists} project={managedProject} showArchived={showArchivedProjects} archivedCount={archivedProjectsCount}
-      canCreate={canCreateProject} canManage={canManageProject} canShare={canShareProject}
+      setlists={managedJoinedProject?.setlists ?? setlists} project={managedProject} allowLegacyManagement={!managedJoinedProject} showArchived={showArchivedProjects} archivedCount={archivedProjectsCount}
+      canCreate={canCreateProject} canManage={project => project !== managedJoinedProject && canManageProject(project)} canShare={project => project === managedJoinedProject ? managedJoinedProject.role === 'manager' : canShareProject(project)}
       canViewMembers={canViewProjectMembers} memberStatus={activeProjectShareStatus}
       membersLoading={isLoadingProjectShareStatus} membersError={projectShareStatusError}
       sharing={creatingProjectShareLinkId === managedProject?.id}
       onBack={() => setSetlistPanelView('list')}
-      projectBackLabel={managedProject && selectedProject?.id === managedProject.id ? (language === 'zh' ? '專案歌單' : 'Project setlists') : undefined}
-      onInspect={id => { if (id) handleOpenProjectMembers(id); else { setProjectMembersTargetId(null); if (selectedProject?.id === managedProject?.id) { setSetlistPanelView('list'); window.requestAnimationFrame(()=>document.querySelector<HTMLButtonElement>('.setlist-project-members')?.focus({preventScroll:true})); } } }}
+      projectBackLabel={managedProject && selectedProjectShareTarget?.id === managedProject.id ? (language === 'zh' ? '專案歌單' : 'Project setlists') : undefined}
+      onInspect={id => { if (id) handleOpenProjectMembers(id); else { setProjectMembersTargetId(null); if (selectedProjectShareTarget?.id === managedProject?.id) { setSetlistPanelView('list'); window.requestAnimationFrame(()=>document.querySelector<HTMLButtonElement>('.setlist-project-members')?.focus({preventScroll:true})); } } }}
       onCreate={handleCreateProject} onToggleArchived={() => setShowArchivedProjects(current => !current)}
-      onOpenProject={handleSelectProject}
+      onOpenProject={id => {
+        if (id !== managedJoinedProject?.id) { handleSelectProject(id); return; }
+        handleSetlistProjectFilterChange({ kind: 'shared-project', projectId: id }); setSetlistPanelView('list');
+      }}
       onOpenJoinedProject={id => { handleSetlistProjectFilterChange({ kind: 'shared-project', projectId: id }); setSetlistPanelView('list'); }}
       onOpenSetlist={handleSelectSetlist}
       onRename={project => { void (async () => { const name = await appDialog.prompt({ title: copy.renameProjectPrompt, defaultValue: project.name, confirmLabel: language === 'zh' ? '儲存名稱' : 'Save', cancelLabel: copy.cancel }); if (name !== null) handleRenameProject(project.id, name); })(); }}
@@ -12527,19 +12536,19 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     ] : [])
   ];
 
-  const projectMembersAction = selectedProject && canViewProjectMembers
+  const projectMemberButton = selectedProjectShareTarget && canViewProjectMembers
     ? <MembersButton language={language} kind="project" status={activeProjectShareStatus} loading={isLoadingProjectShareStatus}
-        error={projectShareStatusError} onClick={() => handleOpenProjectManagement(selectedProject.id)}/>
-    : selectedProject && canManageProject(selectedProject)
+        error={projectShareStatusError} onClick={() => handleOpenProjectManagement(selectedProjectShareTarget.id)}/>
+    : null;
+  const projectMembersAction = selectedJoinedProject
+    ? <>{projectMemberButton}{canShareSelectedProject && <button type="button" className="ui-press setlist-project-members"
+        aria-label={language === 'zh' ? '分享專案' : 'Share project'} onClick={() => void handleCreateProjectShareLink(selectedJoinedProject.id)}
+        disabled={creatingProjectShareLinkId === selectedJoinedProject.id}><Share2 size={16}/>{language === 'zh' ? '分享' : 'Share'}</button>}</>
+    : projectMemberButton ?? (selectedProject && canManageProject(selectedProject)
       ? <button type="button" className="setlist-project-members"
           aria-label={language === 'zh' ? '管理專案：重新命名、歸檔與其他操作' : 'Project settings：Rename, archive and other actions'}
           onClick={() => handleOpenProjectManagement(selectedProject.id)}><MoreHorizontal size={16}/>{language === 'zh' ? '管理' : 'Manage'}</button>
-    : selectedJoinedProject && canShareSelectedProject
-      ? <button type="button" className="ui-press setlist-project-members" aria-label={language === 'zh' ? '分享專案' : 'Share project'}
-          onClick={() => void handleCreateProjectShareLink(selectedJoinedProject.id)} disabled={creatingProjectShareLinkId === selectedJoinedProject.id}>
-          <Share2 size={16}/><span>{language === 'zh' ? '分享' : 'Share'}</span>
-        </button>
-      : null;
+      : null);
 
   const desktopSetlistListPanel = isSetlistMode && (setlistPanelView === 'list' || !selectedSetlist) ? (
     <>
@@ -16284,41 +16293,6 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         )}
       </AnimatePresence>
 
-      <AnimatePresence initial={false} custom={uiMotion}>
-        {pendingRevokeShareSetlist && (
-          <PresenceSurface
-            {...backdropMotion}
-            className="absolute inset-0 z-[125] flex items-center justify-center bg-stone-950/38 px-4"
-          >
-            <PresenceSurface
-              {...modalMotion}
-              className="w-full max-w-md rounded-3xl border border-gray-200 bg-white px-6 py-6 shadow-[0_24px_60px_rgba(15,23,42,0.22)]"
-            >
-              <div className="text-xs font-semibold text-gray-500">{copy.setlistSharingTitle}</div>
-              <h2 className="mt-1.5 text-xl font-bold tracking-tight text-gray-900">{copy.setlistSharingCancelConfirm}</h2>
-              <p className="mt-3 text-sm font-semibold text-gray-600">{pendingRevokeShareSetlist.name || copy.untitledSetlist}</p>
-              <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
-                <button
-                  type="button"
-                  onClick={() => setPendingRevokeShareSetlistId(null)}
-                  disabled={isRevokingSetlistShare}
-                  className="ui-press inline-flex min-h-11 items-center justify-center rounded-xl border border-gray-200 px-4 py-2.5 text-sm font-semibold text-gray-700 transition-colors hover:bg-gray-50 disabled:cursor-wait disabled:opacity-60"
-                >
-                  {copy.cancel}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleRevokeSetlistSharing(pendingRevokeShareSetlist.id)}
-                  disabled={isRevokingSetlistShare}
-                  className="ui-press inline-flex min-h-11 items-center justify-center rounded-xl bg-rose-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-rose-700 disabled:cursor-wait disabled:opacity-60"
-                >
-                  {isRevokingSetlistShare ? copy.cloudSyncSyncing : copy.setlistSharingCancel}
-                </button>
-              </div>
-            </PresenceSurface>
-          </PresenceSurface>
-        )}
-      </AnimatePresence>
 
       <AnimatePresence initial={false} custom={uiMotion}>
       {pendingWorkspaceSwitch && <WorkspaceSaveDialog
