@@ -7,7 +7,7 @@ import { useSongLibraryPreferences } from './hooks/useSongLibraryPreferences';
 import { EMPTY_LIBRARY_FILTERS, libraryFilterCount, libraryKey, matchesLibraryFilters, type LibraryFilters, type LibraryScope } from './lib/songLibraryFilters';
 import { searchItemsWithMatches } from './lib/songSearch';
 import { getSongLibraryMeta } from './lib/songLibraryPresentation';
-import { getSongDisplayCredits, getSongVersionText } from './lib/songCredits';
+import { applySongVersionText, getSongDisplayCredits, getSongVersionText } from './lib/songCredits';
 import SongTitle from './components/SongTitle';
 import { applySheetReview, type SheetReviewEdit } from './lib/sheetReview';
 import { confirmChordTiming, indexTimingReviews, moveChordToBeat, transferChartChord, type ChartTimingControls } from './lib/chordTimingReview';
@@ -31,9 +31,11 @@ import { AnimatedDisclosure, AnimatedPopover, PresenceSurface, PresenceBackdrop 
 import { AppDialogProvider, useAppDialog } from './components/ui/AppDialogProvider';
 import { useUiMotion } from './hooks/useUiMotion';
 import { UI_DRAWER_EASE, UI_EASE_OUT, backdropVariants, modalVariants, drawerVariants, notificationVariants, popoverVariants, floatingActionVariants } from './lib/uiMotion';
+import { defaultPerformance, type PerformanceDetails, type scopedSetlistContent } from './lib/scopedSetlistContent';
+import SetlistPerformanceForm from './components/SetlistPerformanceForm';
 import SetlistSongActions from './components/SetlistSongActions';
 import './components/SongLibraryPanel.css';
-import { canManageShareMembers, directShareRole } from './lib/sharedMemberAccess';
+import { canManageShareMembers, directShareRole, managerAppointmentAccess } from './lib/sharedMemberAccess';
 import ProjectManagementPanel, { ManagementActions, MembersButton, MembersPanel } from './components/ProjectManagementPanel';
 import SetlistBrowserHeader from './components/SetlistBrowserHeader';
 import { useWorkspaceHistory } from './hooks/useWorkspaceHistory';
@@ -139,7 +141,6 @@ import {
   SongReferenceKind,
   TeamManagementSnapshot,
   PendingTeamInvite,
-  SetlistEditorAssignmentSnapshot,
   TeamSongImportRequestItem,
   TeamSongImportResult,
   ShareContact,
@@ -166,7 +167,7 @@ import { APP_NAME, APP_VERSION } from './constants/appMeta';
 import { getUiCopy } from './constants/i18n';
 import { canManageTeamMember, DEFAULT_TEAM_INVITE_ROLE, getAssignableTeamRoles, getTeamRoleLabel } from './constants/teamRoles';
 import { resolveSetlistCopySourceId } from './lib/teamSetlistCopy';
-import { canArrangeTeamSetlist, canEditTeamSetlistScore, canManageTeamProject, isTeamAdministrator } from './lib/teamPermissions';
+import { isTeamAdministrator } from './lib/teamPermissions';
 import { assertTeamWorkspaceSaveAllowed, TeamWorkspacePermissionError } from './lib/teamWorkspacePermissions';
 import ChordSheet, { ChordSheetElementClickMeta, ChordSheetElementField, ChordSheetElementTarget, ChordSheetMetaField, ChordSheetPreviewBarContextMenuTarget, ChordSheetPreviewBarTarget, getChordSheetMetaAnchorKey, PreviewAnchorRect } from './components/ChordSheet';
 import LyricsSheet from './components/LyricsSheet';
@@ -197,7 +198,6 @@ import { CompactSegmentedControl } from './components/SetlistCompactControls';
 import { NotificationBell } from './components/NotificationBell';
 import { ShareContactPicker } from './components/ShareContactPicker';
 import TeamSongImportDialog from './components/TeamSongImportDialog';
-import SetlistAssignmentDialog from './components/SetlistAssignmentDialog';
 import TeamManagementDialog from './components/TeamManagementDialog';
 import WorkspaceOptions from './components/WorkspaceOptions';
 import ShareDialog from './components/ShareDialog';
@@ -466,7 +466,6 @@ interface GoogleUserSession {
 }
 
 const TEAM_EDIT_ROLES = new Set<LibraryRole>(['owner', 'admin', 'editor']);
-const TEAM_SETLIST_CREATE_ROLES = new Set<LibraryRole>(['owner', 'admin', 'editor', 'setlist_manager']);
 
 const getUnknownErrorMessage = (error: unknown) => {
   if (error instanceof Error && error.message.trim()) {
@@ -1844,10 +1843,6 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   teamImportLibrariesRef.current = cloudLibraries;
   const [personalImportSongs, setPersonalImportSongs] = useState<StoredSong[]>([]);
   const [isLoadingPersonalImportSongs, setIsLoadingPersonalImportSongs] = useState(false);
-  const [setlistAssignmentTargetId, setSetlistAssignmentTargetId] = useState<string | null>(null);
-  const [setlistAssignmentSnapshot, setSetlistAssignmentSnapshot] = useState<SetlistEditorAssignmentSnapshot | null>(null);
-  const [isLoadingSetlistAssignments, setIsLoadingSetlistAssignments] = useState(false);
-  const [updatingSetlistAssignmentUserId, setUpdatingSetlistAssignmentUserId] = useState<string | null>(null);
   const [teamLibraryUpdatePending, setTeamLibraryUpdatePending] = useState(false);
   const [isRefreshingTeamLibrary, setIsRefreshingTeamLibrary] = useState(false);
   const [teamInviteEmail, setTeamInviteEmail] = useState('');
@@ -1860,8 +1855,6 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   const projectShareStatusGenerationRef = useRef(0);
   const selectedSetlistForShareRef = useRef<string | null>(null);
   const selectedProjectForShareRef = useRef<string | null>(null);
-  const setlistAssignmentRequestGenerationRef = useRef(0);
-  const setlistAssignmentTargetIdRef = useRef<string | null>(null);
   const assignmentAccessRefreshGenerationRef = useRef(0);
   const libraryTransitionOwnerRef = useRef<symbol | null>(null);
   const switchCloudLibraryHandlerRef = useRef<((libraryId: string, decision?: 'save' | 'discard', target?: SharedResourceTarget) => Promise<void>) | null>(null);
@@ -2015,7 +2008,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       .join('|'),
     [songs]
   );
-  const canCreateTeamSetlists = !usingStartupCache && (!isTeamWorkspace || TEAM_SETLIST_CREATE_ROLES.has(activeLibraryRole));
+  const canCreateTeamSetlists = !usingStartupCache && (!isTeamWorkspace || isTeamAdministrator(activeLibraryRole));
   const canManageActiveTeam = isTeamWorkspace && isTeamAdministrator(activeLibraryRole);
   // Keep the create-team form collapsed by default so it never permanently
   // compresses the sidebar; it only expands when the user opens it explicitly.
@@ -2407,27 +2400,13 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     return getChartEditedAt(savedSongs.find(item => item.id === songId));
   }, [savedSongs, savedSetlists, joinedSetlists, allJoinedProjectSetlists]);
   const canEditOwnedTeamSetlist = (setlist: Pick<Setlist, 'createdBy' | 'assignedToCurrentUser'> | null | undefined) => (
-    canArrangeTeamSetlist(activeLibraryRole, authenticatedUser?.id, setlist)
+    Boolean(setlist) && isTeamAdministrator(activeLibraryRole)
   );
   const canEditSelectedSetlist = usingStartupCache ? false : !isTeamWorkspace
     ? !isJoinedSetlist
     : !isJoinedSetlist && canEditOwnedTeamSetlist(selectedSetlist);
-  const canEditSelectedSetlistContent = canEditSelectedSetlist && (!isTeamWorkspace
-    || canEditTeamSetlistScore(activeLibraryRole, authenticatedUser?.id, selectedSetlist));
-  const canManageTeamSetlistAssignments = (setlist: Pick<Setlist, 'createdBy'> | null | undefined) => Boolean(
-    isTeamWorkspace
-    && setlist
-    && (
-      isTeamAdministrator(activeLibraryRole)
-      || (
-        (activeLibraryRole === 'editor' || activeLibraryRole === 'setlist_manager')
-        && setlist.createdBy === authenticatedUser?.id
-      )
-    )
-  );
-  const canManageSelectedSetlistAssignments = !isJoinedSetlist
-    && canManageTeamSetlistAssignments(selectedSetlist);
-  const canCreateNewShareLink = !usingStartupCache && (!isTeamWorkspace || TEAM_EDIT_ROLES.has(activeLibraryRole));
+  const canEditSelectedSetlistContent = canEditSelectedSetlist;
+  const canCreateNewShareLink = !usingStartupCache && (!isTeamWorkspace || isTeamAdministrator(activeLibraryRole));
   const canShareSelectedSetlist = canEditSelectedSetlist && canCreateNewShareLink;
   const directlyJoinedSetlistIds = React.useMemo(() => new Set(joinedSetlists.map(item => item.id)), [joinedSetlists]);
   const selectedSetlistIsDirectlyJoined = isJoinedSetlist && directlyJoinedSetlistIds.has(selectedSetlist.id);
@@ -2438,6 +2417,33 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   const canArrangeJoinedSetlist = !usingStartupCache && isJoinedSetlist && !isArchivedJoinedSetlist && (
     (selectedSetlist as JoinedSetlist).role === 'manager' || selectedSetlistJoinedProject?.role === 'manager'
   );
+  const scopedContent = isCloudMode && !usingStartupCache ? cloudRepositoryRef.current?.scopedSetlists : undefined;
+  const canChangeSetlistEntries = canEditSelectedSetlist || Boolean(canArrangeJoinedSetlist && scopedContent);
+  const canManageJoinedList = Boolean(scopedContent && canArrangeJoinedSetlist && selectedSetlistJoinedProject?.role === 'manager' && !selectedSetlistJoinedProject.archived);
+  const scopedListKey = JSON.stringify([authenticatedUser?.id, activeLibraryId, selectedSetlist?.id]);
+  const [catalogue, setCatalogue] = useState<{ key: string; songs: StoredSong[]; failed?: boolean } | null>(null);
+  const [annotations, setAnnotations] = useState<{ key: string; rows: Record<string, PerformanceDetails> } | null>(null);
+  const [editingPerformance, setEditingPerformance] = useState<{ key: string; entry: string } | null>(null);
+  const [scopedReadRevision, setScopedReadRevision] = useState(0);
+  const performanceRows = annotations?.key === scopedListKey ? annotations.rows : undefined;
+  useEffect(() => {
+    if (!scopedContent || !isSetlistMode || !selectedSetlist?.id) return;
+    let current = true;
+    scopedContent.annotations(selectedSetlist.id).then(rows => {
+      if (current) setAnnotations({ key: scopedListKey, rows });
+    }).catch(() => { /* Keep previously loaded details and any open performance draft for reconnect. */ });
+    return () => { current = false; };
+  }, [scopedContent, isSetlistMode, scopedListKey, selectedSetlist?.id, selectedSetlist?.updatedAt, scopedReadRevision]);
+  useEffect(() => {
+    if (!scopedContent || !canArrangeJoinedSetlist || !selectedSetlist?.id || setlistPanelView !== 'addSongs') return;
+    let current = true;
+    setCatalogue(null);
+    scopedContent.catalogue(selectedSetlist.id).then(songs => {
+      if (current) setCatalogue({ key: scopedListKey, songs });
+    }).catch(() => { if (current) setCatalogue({ key: scopedListKey, songs: [], failed: true }); });
+    return () => { current = false; };
+  }, [scopedContent, canArrangeJoinedSetlist, scopedListKey, selectedSetlist?.id, setlistPanelView, scopedReadRevision]);
+  useEffect(() => { setEditingPerformance(null); }, [scopedListKey, canChangeSetlistEntries, setlistPanelView]);
   const editingJoinedSongInformation = isSetlistMode && canArrangeJoinedSetlist
     && previewMetaEditTarget?.field === 'metadata';
   const joinedWorkspaceRefreshFailed = useJoinedWorkspaceRefresh({
@@ -2478,7 +2484,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   // managers get their own sharing path after selectedJoinedProject is known.
   const canCreateProject = canCreateTeamSetlists;
   const canManageProject = (project: Pick<Project, 'createdBy'>) => !usingStartupCache && (!isTeamWorkspace
-    || canManageTeamProject(activeLibraryRole, authenticatedUser?.id, project));
+    || Boolean(project) && isTeamAdministrator(activeLibraryRole));
   const canManageProjectById = (projectId: string | null | undefined) => !projectId
     || Boolean(projects.find((project) => project.id === projectId && canManageProject(project)));
   const canChangeSetlistProject = (
@@ -2626,7 +2632,6 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       ? buildJianpuPitchContext(activeDraftNavigationPreviewSong)
       : undefined
   ), [activePreviewEditSession?.notationMode, activeDraftNavigationPreviewSong]);
-  const workspaceModeBadge = isSetlistMode ? copy.setlistModeBadge : copy.songModeBadge;
   const backendConnection = useBackendConnection(
     hasVerifiedAuth ? cloudRepositoryRef.current?.checkConnection : undefined, authenticatedUser?.id ?? ''
   );
@@ -3163,7 +3168,8 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   const getSetlistSongInfoSummary = (item: SetlistSong, sourceSong: Song) => {
     const effectiveKey = item.overrideKey ?? sourceSong.currentKey;
     const displaySong = item.songData ?? sourceSong;
-    const { version, translator } = getSongDisplayCredits(displaySong);
+    const entryVersion = performanceRows?.[item.id]?.version;
+              const { version, translator } = getSongDisplayCredits(entryVersion ? applySongVersionText(displaySong, entryVersion) : displaySong);
 
     return [
       `${copy.key} ${formatKeyName(effectiveKey, currentKeyMode(displaySong))}`,
@@ -3253,7 +3259,8 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     && !usingStartupCache && !isLoadingCloudWorkspace && !isSwitchingLibrary);
   const canViewProjectMembers = Boolean(rosterAvailable && projectShareContext
     && (projectShareContext === managedJoinedProject || projectShareContext === selectedJoinedProject || canShareProject(projectShareContext)));
-  const canViewSetlistMembers = Boolean(rosterAvailable && selectedSetlist && (canShareSelectedSetlist || selectedSetlistJoinedProject));
+  const canViewSetlistMembers = Boolean(rosterAvailable && selectedSetlist && (canShareSelectedSetlist || selectedSetlistJoinedProject
+    || (isJoinedSetlist && (selectedSetlist as JoinedSetlist).role === 'manager')));
   selectedSetlistForShareRef.current = selectedSetlist?.id ?? null;
   selectedProjectForShareRef.current = projectShareContext?.id ?? null;
   const activeSetlistShareStatus = selectedSetlistShareStatus?.resourceId === selectedSetlist?.id
@@ -3268,8 +3275,10 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     : selectedJoinedProject?.role === 'manager';
   const ungroupedSetlistCount = setlists.filter((item) => (item.projectId ?? null) === null && !item.archived).length;
   const projectSetlistCount = (projectId: string) => setlists.filter((item) => item.projectId === projectId && !item.archived).length;
+  const projectDirectoryLabel = language === 'zh' ? '專案與歌單' : 'Projects and setlists';
+  const backToDirectory = language === 'zh' ? '返回專案與歌單' : 'Back to projects and setlists';
   const selectedProjectFilterLabel = setlistProjectFilter.kind === 'all'
-    ? (language === 'zh' ? '歌單' : 'Setlists')
+    ? projectDirectoryLabel
     : setlistProjectFilter.kind === 'ungrouped'
       ? copy.ungroupedProject
       : setlistProjectFilter.kind === 'shared-setlists'
@@ -3278,12 +3287,23 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
           ? projects.find((project) => project.id === setlistProjectFilter.projectId)?.name ?? copy.untitledProject
           : joinedProjects.find((project) => project.id === setlistProjectFilter.projectId)?.name ?? copy.sharedWithMe;
 
+  const isProjectPage = setlistPanelView === 'manageProjects'
+    || (setlistPanelView === 'list' && (setlistProjectFilter.kind === 'owned-project' || setlistProjectFilter.kind === 'shared-project'));
+  const workspaceModeBadge = !isSetlistMode ? copy.songModeBadge : isProjectPage ? (language === 'zh' ? '專案' : 'Project')
+    : setlistPanelView === 'list' && isSetlistRoot ? projectDirectoryLabel : copy.setlistModeBadge;
+  const setlistPageTitle = setlistPanelView === 'manageProjects'
+    ? managedProject?.name || (showArchivedProjects ? (language === 'zh' ? '已歸檔專案' : 'Archived projects') : (language === 'zh' ? '專案管理' : 'Project management'))
+    : setlistPanelView === 'list' ? (isSetlistRoot ? activeCloudLibrary?.name : selectedProjectFilterLabel)
+      : selectedSetlist?.name || copy.untitledSetlist;
+  const parentProjectName = selectedProject?.name ?? selectedJoinedProject?.name;
+  const backToList = parentProjectName ? (language === 'zh' ? `返回「${parentProjectName}」的歌單` : `Back to setlists in ${parentProjectName}`)
+    : isSetlistRoot ? backToDirectory : (language === 'zh' ? `返回${selectedProjectFilterLabel}` : `Back to ${selectedProjectFilterLabel}`);
   const activeAppViewLabel = activeAppView === 'about'
     ? copy.about
     : activeAppView === 'help'
       ? copy.help
       : isSetlistMode
-        ? selectedSetlist ? selectedSetlist.name || copy.untitledSetlist : selectedProjectFilterLabel
+        ? setlistPageTitle
         : hasSongs ? song.title || copy.untitledSong : (activeCloudLibrary?.name ?? copy.songLibrary);
 
   const handleSetlistProjectFilterChange = (nextFilter: SetlistProjectFilter) => {
@@ -3326,8 +3346,9 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   // Filter from the full library (not filteredSongs) so the song-library search
   // query never leaks into the setlist "add songs" list.
   const filteredSongsForSetlist = React.useMemo(() => searchItems<StoredSong>(
-    activeLibrarySongs, setlistSongSearch, getSongSearchFields, item => item.lyricsDoc
-  ), [activeLibrarySongs, setlistSongSearch, searchDictionaryState]);
+    isJoinedSetlist ? (catalogue?.key === scopedListKey ? catalogue.songs : []) : activeLibrarySongs,
+    setlistSongSearch, getSongSearchFields, item => item.lyricsDoc
+  ), [activeLibrarySongs, setlistSongSearch, searchDictionaryState, isJoinedSetlist, catalogue, scopedListKey]);
 
   useEffect(() => {
     if (navigationMemoryReady && setlistPanelView === 'setlistMembers' && !canViewSetlistMembers) {
@@ -3371,10 +3392,10 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       return;
     }
 
-    if (setlistPanelView === 'addSongs' && !canEditSelectedSetlist) {
+    if (setlistPanelView === 'addSongs' && !canChangeSetlistEntries) {
       setSetlistPanelView('detail');
     }
-  }, [navigationMemoryReady, canEditSelectedSetlist, setlistPanelView, isPhoneViewport, isSetlistMode, selectedSetlist?.id]);
+  }, [navigationMemoryReady, canChangeSetlistEntries, setlistPanelView, isPhoneViewport, isSetlistMode, selectedSetlist?.id]);
 
   useEffect(() => () => {
     clearMobileLongPressTimer();
@@ -3669,37 +3690,24 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       let teamRoleAtSave = isTeamWorkspace ? activeLibraryRoleRef.current : undefined;
       if (isTeamWorkspace) {
         try {
-          let checkSetlistAccess = (items: Setlist[]) => items;
           if (requiresReview) {
             const libraries = await repository.listLibraries();
             assertTeamSaveConnection();
             const currentTeam = libraries.find(library => library.id === activeLibraryId && library.kind === 'team');
             if (!currentTeam) throw new TeamWorkspacePermissionError('team-setlist-read-only', activeLibraryId!);
             teamRoleAtSave = currentTeam.role;
-            if (teamRoleAtSave === 'editor' || teamRoleAtSave === 'setlist_manager') {
-              const latest = await repository.loadLibraryWorkspace(activeLibraryId!);
-              assertTeamSaveConnection();
-              const permissions = new Map(latest.setlists.map(setlist => [setlist.id, setlist]));
-              checkSetlistAccess = items => items.map(setlist => {
-                const access = permissions.get(setlist.id);
-                return { ...setlist, createdBy: access?.createdBy ?? setlist.createdBy,
-                  assignedToCurrentUser: access?.assignedToCurrentUser === true };
-              });
-            }
           }
           assertTeamWorkspaceSaveAllowed(
             teamRoleAtSave!,
-            authenticatedUser.id,
-            { songs: nextSongs, setlists: checkSetlistAccess(nextSetlists), projects: nextProjects },
-            { songs: savedSongs, setlists: checkSetlistAccess(savedSetlists), projects: savedProjects },
+            { songs: nextSongs, setlists: nextSetlists, projects: nextProjects },
+            { songs: savedSongs, setlists: savedSetlists, projects: savedProjects },
           );
         } catch (error) {
           if (!(error instanceof TeamWorkspacePermissionError)) throw error;
           const messages = {
             'team-library-read-only': '目前權限無法儲存曲庫修改。',
-            'team-setlist-read-only': '目前權限無法儲存這份歌單，請確認協作指派。',
+            'team-setlist-read-only': '目前權限無法儲存這份歌單，請確認歌單或專案的管理權限。',
             'team-project-read-only': '目前權限無法管理這個專案或移動其中的歌單。',
-            'team-score-read-only': '目前權限只能編排歌單與設定 Key，無法儲存和弦、歌詞或段落修改。',
           };
           const draftMessage = localStorageError
             ? (language === 'zh' ? '本機草稿寫入失敗，請保留頁面並下載目前修改。' : 'The local draft could not be saved. Keep this page open and download your changes.')
@@ -3884,7 +3892,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   const historyRenameGroup = useRef<string | undefined>(undefined);
   const historyReplay = useRef(false);
   const [historyForwardBusy, setHistoryForwardBusy] = useState(false);
-  const setlistSongSelectionKey = canEditSelectedSetlist && isSetlistMode && !isPerformanceMode
+  const setlistSongSelectionKey = canChangeSetlistEntries && isSetlistMode && !isPerformanceMode
     && setlistPanelView === 'detail' && selectedSetlist
     ? JSON.stringify([historyScope, selectedSetlist.id]) : null;
   const [setlistSongSelection, setSetlistSongSelection] = useState<{ key: string; ids: Set<string> } | null>(null);
@@ -4448,7 +4456,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
           if (!resourceLocation(remembered, workspace, shared)) return;
           const otherWorkspace = shared
             ? await readWorkspaceWithTimeout(findAdminResourceTeam(repository, cloudLibraries, remembered), language)
-            : await readWorkspaceWithTimeout(findDelegatedWorkspace(repository, cloudLibraries, library, account.id, workspace, remembered), language);
+            : await readWorkspaceWithTimeout(findDelegatedWorkspace(repository, cloudLibraries, library, workspace, remembered), language);
           if (!otherWorkspace || !current()) return;
           // The user selected this workspace explicitly. Show its list; opening
           // the old shared item again will take them to their authorized editor.
@@ -4520,12 +4528,6 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       setIsTeamManagementOpen(false);
       setIsTeamSongImportOpen(false);
       setPersonalImportSongs([]);
-      setlistAssignmentRequestGenerationRef.current += 1;
-      setlistAssignmentTargetIdRef.current = null;
-      setSetlistAssignmentTargetId(null);
-      setSetlistAssignmentSnapshot(null);
-      setIsLoadingSetlistAssignments(false);
-      setUpdatingSetlistAssignmentUserId(null);
       if (previousLibraryId) {
         revokedLibraryIdsRef.current.delete(previousLibraryId);
       }
@@ -5644,7 +5646,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       setlistOpening.commit(token, () => {
         setIsSetlistActionsMenuOpen(false);
         setProjectMembersTargetId(null);
-            setSetlistPanelView('detail');
+        setSetlistPanelView('detail');
         setSetlistProjectFilter(getSetlistParentFilter(nextSetlistId, navigationWorkspace));
         setSetlistSearchQuery('');
         setWorkspaceMode('setlists');
@@ -5823,7 +5825,10 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     participant: ShareParticipant
   ) => {
     const repository = cloudRepositoryRef.current;
-    if (!repository || removingMemberKey || !editableShareRole(resourceType, resourceId, participant)) return;
+    const directRole = editableShareRole(resourceType, resourceId, participant);
+    const status = resourceType === 'project' ? activeProjectShareStatus : activeSetlistShareStatus;
+    if (!repository || removingMemberKey || !directRole
+        || (directRole === 'manager' && managerAppointmentAccess(status, resourceType) !== undefined)) return;
     const removeAccessLabel = resourceType === 'project'
       ? (language === 'zh' ? '移除專案分享權限' : 'Remove project sharing access')
       : (language === 'zh' ? '移除歌單分享權限' : 'Remove setlist sharing access');
@@ -5836,7 +5841,8 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       cancelLabel: copy.cancel,
       tone: 'danger',
     });
-    if (!confirmed) return;
+    const selectedId = resourceType === 'project' ? selectedProjectForShareRef.current : selectedSetlistForShareRef.current;
+    if (!confirmed || repository !== cloudRepositoryRef.current || selectedId !== resourceId) return;
     setRemovingMemberKey(`${resourceType}:${resourceId}:${participant.userId}`);
     try {
       await repository.removeSharedMember(resourceType, resourceId, participant.userId);
@@ -5860,7 +5866,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       return;
     }
 
-    if (!selectedSetlistJoinedProject && !savedSetlists.some((setlist) => setlist.id === setlistId)) {
+    if (!isJoinedSetlist && !savedSetlists.some((setlist) => setlist.id === setlistId)) {
       if (selectedSetlistForShareRef.current !== setlistId) return;
       setSelectedSetlistShareStatus({ ...inactiveSetlistShareStatus, resourceId: setlistId });
       setIsLoadingSetlistShareStatus(false);
@@ -5928,27 +5934,52 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     }
   };
 
-  const projectAppointmentRepository = (projectId: string) => {
+  const appointmentRepository = (kind: 'project' | 'setlist', id: string) => {
     const repository = cloudRepositoryRef.current;
-    if (!repository || selectedProjectForShareRef.current !== projectId
-        || activeProjectShareStatus?.resourceId !== projectId || !activeProjectShareStatus.canAppointProjectManagers) {
-      throw new Error(language === 'zh' ? '請重新確認專案管理權限。' : 'Refresh the project permissions.');
+    const selectedId = kind === 'project' ? selectedProjectForShareRef.current : selectedSetlistForShareRef.current;
+    const status = kind === 'project' ? activeProjectShareStatus : activeSetlistShareStatus;
+    if (!repository || selectedId !== id || status?.resourceId !== id || managerAppointmentAccess(status, kind) !== true) {
+      throw new Error(language === 'zh' ? '請重新確認管理權限。' : 'Refresh the management permissions.');
     }
     return repository;
   };
 
-  const loadProjectManagerCandidates = async (projectId: string) => {
-    const repository = projectAppointmentRepository(projectId);
-    const candidates = await repository.listProjectManagerCandidates(projectId);
-    if (repository !== cloudRepositoryRef.current || selectedProjectForShareRef.current !== projectId) return [];
-    return candidates;
+  const loadManagerCandidates = async (kind: 'project' | 'setlist', id: string) => {
+    const repository = appointmentRepository(kind, id);
+    return kind === 'project' ? repository.listProjectManagerCandidates(id) : repository.listSetlistManagerCandidates(id);
   };
 
-  const appointProjectManager = async (projectId: string, userId: string) => {
-    const repository = projectAppointmentRepository(projectId);
-    await repository.appointProjectManager(projectId, userId);
-    if (repository !== cloudRepositoryRef.current || selectedProjectForShareRef.current !== projectId) return;
-    await refreshMemberRosters('project', projectId);
+  const appointManager = async (kind: 'project' | 'setlist', id: string, userId: string) => {
+    const repository = appointmentRepository(kind, id);
+    if (kind === 'project') await repository.appointProjectManager(id, userId);
+    else await repository.appointSetlistManager(id, userId);
+    if (repository === cloudRepositoryRef.current) await refreshMemberRosters(kind, id);
+  };
+
+  const revokeScopedManager = async (kind: 'project' | 'setlist', id: string, member: ShareParticipant) => {
+    const currentId = kind === 'project' ? selectedProjectForShareRef : selectedSetlistForShareRef;
+    const repository = cloudRepositoryRef.current;
+    const status = kind === 'project' ? activeProjectShareStatus : activeSetlistShareStatus;
+    if (!repository || removingMemberKey || currentId.current !== id || status?.resourceId !== id
+      || managerAppointmentAccess(status, kind) !== true || directShareRole(member, kind, id) !== 'manager') return;
+    const zh = language === 'zh';
+    const scope = kind === 'project' ? (zh ? '專案' : 'project') : (zh ? '歌單' : 'setlist');
+    const title = zh ? '解除' + scope + '管理員' : 'Revoke ' + scope + ' manager role';
+    const name = member.name || member.email || (zh ? '這位成員' : 'this member');
+    const confirmed = await appDialog.confirm({ title,
+      message: zh ? '解除' + name + '的' + scope + '管理職務？其他獨立授權會繼續生效。'
+        : 'Revoke the ' + scope + ' manager role for ' + name + '? Their other grants will still apply.',
+      confirmLabel:title, cancelLabel:copy.cancel, tone:'danger' });
+    if (!confirmed || repository !== cloudRepositoryRef.current || currentId.current !== id) return;
+    setRemovingMemberKey(kind + ':' + id + ':' + member.userId);
+    try {
+      await repository.revokeScopedManager(kind, id, member.userId);
+      if (repository === cloudRepositoryRef.current) await refreshMemberRosters(kind, id);
+    } catch {
+      toast.error(zh ? '解除管理員失敗。請重新整理成員後再試。' : 'The role could not be revoked. Refresh members and try again.');
+    } finally {
+      setRemovingMemberKey(null);
+    }
   };
 
   const handleSharedMemberRoleChange = async (
@@ -5956,7 +5987,8 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   ) => {
     const repository = cloudRepositoryRef.current;
     const directRole = editableShareRole(type, id, member);
-    if (!repository || !directRole || role === directRole) return;
+    const status = type === 'project' ? activeProjectShareStatus : activeSetlistShareStatus;
+    if (!repository || !directRole || role === directRole || managerAppointmentAccess(status, type) !== undefined) return;
     try {
       if (type === 'project') await repository.setProjectMemberRole(id, member.userId, role);
       else await repository.setSetlistMemberRole(id, member.userId, role);
@@ -6453,10 +6485,106 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     });
   };
 
+  const scopedContentPending = useRef(false);
+  const [isScopedContentSaving, setIsScopedContentSaving] = useState(false);
+  const changeScopedSetlist = async (
+    ...args: Parameters<typeof scopedSetlistContent.change>
+  ): Promise<boolean> => {
+    const repository = cloudRepositoryRef.current;
+    if (!repository?.scopedSetlists || scopedContentPending.current) return false;
+    const scope = historyScope;
+    const navigation = resourceOpenSequence.current;
+    const current = () => repository === cloudRepositoryRef.current && historyLive.current.scope === scope;
+    const stillHere = () => current() && resourceOpenSequence.current === navigation;
+    const epoch = connectionEpoch.current;
+    scopedContentPending.current = true;
+    setIsScopedContentSaving(true);
+    const release = beginCloudMutation();
+    try {
+      assertSharedWriteConnection(epoch);
+      await repository.scopedSetlists.change(...args);
+      if (!current()) return false;
+      setScopedReadRevision(value => value + 1);
+      if (isJoinedSetlist || args[0] === 'create') {
+        try {
+          const fresh = await repository.loadJoinedWorkspace();
+          if (current()) applyJoinedWorkspace(fresh);
+        } catch {
+          if (current()) toast.info(language === 'zh' ? '已儲存，重新連線後會更新歌單。' : 'Saved. The setlist will refresh when reconnected.');
+        }
+      }
+      return stillHere();
+    } catch (error) {
+      if (current()) {
+        const code = (error as { code?: string })?.code;
+        const message = code === '42501' ? joinedWriteDeniedMessage : code === '40001'
+          ? (language === 'zh' ? '其他人已更改這份歌單。請確認最新內容後再儲存。' : 'The setlist changed. Review the latest details before saving.')
+          : (error as { message?: string })?.message || copy.cloudSyncFailed;
+        toast.error(message);
+        setScopedReadRevision(value => value + 1);
+        if (isJoinedSetlist || args[0] === 'create') {
+          try { const fresh = await repository.loadJoinedWorkspace(); if (current()) applyJoinedWorkspace(fresh); } catch { /* polling retries */ }
+        }
+      }
+      return false;
+    } finally {
+      scopedContentPending.current = false;
+      setIsScopedContentSaving(false);
+      release();
+    }
+  };
+
+  const editScopedSetlistHeader = async (action: 'create' | 'rename' | 'delete') => {
+    const list = selectedSetlist;
+    const project = action === 'create' ? selectedJoinedProject : selectedSetlistJoinedProject;
+    if (!project || project.role !== 'manager' || project.archived || !scopedContent || (action !== 'create' && (!list || !canManageJoinedList))) return;
+    const navigation = resourceOpenSequence.current;
+    const repository = cloudRepositoryRef.current;
+    const id = action === 'create' ? createSetlistId() : list!.id;
+    let name = '';
+    if (action === 'delete') {
+      if (!await appDialog.confirm({ title: copy.delete, message: language === 'zh' ? `確定刪除「${list!.name}」這份歌單嗎？` : `Delete "${list!.name}"?`,
+        confirmLabel: copy.delete, cancelLabel: copy.cancel, tone: 'danger' })) return;
+    } else {
+      const answer = await appDialog.prompt({ title: action === 'create' ? copy.newSetlist : (language === 'zh' ? '重新命名歌單' : 'Rename setlist'),
+        defaultValue: action === 'rename' ? list!.name : '', cancelLabel: copy.cancel });
+      if (!answer?.trim()) return;
+      name = answer.trim();
+    }
+    if (navigation !== resourceOpenSequence.current || repository !== cloudRepositoryRef.current) return;
+    const expected = action === 'create' ? {} : action === 'rename' ? { name: list!.name }
+      : { name: list!.name, updatedAt: list!.updatedAt, order: list!.songs.map(item => item.id) };
+    if (!await changeScopedSetlist(action, id, project.id, { name }, expected)) return;
+    if (action === 'delete') {
+      handleSetlistProjectFilterChange({ kind: 'shared-project', projectId: project.id });
+      setAllowDefaultSetlistSelection(false);
+      setSelectedSetlistId(null);
+      setSelectedSetlistSongId(null);
+      setSetlistPanelView('list');
+    } else if (action === 'create') {
+      setSelectedSetlistId(id);
+      setSelectedSetlistSongId(null);
+      setSetlistPanelView('detail');
+    }
+  };
+
   // Phone batch-add: commit every selected library song to the setlist in one shot,
   // preserving the order the user picked them in, then return to the detail view.
   const handleAddSongsToSetlist = (songIds: string[]) => {
     if (!selectedSetlist) {
+      return;
+    }
+    if (canArrangeJoinedSetlist && scopedContent) {
+      if (!songIds.length || catalogue?.key !== scopedListKey) return;
+      const entries = songIds.map(songId => ({ id: createSetlistSongId(), songId }));
+      void changeScopedSetlist('add', selectedSetlist.id, selectedSetlistJoinedProject?.id ?? null, { entries },
+        { order: selectedSetlist.songs.map(item => item.id) }).then(saved => {
+        if (!saved) return;
+        setSelectedSetlistSongId(entries[entries.length - 1].id);
+        setSetlistAddSongSelection([]);
+        setSetlistSongSearchQuery('');
+        setSetlistPanelView('detail');
+      });
       return;
     }
     if (!canEditSelectedSetlist) {
@@ -6610,8 +6738,8 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
           : copy.removeFromSetlist,
         message: count > 1
           ? (language === 'zh'
-            ? '要從這份歌單移出選取的歌曲嗎？歌曲會保留在歌曲庫，可用「撤銷」恢復歌單。'
-            : 'Remove the selected songs from this setlist? They stay in the song library, and you can undo this change.')
+            ? (isJoinedSetlist ? '要從這份歌單移出選取的歌曲嗎？' : '要從這份歌單移出選取的歌曲嗎？歌曲會保留在歌曲庫，可用「撤銷」恢復歌單。')
+            : (isJoinedSetlist ? 'Remove the selected songs from this setlist?' : 'Remove the selected songs from this setlist? They stay in the song library, and you can undo this change.'))
           : (language === 'zh' ? `要從歌單移出「${songTitle}」嗎？` : `Remove "${songTitle}" from this setlist?`),
         confirmLabel: count > 1
           ? (language === 'zh' ? `移出 ${count} 首` : `Remove ${count} songs`)
@@ -6621,6 +6749,13 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       });
       if (!confirmed || !inRequestScope() || getSetlistSongRemovalKey() !== removalKey) return;
 
+      if (canArrangeJoinedSetlist && scopedContent) {
+        if (await changeScopedSetlist('remove', setlistId, selectedSetlistJoinedProject?.id ?? null,
+          { entries: targets.map(({ id }) => ({ id })) }, { order: selectedSetlist.songs.map(item => item.id) })) {
+          setSetlistSongSelection(null);
+        }
+        return;
+      }
       const { songs, setlists, projects } = historyLive.current;
       const before = setlists.find(list => list.id === setlistId);
       if (!before) return;
@@ -6764,7 +6899,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   const handleExportSongLibraryJson = () => {
     if (isTeamWorkspace && !canEditTeamSongs) {
       toast.error(language === 'zh'
-        ? '只有團隊擁有者或歌曲管理員可以匯出團隊曲庫。'
+        ? '只有團隊擁有者、總管理員或歌曲庫管理員可以匯出團隊曲庫。'
         : 'Only team owners or library managers can export a team library.');
       return;
     }
@@ -7119,103 +7254,6 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     }
   };
 
-  const closeSetlistEditorAssignments = () => {
-    setlistAssignmentRequestGenerationRef.current += 1;
-    setlistAssignmentTargetIdRef.current = null;
-    setSetlistAssignmentTargetId(null);
-    setSetlistAssignmentSnapshot(null);
-    setIsLoadingSetlistAssignments(false);
-    setUpdatingSetlistAssignmentUserId(null);
-  };
-
-  const loadSetlistEditorAssignments = async (setlistId = setlistAssignmentTargetIdRef.current) => {
-    const repository = cloudRepositoryRef.current;
-    if (!repository || !setlistId) return;
-    const requestGeneration = ++setlistAssignmentRequestGenerationRef.current;
-
-    try {
-      setIsLoadingSetlistAssignments(true);
-      const snapshot = await repository.getSetlistEditorAssignments(setlistId);
-      if (requestGeneration !== setlistAssignmentRequestGenerationRef.current) return;
-      if (setlistAssignmentTargetIdRef.current !== setlistId) return;
-      setSetlistAssignmentSnapshot(snapshot);
-    } catch (error) {
-      if (requestGeneration !== setlistAssignmentRequestGenerationRef.current) return;
-      if (setlistAssignmentTargetIdRef.current !== setlistId) return;
-      toast.error(error instanceof Error
-        ? error.message
-        : (language === 'zh' ? '無法載入歌單協作者。' : 'Unable to load setlist collaborators.'));
-    } finally {
-      if (requestGeneration === setlistAssignmentRequestGenerationRef.current
-          && setlistAssignmentTargetIdRef.current === setlistId) {
-        setIsLoadingSetlistAssignments(false);
-      }
-    }
-  };
-
-  const handleOpenSetlistAssignments = (setlistId: string) => {
-    const targetSetlist = setlists.find((item) => item.id === setlistId);
-    if (!targetSetlist || !isTeamWorkspace || (
-      !isTeamAdministrator(activeLibraryRole)
-      && !(
-        (activeLibraryRole === 'editor' || activeLibraryRole === 'setlist_manager')
-        && targetSetlist.createdBy === authenticatedUser?.id
-      )
-    )) {
-      toast.error(language === 'zh'
-        ? '只有團隊擁有者、總管理員或歌單建立者可以指派協作者。'
-        : 'Only a team owner, administrator or setlist creator can assign collaborators.');
-      return;
-    }
-
-    setlistAssignmentRequestGenerationRef.current += 1;
-    setlistAssignmentTargetIdRef.current = setlistId;
-    setSetlistAssignmentTargetId(setlistId);
-    setSetlistAssignmentSnapshot(null);
-    setIsSetlistActionsMenuOpen(false);
-    void loadSetlistEditorAssignments(setlistId);
-  };
-
-  const handleToggleSetlistAssignment = async (userId: string, enabled: boolean) => {
-    const repository = cloudRepositoryRef.current;
-    const targetSetlistId = setlistAssignmentTargetIdRef.current;
-    if (!repository || !targetSetlistId || updatingSetlistAssignmentUserId) return;
-
-    const targetSetlist = setlists.find((item) => item.id === targetSetlistId);
-    if (!targetSetlist || !canManageTeamSetlistAssignments(targetSetlist)) {
-      closeSetlistEditorAssignments();
-      toast.error(language === 'zh'
-        ? '你已沒有指派這份歌單協作者的權限。'
-        : 'You no longer have permission to assign collaborators for this setlist.');
-      return;
-    }
-
-    const requestGeneration = ++setlistAssignmentRequestGenerationRef.current;
-    try {
-      setUpdatingSetlistAssignmentUserId(userId);
-      const snapshot = await repository.setSetlistEditorAssignment(targetSetlistId, userId, enabled);
-      if (requestGeneration !== setlistAssignmentRequestGenerationRef.current) return;
-      if (setlistAssignmentTargetIdRef.current !== targetSetlistId) return;
-      setSetlistAssignmentSnapshot(snapshot);
-      if (userId === authenticatedUser?.id) {
-        setSetlists((current) => current.map((item) => item.id === targetSetlistId
-          ? { ...item, assignedToCurrentUser: enabled }
-          : item));
-      }
-    } catch (error) {
-      if (requestGeneration !== setlistAssignmentRequestGenerationRef.current) return;
-      if (setlistAssignmentTargetIdRef.current !== targetSetlistId) return;
-      toast.error(error instanceof Error
-        ? error.message
-        : (language === 'zh' ? '無法更新歌單協作者。' : 'Unable to update setlist collaborators.'));
-    } finally {
-      if (requestGeneration === setlistAssignmentRequestGenerationRef.current
-          && setlistAssignmentTargetIdRef.current === targetSetlistId) {
-        setUpdatingSetlistAssignmentUserId((current) => current === userId ? null : current);
-      }
-    }
-  };
-
   useEffect(() => {
     const repository = cloudRepositoryRef.current;
     if (usingStartupCache || !repository || !authenticatedUser || !isTeamWorkspace || !activeLibraryId) return;
@@ -7259,9 +7297,6 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
           setMultiSelectedSetlistIds((current) => current.filter((id) => !revokedSetlistIds.has(id)));
           setProjectPicker((current) => current && current.setlistIds.some((id) => revokedSetlistIds.has(id)) ? null : current);
 
-          if (setlistAssignmentTargetIdRef.current && revokedSetlistIds.has(setlistAssignmentTargetIdRef.current)) {
-            closeSetlistEditorAssignments();
-          }
           setIsSetlistActionsMenuOpen(false);
           toast.info(language === 'zh'
             ? '你的歌單編輯指派已被移除。該歌單目前為唯讀，未儲存的修改會保留在本機。'
@@ -7333,12 +7368,6 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
           setIsTeamManagementOpen(false);
           setIsTeamSongImportOpen(false);
           setPersonalImportSongs([]);
-          setlistAssignmentRequestGenerationRef.current += 1;
-          setlistAssignmentTargetIdRef.current = null;
-          setSetlistAssignmentTargetId(null);
-          setSetlistAssignmentSnapshot(null);
-          setIsLoadingSetlistAssignments(false);
-          setUpdatingSetlistAssignmentUserId(null);
           setLibraryActionMode('browse');
           setSelectedLibrarySongIds([]);
           setMultiSelectedSetlistIds([]);
@@ -7382,7 +7411,6 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
           setIsTeamManagementOpen(false);
           setIsTeamSongImportOpen(false);
           setPersonalImportSongs([]);
-          closeSetlistEditorAssignments();
           setLibraryActionMode('browse');
           setSelectedLibrarySongIds([]);
           setMultiSelectedSetlistIds([]);
@@ -7445,12 +7473,6 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         setIsTeamManagementOpen(false);
         setIsTeamSongImportOpen(false);
         setPersonalImportSongs([]);
-        setlistAssignmentRequestGenerationRef.current += 1;
-        setlistAssignmentTargetIdRef.current = null;
-        setSetlistAssignmentTargetId(null);
-        setSetlistAssignmentSnapshot(null);
-        setIsLoadingSetlistAssignments(false);
-        setUpdatingSetlistAssignmentUserId(null);
         setLibraryActionMode('browse');
         setSelectedLibrarySongIds([]);
         setMultiSelectedSetlistIds([]);
@@ -7572,7 +7594,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     }
     if (!canEditTeamSongs) {
       toast.error(language === 'zh'
-        ? '只有團隊擁有者與歌曲管理員可以轉存團隊歌曲。'
+        ? '只有團隊擁有者、總管理員或歌曲庫管理員可以轉存團隊歌曲。'
         : 'Only team owners and song library managers can copy team songs to personal.');
       return;
     }
@@ -8447,7 +8469,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         }
 
         if (route && !destinationTarget && targetLibrary) {
-          const personal = await request(findDelegatedWorkspace(repository, libraries, targetLibrary, authenticatedUser.id, cloudWorkspace, route));
+          const personal = await request(findDelegatedWorkspace(repository, libraries, targetLibrary, cloudWorkspace, route));
           if (isCancelled) return;
           if (personal) {
             cloudWorkspace = await request(repository.loadLibraryWorkspace(personal.id));
@@ -8832,7 +8854,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         assertCurrent();
         target = latestTarget();
         const { workspace, changes } = planTeamSaveRetry(target, remote, previous, team.role);
-        assertTeamWorkspaceSaveAllowed(team.role, draft.userId, workspace, remote);
+        assertTeamWorkspaceSaveAllowed(team.role, workspace, remote);
         const lists = changes.filter(change => change.resource === 'setlist');
         // An entry added while the read was in flight needs its own fresh token.
         if (lists.some(change => !ids.includes(change.id))) throw interrupted;
@@ -8915,7 +8937,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         }
         if (manual) {
           if (error instanceof TeamWorkspacePermissionError && language === 'zh' && error.code === 'team-setlist-read-only') {
-            throw new Error('目前權限無法儲存這份歌單，請確認協作指派。');
+            throw new Error('目前權限無法儲存這份歌單，請確認歌單或專案的管理權限。');
           }
           throw new Error(workspaceSaveError(error, language));
         }
@@ -11274,11 +11296,11 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
 
       return {
         item,
-        song: previewSong, libraryMap: sourceSong.songMap
+        song: performanceRows?.[item.id]?.version ? applySongVersionText(previewSong, performanceRows[item.id].version) : previewSong, libraryMap: sourceSong.songMap
       };
     });
   }, [
-    effectiveSelectedSetlist,
+    effectiveSelectedSetlist, performanceRows,
     isJoinedSetlist,
     joinedSetlistBarNumberMode,
     setlistCapoResolutionOptions,
@@ -12437,6 +12459,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       membersLoading={isLoadingSetlistShareStatus} membersError={setlistShareStatusError}
       sharing={creatingSetlistShareLinkId === selectedSetlist.id} onRefresh={() => void loadSetlistShareStatus(selectedSetlist.id)}
       onShare={() => void handleCreateShareLink('setlist', selectedSetlist.id)}
+      loadManagerCandidates={loadManagerCandidates} onAppointManager={appointManager} onRevokeManager={revokeScopedManager}
       onRoleChange={(member, role) => handleSharedMemberRoleChange('setlist', selectedSetlist.id, member, role)}
       onRemove={member => void handleRemoveSharedMember('setlist', selectedSetlist.id, member)}/>
   ) : null;
@@ -12593,8 +12616,9 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
             language={language}
             libraries={workspaceLibraryButtons}
             activeId={activeCloudLibrary?.id ?? workspaceLibraryButtons[0]?.id}
+            loadMyScope={cloudRepositoryRef.current?.getMyTeamManagementScope}
             activeScope={isTeamWorkspace && !isSwitchingLibrary && !isLoadingCloudWorkspace
-              ? { projects, setlists, userId: authenticatedUser?.id } : undefined}
+              ? { projects, setlists } : undefined}
             disabled={cloudLibraries.length === 0 || isSwitchingLibrary || activeCloudMutationCount > 0}
             canManage={canManageActiveTeam}
             createOpen={isCreateTeamOpen}
@@ -12681,7 +12705,8 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       membersLoading={isLoadingProjectShareStatus} membersError={projectShareStatusError}
       sharing={creatingProjectShareLinkId === managedProject?.id}
       onBack={() => setSetlistPanelView('list')}
-      projectBackLabel={managedProject && selectedProjectShareTarget?.id === managedProject.id ? (language === 'zh' ? '專案歌單' : 'Project setlists') : undefined}
+      indexBackLabel={backToList}
+      projectBackLabel={managedProject && selectedProjectShareTarget?.id === managedProject.id ? (language === 'zh' ? '返回專案歌單' : 'Back to project setlists') : undefined}
       onInspect={id => { if (id) handleOpenProjectMembers(id); else { setProjectMembersTargetId(null); if (selectedProjectShareTarget?.id === managedProject?.id) { setSetlistPanelView('list'); window.requestAnimationFrame(()=>document.querySelector<HTMLButtonElement>('.setlist-project-members')?.focus({preventScroll:true})); } } }}
       onCreate={handleCreateProject} onToggleArchived={() => setShowArchivedProjects(current => !current)}
       onOpenProject={id => {
@@ -12695,7 +12720,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       onDelete={project => { void handleDeleteProject(project.id); }}
       onShare={project => { void handleCreateProjectShareLink(project.id); }}
       onRefreshMembers={id => { void loadProjectShareStatus(id); }}
-      loadProjectManagerCandidates={loadProjectManagerCandidates} onAppointProjectManager={appointProjectManager}
+      loadManagerCandidates={loadManagerCandidates} onAppointManager={appointManager} onRevokeManager={revokeScopedManager}
       onRoleChange={(project, member, role) => handleSharedMemberRoleChange('project', project.id, member, role)}
       onRemoveMember={(project, member) => { void handleRemoveSharedMember('project', project.id, member); }}
       pinnedProjectIds={pinnedProjectIds} onTogglePin={toggleProjectPin}
@@ -12735,8 +12760,8 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   const desktopSetlistListPanel = isSetlistMode && (setlistPanelView === 'list' || !selectedSetlist) ? (
     <>
       <SetlistBrowserHeader key={serializeSetlistProjectFilter(setlistProjectFilter)}
-        isRoot={isSetlistRoot} title={isSetlistRoot ? (language === 'zh' ? '歌單' : 'Setlists') : selectedProjectFilterLabel}
-        backLabel={language === 'zh' ? '歌單' : 'Setlists'} onBack={() => handleSelectProject(null)}
+        isRoot={isSetlistRoot} title={selectedProjectFilterLabel}
+        backLabel={backToDirectory} onBack={() => handleSelectProject(null)}
         searchLabel={copy.searchSetlists} closeSearchLabel={language === 'zh' ? '關閉搜尋' : 'Close search'}
         searchQuery={setlistSearchQuery} onSearchChange={setSetlistSearchQuery}
         sortLabel={copy.setlistSort} sortMode={setlistSortMode} sortOptions={setlistSortOptions}
@@ -12744,8 +12769,8 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         countLabel={isSetlistRoot && !normalizedSetlistSearchQuery ? null : normalizedSetlistSearchQuery
           ? `${language === 'zh' ? '搜尋結果' : 'Results'} · ${filteredSetlists.length + filteredJoinedSetlists.length}`
           : `${filteredSetlists.length + filteredJoinedSetlists.length}${language === 'zh' ? ' 份歌單' : ' setlists'}`}
-        newAction={canCreateTeamSetlists && <ManagementActions label={language === 'zh' ? '新增' : 'New'} triggerContent={isSetlistRoot ? <><Plus size={16}/>{language === 'zh' ? '新增' : 'New'}</> : <Plus size={18}/>} actions={[
-            {label:copy.newSetlist,icon:<ListMusic size={16}/>,run:handleCreateSetlist},
+        newAction={(selectedJoinedProject ? selectedJoinedProject.role === 'manager' && !selectedJoinedProject.archived && scopedContent : canCreateTeamSetlists) && <ManagementActions label={language === 'zh' ? '新增' : 'New'} triggerContent={isSetlistRoot ? <><Plus size={16}/>{language === 'zh' ? '新增' : 'New'}</> : <Plus size={18}/>} actions={[
+            {label:copy.newSetlist,icon:<ListMusic size={16}/>,run:selectedJoinedProject ? () => void editScopedSetlistHeader('create') : handleCreateSetlist},
             ...(isSetlistRoot && canCreateProject ? [{label:copy.newProject,icon:<FolderTree size={16}/>,run:handleCreateProject}] : [])
           ]}/>}
         projectAction={isSetlistRoot
@@ -12977,7 +13002,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   const desktopSetlistDetailPanel = selectedSetlist && isSetlistMode && setlistPanelView === 'detail' ? (
     <>
       <div className="setlist-browser-header" data-setlist-detail-header>
-        <button type="button" className="pm-back" aria-label={copy.backToSetlists} onClick={()=>{setIsSetlistActionsMenuOpen(false);setSetlistSongSearchQuery('');setSetlistPanelView('list');}}><ChevronLeft size={17}/>{selectedProject?.name ?? selectedJoinedProject?.name ?? (language==='zh'?'歌單':'Setlists')}</button>
+        <button type="button" className="pm-back" onClick={()=>{setIsSetlistActionsMenuOpen(false);setSetlistSongSearchQuery('');setSetlistPanelView('list');}}><ChevronLeft size={17}/>{backToList}</button>
         <div className="setlist-browser-title">
           {isJoinedSetlist || !canEditSelectedSetlist ? <h2 tabIndex={-1}>{selectedSetlist.name || copy.untitledSetlist}</h2> : <input aria-label={language==='zh'?'歌單名稱':'Setlist name'} className="setlist-title-input" value={selectedSetlist.name}
             onFocus={()=>{historyRenameGroup.current=crypto.randomUUID();}} onBlur={()=>{historyRenameGroup.current=undefined;}}
@@ -12988,10 +13013,13 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
           {isSetlistSongSortMode ? <button type="button" className="pm-text-button" onClick={()=>{finishSetlistSongPointerDrag();setIsSetlistSongSortMode(false);}}><Check size={15}/>{language==='zh'?'完成排序':'Done'}</button> : !setlistSongSelectionActive && (isJoinedSetlist || canEditSelectedSetlist || canShareSelectedSetlist || canReorderSelectedSetlist) && <ManagementActions label={language==='zh'?'歌單操作':'Setlist actions'} actions={[
             ...(canReorderSelectedSetlist ? [{label:language==='zh'?'調整歌曲順序':'Reorder songs',icon:<ListMusic size={16}/>,run:()=>setIsSetlistSongSortMode(true)}] : []),
             ...(canShareSelectedSetlist ? [{label:copy.shareCurrentSetlist,icon:<Share2 size={16}/>,run:()=>{void handleCreateShareLink('setlist');},disabled:isExportingPdf||isRevokingSetlistShare}] : []),
+            ...(canManageJoinedList ? [
+              { label: language === 'zh' ? '重新命名歌單' : 'Rename setlist', icon: <Edit3 size={16}/>, run: () => void editScopedSetlistHeader('rename') },
+              { label: copy.delete, icon: <Trash2 size={16}/>, run: () => void editScopedSetlistHeader('delete'), danger: true },
+            ] : []),
             ...(!isJoinedSetlist && canEditSelectedSetlist ? [
               {label:copy.moveSetlistToProject,icon:<Folder size={16}/>,run:()=>setProjectPicker({mode:'move',setlistIds:[selectedSetlist.id]})},
               {label:copy.copySetlistToProject,icon:<Copy size={16}/>,run:()=>setProjectPicker({mode:'copy',setlistIds:[selectedSetlist.id]})},
-              ...(canManageSelectedSetlistAssignments ? [{label:language==='zh'?'指派歌單協作者':'Assign collaborators',icon:<Users size={16}/>,run:()=>handleOpenSetlistAssignments(selectedSetlist.id)}] : []),
               {label:selectedSetlist.archived?copy.unarchiveSetlist:copy.archiveSetlist,icon:<Archive size={16}/>,run:()=>handleSetSetlistArchived(selectedSetlist.id,!selectedSetlist.archived)},
               {label:copy.delete,icon:<Trash2 size={16}/>,run:()=>handleDeleteSetlist(selectedSetlist.id),danger:true}
             ] : []),
@@ -13043,14 +13071,13 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                   setSetlistSongSelection({ key: setlistSongSelectionKey, ids: new Set() });
                 }}>{language === 'zh' ? '多選移除' : 'Select to remove'}</button>
             )}
-            {canEditSelectedSetlist && !isSetlistSongSortMode && <button ref={setlistAddSongsTrigger} type="button" className="pm-new-button" aria-label={copy.addToSetlist}
+            {canChangeSetlistEntries && !isSetlistSongSortMode && <button ref={setlistAddSongsTrigger} type="button" className="pm-new-button" aria-label={copy.addToSetlist}
               onClick={() => { setSetlistAddSongSelection([]); setSetlistPanelView('addSongs'); }}><Plus size={16}/>{language === 'zh' ? '加入歌曲' : 'Add songs'}</button>}
           </div>
         </div>}
         {!isPhoneViewport && <button type="button" className="drummer-entry" data-drummer-trigger onClick={openDrummerMode} disabled={!setlistPreviewSongs.length}>
           <Drum size={18}/><span>{language === 'zh' ? '鼓手模式' : 'Drummer mode'}</span><ChevronRight size={16}/>
         </button>}
-        {isTeamWorkspace && activeLibraryRole==='setlist_manager' && <p className="pm-header-note">{language==='zh'?'譜面由歌曲管理員或總管理員維護。':'Song managers and administrators maintain scores.'}</p>}
       </div>
 
       <div data-setlist-detail-scroll className="setlist-detail-scroll">
@@ -13132,7 +13159,11 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                         <GripVertical size={12} className="setlist-song-number-grip" aria-hidden="true" />
                       </button>
                     ) : <span className="setlist-song-static-number"><span className="setlist-song-number">{index + 1}</span></span>}
-                    {!isSetlistSongSortMode && (canEditSelectedSetlist || (canReorderSelectedSetlist && setlistSongsWithSource.length > 1)) && <SetlistSongActions label={language === 'zh' ? `歌曲操作：${displaySong.title}` : `Song actions: ${displaySong.title}`} removeLabel={copy.removeFromSetlist} onRemove={canEditSelectedSetlist ? () => handleRemoveSetlistSongs([item.id]) : undefined}
+                    {!isSetlistSongSortMode && (canChangeSetlistEntries || (canReorderSelectedSetlist && setlistSongsWithSource.length > 1)) && <SetlistSongActions label={language === 'zh' ? `歌曲操作：${displaySong.title}` : `Song actions: ${displaySong.title}`} removeLabel={copy.removeFromSetlist} onRemove={canChangeSetlistEntries ? () => handleRemoveSetlistSongs([item.id]) : undefined}
+                      onPerformanceDetails={scopedContent && canChangeSetlistEntries ? () => {
+                        if (performanceRows) setEditingPerformance({ key: scopedListKey, entry: item.id });
+                        else { setScopedReadRevision(value => value + 1); toast.info(language === 'zh' ? '正在讀取演出備註，請稍後再開啟。' : 'Loading performance details. Please try again.'); }
+                      } : undefined}
                       onMoveUp={canReorderSelectedSetlist && index > 0 ? () => { const prev = setlistSongsWithSource[index - 1]; if (prev) moveSetlistSong(item.id, prev.item.id); } : undefined}
                       onMoveDown={canReorderSelectedSetlist && index < setlistSongsWithSource.length - 1 ? () => { const next = setlistSongsWithSource[index + 1]; if (next) moveSetlistSong(item.id, next.item.id); } : undefined}
                       language={language}
@@ -13147,10 +13178,20 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                         {sourceSong.archivedAt || item.sourceArchivedAt ? <span className="setlist-song-archived">{language === 'zh' ? '已封存' : 'Archived'}</span> : null}
                       </span>
                       {songInfoSummary ? <span className="setlist-song-summary">{songInfoSummary}</span> : null}
+                      {performanceRows?.[item.id]?.notes && <span className="setlist-song-summary whitespace-pre-wrap break-words">{performanceRows[item.id].notes}</span>}
                       {sourceStatusLabel && <span className="setlist-song-source-status" data-source-status={sourceStatus}>
                         <ArrowLeftRight size={13} aria-hidden="true" />{sourceStatusLabel}
                       </span>}
                     </button>
+                    {canChangeSetlistEntries && editingPerformance?.key === scopedListKey && editingPerformance.entry === item.id && performanceRows && <SetlistPerformanceForm
+                      initial={performanceRows[item.id] ?? defaultPerformance} sourceVersion={getSongVersionText(displaySong)} language={language}
+                      onClose={() => { setEditingPerformance(null); document.querySelector<HTMLButtonElement>(`[data-setlist-song-id="${CSS.escape(item.id)}"] [aria-haspopup="menu"]`)?.focus(); }}
+                      onSave={async (draft, expected) => {
+                        const saved = await changeScopedSetlist('performance', selectedSetlist.id, selectedSetlistJoinedProject?.id ?? selectedSetlist.projectId ?? null, { entryId: item.id, ...draft }, expected);
+                        if (saved) setAnnotations(prev => prev?.key === scopedListKey ? { ...prev, rows: { ...prev.rows, [item.id]: draft } } : prev);
+                        return saved;
+                      }}/>}
+
                   </div>
                   {isSetlistSongSortMode && canReorderSelectedSetlist ? (
                     <div className="setlist-song-sort-actions">
@@ -13273,7 +13314,9 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         <div className="divide-y divide-gray-200">
           {filteredSongsForSetlist.length === 0 ? (
             <div className="m-3 rounded-xl border border-dashed border-gray-200 bg-gray-50 px-4 py-5 text-center text-sm text-gray-500">
-              {searchEmptyMessage(setlistSongSearchQuery)}
+              {canArrangeJoinedSetlist && catalogue?.key !== scopedListKey ? (language === 'zh' ? '正在載入歌曲庫…' : 'Loading songs…')
+                : canArrangeJoinedSetlist && catalogue?.failed ? <button type="button" className="pm-text-button" onClick={() => setScopedReadRevision(value => value + 1)}>{language === 'zh' ? '重新載入歌曲庫' : 'Reload songs'}</button>
+                : searchEmptyMessage(setlistSongSearchQuery)}
             </div>
           ) : (
             filteredSongsForSetlist.map((librarySong) => {
@@ -13358,7 +13401,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       <div className="setlist-add-actions shrink-0 border-t border-gray-200 bg-white px-4 py-3">
         <button
           type="button"
-          disabled={setlistAddSongSelection.length === 0}
+          disabled={setlistAddSongSelection.length === 0 || isScopedContentSaving}
           onClick={() => handleAddSongsToSetlist(setlistAddSongSelection)}
           className="ui-press flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-3 py-2.5 text-sm font-bold text-white shadow-sm transition-colors hover:bg-indigo-500 disabled:cursor-not-allowed disabled:bg-gray-300 disabled:text-gray-500 disabled:shadow-none"
         >
@@ -13734,7 +13777,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                   className={`ui-press w-11 h-11 rounded-2xl flex items-center justify-center transition-colors ${
                     isSetlistMode ? 'bg-indigo-600 text-white shadow-sm' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
                   }`}
-                  title={copy.setlists}
+                  title={projectDirectoryLabel}
                 >
                   <ListMusic size={18} />
                 </button>
@@ -13856,7 +13899,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
           >
             {isPhoneViewport && !(isSetlistMode && setlistPanelView === 'addSongs') && (
               <MobileSidebarNavigation
-                logoSrc={logoSrc} songsLabel={copy.songs} setlistsLabel={copy.setlists}
+                logoSrc={logoSrc} songsLabel={copy.songs} setlistsLabel={projectDirectoryLabel}
                 aboutLabel={copy.about} helpLabel={copy.help} doneLabel={copy.done}
                 moreLabel={language === 'zh' ? '更多導覽選項' : 'More navigation options'}
                 active={isSheetView ? (isSetlistMode ? 'setlists' : 'songs') : null}
@@ -16599,17 +16642,6 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         importSongs={handleRunTeamSongImport}
       />
 
-      <SetlistAssignmentDialog
-        open={Boolean(setlistAssignmentTargetId)}
-        language={language}
-        setlistName={setlists.find((item) => item.id === setlistAssignmentTargetId)?.name || copy.untitledSetlist}
-        snapshot={setlistAssignmentSnapshot}
-        loading={isLoadingSetlistAssignments}
-        updatingUserId={updatingSetlistAssignmentUserId}
-        onClose={closeSetlistEditorAssignments}
-        onRefresh={() => { void loadSetlistEditorAssignments(); }}
-        onToggle={(userId, enabled) => { void handleToggleSetlistAssignment(userId, enabled); }}
-      />
 
       {liveDrummerSession && <DrummerMode key={liveDrummerSession.instanceId ?? liveDrummerSession.id ?? liveDrummerSession.name} {...liveDrummerSession}
         userId={authenticatedUser?.id} language={language} onClose={closeDrummerMode}

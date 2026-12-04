@@ -28,7 +28,7 @@ insert into public.libraries(id,name,kind,owner_user_id) values
 insert into public.library_members(library_id,user_id,role) values
   ('roster-lib',pg_temp.account(1),'owner'),('roster-lib',pg_temp.account(4),'viewer'),
   ('roster-lib',pg_temp.account(6),'editor'),('roster-lib',pg_temp.account(7),'admin'),
-  ('roster-lib',pg_temp.account(8),'admin'),('other-lib',pg_temp.account(9),'owner'),
+  ('roster-lib',pg_temp.account(8),'viewer'),('other-lib',pg_temp.account(9),'owner'),
   ('other-lib',pg_temp.account(10),'admin'),('personal-lib',pg_temp.account(1),'owner') on conflict do nothing;
 insert into public.projects(id,library_id,name,created_by,updated_by) values
   ('P','roster-lib','Project',pg_temp.account(1),pg_temp.account(1)),
@@ -48,6 +48,8 @@ insert into public.user_setlist_memberships(setlist_id,user_id,role) values
   ('A',pg_temp.account(3),'viewer'),('A',pg_temp.account(4),'manager'),('A',pg_temp.account(5),null),
   ('B',pg_temp.account(4),'viewer'),('C',pg_temp.account(6),'manager'),('D',pg_temp.account(6),'manager'),
   ('A',pg_temp.account(8),'viewer'),('E',pg_temp.account(8),'viewer');
+-- User 8 accepted invitations before becoming a team administrator.
+update public.library_members set role='admin' where library_id='roster-lib' and user_id=pg_temp.account(8);
 insert into public.share_links(resource_type,resource_id,token,created_by) values
   ('setlist','A','test-setlist-invite',pg_temp.account(1)),('project','P','test-project-invite',pg_temp.account(1));
 
@@ -156,9 +158,9 @@ insert into public.projects(id,library_id,name,created_by,updated_by) values
 insert into public.user_project_memberships(project_id,user_id,role) values ('editor-P',pg_temp.account(2),'viewer');
 set local role authenticated;
 select set_config('request.jwt.claim.sub',pg_temp.account(6)::text,true);
-select pg_temp.check_roster(public.can_write_project('editor-P')
-  and public.get_share_member_roster('project','editor-P') @> '{"canManageMembers":true,"canAppointProjectManagers":false}',
-  'a project creator can manage ordinary sharing without appointment authority');
+select pg_temp.check_roster(not public.can_write_project('editor-P'),
+  'creating a project does not grant a song library manager project management');
+select pg_temp.expect_denied($q$select public.get_share_member_roster('project','editor-P')$q$);
 select pg_temp.expect_denied($q$select public.set_project_member_role('editor-P',pg_temp.account(2),'manager')$q$);
 select pg_temp.expect_denied($q$select public.appoint_project_manager('editor-P',pg_temp.account(2))$q$);
 

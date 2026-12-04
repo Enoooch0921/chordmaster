@@ -116,9 +116,8 @@ select pg_temp.check_ok(public.mcp_get_proposal(pg_temp.case_id('fresh-guest'))#
   'guest receipt does not expose unrelated library identity');
 select pg_temp.sign_in('81000000-0000-4000-8000-000000000002','guest-ai');
 insert into cases values ('revoked-role',pg_temp.propose('edit_setlist','{"setlist_id":"service","operations":[{"op":"set_key","entry_id":"first","key":"G"}]}'),null);
-reset role;
-update public.user_setlist_memberships set role='viewer' where user_id='81000000-0000-4000-8000-000000000002';
-set local role authenticated;
+select pg_temp.sign_in('81000000-0000-4000-8000-000000000001','owner-web');
+select public.revoke_scoped_manager('setlist','service','81000000-0000-4000-8000-000000000002');
 select pg_temp.sign_in('81000000-0000-4000-8000-000000000002','guest-web');
 select pg_temp.denied($q$select public.mcp_confirm(pg_temp.case_id('revoked-role'))$q$,'Proposal unavailable');
 select pg_temp.sign_in('81000000-0000-4000-8000-000000000001','owner-ai');

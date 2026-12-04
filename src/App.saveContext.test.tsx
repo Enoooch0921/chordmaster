@@ -211,7 +211,7 @@ it.each(['viewer', 'removed', 'admin'] as const)(
   }
 );
 
-it('preserves a dirty assigned setlist when the assignment disappears on reconnect', async () => {
+it('preserves a team administrator’s offline list draft after demotion to song library manager', async () => {
   const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
   const originalDatabase = window.indexedDB;
   vi.stubGlobal('indexedDB', new IDBFactory());
@@ -222,7 +222,7 @@ it('preserves a dirty assigned setlist when the assignment disappears on reconne
       createdBy: 'another-member', assignedToCurrentUser: true,
       songs: [{ id: 'entry', setlistId: 'meeting', songId: source.id, songData: source, order: 0, sectionOrder: ['verse'] }]
     }];
-    state.list.mockResolvedValue([personal, { ...team, role: 'editor', ownerUserId: 'another-member' }]);
+    state.list.mockResolvedValue([personal, { ...team, role: 'admin', ownerUserId: 'another-member' }]);
     saveNavigationLocation(getNavigationStorageKey('user', 'team'), {
       version: 1, workspaceMode: 'setlists', filter: { kind: 'all' }, parentFilter: { kind: 'all' },
       view: 'detail', setlistId: 'meeting', songId: 'entry'
@@ -234,9 +234,7 @@ it('preserves a dirty assigned setlist when the assignment disappears on reconne
       window.dispatchEvent(new Event('offline'));
     });
     fireEvent.change(name, { target: { value: '仍在本機的草稿' } });
-    state.load.mockResolvedValue({
-      ...remoteWorkspace, setlists: remoteWorkspace.setlists.map(list => ({ ...list, assignedToCurrentUser: false }))
-    });
+    state.list.mockResolvedValue([personal, { ...team, role: 'editor', ownerUserId: 'another-member' }]);
     act(() => {
       online.mockReturnValue(true);
       window.dispatchEvent(new Event('online'));

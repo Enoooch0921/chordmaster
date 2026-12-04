@@ -10,3 +10,7 @@ export function canManageShareMembers(status: ProjectShareStatus | null, allowLe
   if (!status) return false;
   return status.canManageMembers ?? (allowLegacyManagement && status.participants.every(member => !member.sources));
 }
+
+export function managerAppointmentAccess(status: ProjectShareStatus | null, kind: 'project' | 'setlist') {
+  return kind === 'project' ? status?.canAppointProjectManagers : status?.canAppointSetlistManagers;
+}

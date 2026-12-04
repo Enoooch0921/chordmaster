@@ -52,7 +52,7 @@ describe('TeamManagementDialog', () => {
     const user = userEvent.setup();
     render(<TeamManagementDialog {...props} />);
     const filter = screen.getByRole('combobox', { name: '權限篩選' });
-    expect(within(filter).getByRole('option', { name: '僅可檢視 (1)' })).toBeInTheDocument();
+    expect(within(filter).getByRole('option', { name: '一般成員 (1)' })).toBeInTheDocument();
     await user.selectOptions(filter, 'viewer');
     expect(screen.getByText('Joseph')).toBeInTheDocument();
     expect(screen.queryByText('Enoch')).not.toBeInTheDocument();
@@ -93,8 +93,9 @@ describe('TeamManagementDialog', () => {
     const role = screen.getByRole('combobox', { name: '調整 Joseph 的權限' });
     expect(within(role).getByRole('option', { name: '總管理員' })).toBeInTheDocument();
     expect(within(role).queryByRole('option', { name: '團隊擁有者' })).not.toBeInTheDocument();
-    await user.selectOptions(role, 'setlist_manager');
-    expect(props.onUpdateRole).toHaveBeenCalledWith('member', 'setlist_manager');
+    expect(within(role).queryByRole('option', { name: '歌單管理員' })).not.toBeInTheDocument();
+    await user.selectOptions(role, 'editor');
+    expect(props.onUpdateRole).toHaveBeenCalledWith('member', 'editor');
     await user.selectOptions(role, 'admin');
     expect(props.onUpdateRole).toHaveBeenLastCalledWith('member', 'admin');
   });
@@ -155,7 +156,7 @@ describe('TeamManagementDialog', () => {
     const props = makeProps();
     const user = userEvent.setup();
     const snapshot = { ...props.snapshot!, members: props.snapshot!.members.map((member) => member.userId === 'member' ? {
-      ...member, role: 'setlist_manager' as const,
+      ...member, role: 'viewer' as const,
       scope: {
         projects: [{ id: 'project', name: '青年敬拜', archived: false }],
         setlists: [{ id: 'list', name: '週五歌單', projectId: 'project', archived: false, access: 'assigned' as const }],
@@ -166,16 +167,22 @@ describe('TeamManagementDialog', () => {
     expect(within(row).getByText(/1 個專案 · 1 份歌單/)).toBeInTheDocument();
     expect(within(row).getByRole('combobox', { name: '調整 Joseph 的權限' })).toBeEnabled();
     await user.click(within(row).getByText(/1 個專案 · 1 份歌單/));
+    expect(within(row).getByText('專案管理員 · 歌單管理員')).toBeVisible();
+    const filter = screen.getByRole('combobox', { name: '權限篩選' });
+    expect(within(filter).getByRole('option', { name: '歌單管理員 (1)' })).toBeInTheDocument();
+    expect(within(filter).getByRole('option', { name: '一般成員 (0)' })).toBeInTheDocument();
+    await user.selectOptions(filter, 'project_manager');
     expect(within(row).getByText('青年敬拜')).toBeVisible();
+    await user.selectOptions(filter, 'all');
     expect(within(row).getByText('週五歌單')).toBeVisible();
-    expect(within(row).getByText('被指派')).toBeVisible();
+    expect(within(row).getByText('歌單管理員')).toBeVisible();
     expect(props.onUpdateRole).not.toHaveBeenCalled();
     await user.selectOptions(within(row).getByRole('combobox', { name: '調整 Joseph 的權限' }), 'editor');
     expect(props.onUpdateRole).toHaveBeenCalledExactlyOnceWith('member', 'editor');
 
     rerender(<TeamManagementDialog {...props} snapshot={{ ...snapshot, members: snapshot.members.map((member) => member.userId === 'member' ? { ...member, role: 'editor' as const, scope: undefined } : member) }} />);
     expect(within(row).queryByText(/1 個專案 · 1 份歌單/)).not.toBeInTheDocument();
-    expect(within(row).getByText(/全部歌曲 · 自建專案 · 自建或指派歌單/)).toBeInTheDocument();
+    expect(within(row).getByText(/全部歌曲 · 依個別任命/)).toBeInTheDocument();
   });
 
   it('switches to pending invitations and copies or revokes the selected invitation', async () => {

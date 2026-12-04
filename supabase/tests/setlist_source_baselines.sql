@@ -25,7 +25,7 @@ insert into public.library_members(library_id,user_id,role) values
  ('admin-test-team','10000000-0000-0000-0000-000000000001','owner'),
  ('admin-test-team','10000000-0000-0000-0000-000000000002','editor'),
  ('admin-test-team','10000000-0000-0000-0000-000000000003','admin'),
- ('admin-test-team','10000000-0000-0000-0000-000000000004','setlist_manager'),
+ ('admin-test-team','10000000-0000-0000-0000-000000000004','viewer'),
  ('admin-test-team','10000000-0000-0000-0000-000000000005','viewer'),
  ('admin-test-team','10000000-0000-0000-0000-000000000006','editor'),
  ('admin-test-other','10000000-0000-0000-0000-000000000007','owner');

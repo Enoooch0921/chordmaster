@@ -2,13 +2,14 @@ import { AnimatedPopover } from './ui/InteractionMotion';
 import SlidingSelection from './ui/SlidingSelection';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowDown, ArrowUp, MoreHorizontal, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, MoreHorizontal, NotebookPen, Trash2 } from 'lucide-react';
 import { useAnchoredPortalPanel } from './useAnchoredPortalPanel';
 import type { AppLanguage } from '../types';
 
 interface SetlistSongActionsProps {
   label: string;
   removeLabel: string;
+  onPerformanceDetails?: () => void;
   onRemove?: () => void;
   onMoveUp?: () => void;
   onMoveDown?: () => void;
@@ -17,7 +18,7 @@ interface SetlistSongActionsProps {
   onBarRowCountChange?: (count: 1 | 2 | 3) => void;
 }
 
-export default function SetlistSongActions({ label, removeLabel, onRemove, onMoveUp, onMoveDown, language = 'zh', barRowCount = 2, onBarRowCountChange }: SetlistSongActionsProps) {
+export default function SetlistSongActions({ label, removeLabel, onPerformanceDetails, onRemove, onMoveUp, onMoveDown, language = 'zh', barRowCount = 2, onBarRowCountChange }: SetlistSongActionsProps) {
   const [open, setOpen] = useState(false);
   const [hasOpened, setHasOpened] = useState(false);
   if (open && !hasOpened) setHasOpened(true);
@@ -76,6 +77,9 @@ export default function SetlistSongActions({ label, removeLabel, onRemove, onMov
           </button>)}
         </div>
       </div>}
+      {onPerformanceDetails && <button type="button" role="menuitem" onClick={() => { close(true); onPerformanceDetails(); }} className="ui-press flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-left text-sm font-semibold text-gray-700 transition-colors hover:bg-gray-50">
+        <NotebookPen size={16} aria-hidden="true" />{language === 'zh' ? '本場版本與備註' : 'Performance details'}
+      </button>}
       {(onMoveUp || onMoveDown) && <>
         {onBarRowCountChange && <div role="separator" className="my-1 border-t border-gray-100 dark:border-[color:var(--color-border)]" />}
         {onMoveUp && <button type="button" role="menuitem" onClick={() => runMove(onMoveUp)} className="ui-press flex min-h-11 w-full items-center gap-2 rounded-lg px-3 text-left text-sm font-semibold text-gray-700 transition-colors hover:bg-gray-50">

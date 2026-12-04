@@ -13,7 +13,7 @@ vi.mock('./lib/repository', () => ({ createCloudRepository: () => ({ listLibrari
 vi.mock('./hooks/useLibraryWorkspaceRefresh', () => ({ useLibraryWorkspaceRefresh: state.refresh }));
 vi.mock('./hooks/useJoinedWorkspaceRefresh', () => ({ useJoinedWorkspaceRefresh: () => false }));
 vi.mock('./hooks/useSongEditingPresence', () => ({ useSongEditingPresence: () => ({ editors: state.editors, failed: state.presenceFailed }) }));
-vi.mock('./hooks/useTeamWorkspaceDraft', () => ({ useTeamWorkspaceDraft: () => ({ ready: true, pending: null, error: null, dismiss: vi.fn(), restored: vi.fn(), backupForCloudSave: vi.fn(async () => null) }) }));
+vi.mock('./hooks/useTeamWorkspaceDraft', () => ({ useTeamWorkspaceDraft: () => ({ ready: true, pending: null, error: null, dismiss: vi.fn(), review: vi.fn(), restored: vi.fn(), backupForCloudSave: vi.fn(async () => null) }) }));
 beforeAll(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   window.matchMedia = vi.fn().mockImplementation(() => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
@@ -67,7 +67,7 @@ it.each(['owner', 'viewer'] as const)('removes empty team-setlist chrome and per
   expect(screen.queryByRole('combobox', { name: '起始小節' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: /同步狀態: .*歌曲庫自動同步/ }));
   expect(screen.getByText(/歌曲庫自動同步/)).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: '歌單' }));
+  fireEvent.click(screen.getByRole('button', { name: '專案與歌單' }));
   expect(document.querySelector('[data-main-panel]')?.firstElementChild).toBe(document.querySelector('[data-topbar]'));
   expect(localStorage.getItem('chordmaster.personal-setlist-display-modes.v1:user:review-user')).toContain('nashville-number-system');
 }, 15000);
@@ -174,7 +174,7 @@ it('hides notation-only source updates, then shows a real remote chord change wi
  expect(document.querySelector('[data-setlist-preview-song-id="entry"]')).toBe(preview);
 },15000);
 
-it.each(['created', 'assigned', 'unassigned'])('team setlist manager can select existing songs only for an authorized list (%s)', async access => {
+it.each(['created', 'assigned', 'unassigned'])('never uses the legacy team role or creator identity to authorize list editing (%s)', async access => {
   state.role = 'setlist_manager';
   fixture.setlists[0].createdBy = access === 'created' ? 'review-user' : 'owner';
   fixture.setlists[0].assignedToCurrentUser = access === 'assigned';
@@ -184,22 +184,8 @@ it.each(['created', 'assigned', 'unassigned'])('team setlist manager can select 
     filter: { kind: 'all' }, parentFilter: { kind: 'all' }, view: 'detail', setlistId: 'set', songId: 'entry' });
   render(<MemoryRouter><ToastProvider><App /></ToastProvider></MemoryRouter>);
   await waitFor(() => expect(document.querySelector('[data-setlist-song-id="entry"]')).toBeInTheDocument());
-  if (access === 'unassigned') {
-    expect(screen.queryByRole('button', { name: '加入歌曲' })).not.toBeInTheDocument();
-    return;
-  }
-  fireEvent.click(await screen.findByRole('button', { name: '加入歌曲' }));
-  const search = await screen.findByPlaceholderText('搜尋要加入的歌曲');
-  fireEvent.change(search, { target: { value: '平安' } });
-  fireEvent.click(await screen.findByRole('button', { name: /平安的歌/ }));
-  fireEvent.click(await screen.findByRole('button', { name: '加入 1 首' }));
-  await waitFor(() => expect(state.saveSetlist).toHaveBeenCalled(), { timeout: 5000 });
-  const [saved, original, options] = state.saveSetlist.mock.lastCall!;
-  expect(saved.id).toBe('set');
-  expect(saved.songs.map((item: { songId: string }) => item.songId)).toEqual(['song', 'other-song']);
-  expect(saved.songs[1]).not.toHaveProperty('songData');
-  expect(original.songs).toHaveLength(1);
-  expect(options.teamRole).toBe('setlist_manager');
+  expect(screen.queryByRole('button', { name: '加入歌曲' })).not.toBeInTheDocument();
+  expect(state.saveSetlist).not.toHaveBeenCalled();
   expect(state.saveSong).not.toHaveBeenCalled();
   expect(state.deleteSong).not.toHaveBeenCalled();
 }, 15000);
@@ -217,14 +203,13 @@ it('team setlist manager browses source songs without source creation, row manag
   expect(state.deleteSong).not.toHaveBeenCalled();
 }, 15000);
 
-it('recognizes the canonical selection after the manager loses the cloud acknowledgement', async () => {
-  state.role = 'setlist_manager';
+it('recognizes the saved selection after a team administrator loses the cloud acknowledgement', async () => {
+  state.role = 'admin';
   fixture.setlists[0].createdBy = 'review-user';
   saveNavigationLocation(getNavigationStorageKey('review-user', 'team'), { version: 1, workspaceMode: 'setlists',
     filter: { kind: 'all' }, parentFilter: { kind: 'all' }, view: 'detail', setlistId: 'set', songId: 'entry' });
-  const source = fixture.songs[0];
   state.saveSetlist.mockImplementationOnce(async (saved: WorkspaceSnapshot['setlists'][number]) => {
-    fixture = { ...fixture, setlists: [{ ...saved, songs: saved.songs.map(entry => ({ ...entry, songData: source })) }] };
+    fixture = { ...fixture, setlists: [structuredClone(saved)] };
     throw new TypeError('Failed to fetch');
   });
   render(<MemoryRouter><ToastProvider><App /></ToastProvider></MemoryRouter>);

@@ -518,12 +518,13 @@ it('changes bar height from another song’s menu, preserving the source and oth
   expect(liveWorkspace().songs).toEqual(originalSongs);
 });
 
-it('does not expose score height editing to setlist managers without score permission', async () => {
+it('keeps arrangement and score editing unavailable when a legacy creator has no appointment', async () => {
   state.cloud = true; state.role = 'setlist_manager';
   fixture.setlists[0].createdBy = 'controls-user';
   await mount();
-  fireEvent.click(within(row('entry-first')).getByRole('button', { name: '歌曲操作：第一首歌曲' }));
-  expect(await screen.findByRole('menuitem', { name: '移出歌單' })).toBeEnabled();
+  const actions = within(row('entry-first')).queryByRole('button', { name: '歌曲操作：第一首歌曲' });
+  if (actions) fireEvent.click(actions);
+  expect(screen.queryByRole('menuitem', { name: '移出歌單' })).toBeNull();
   expect(screen.queryByRole('menuitemradio')).toBeNull();
 });
 

@@ -402,13 +402,14 @@ export interface ShareParticipant {
   teamRole?: LibraryRole;
 }
 
-export interface ProjectManagerCandidate {
+export interface ScopedManagerCandidate {
   userId: string;
   name: string;
 }
 
 export interface SetlistShareStatus {
   canAppointProjectManagers?: boolean;
+  canAppointSetlistManagers?: boolean;
   canManageMembers?: boolean;
   activeToken: string | null;
   activeCreatedAt: string | null;
@@ -462,7 +463,7 @@ export interface TeamManagementScope {
     name: string;
     projectId: string | null;
     archived: boolean;
-    access: 'created' | 'assigned' | 'administrator';
+    access: 'created' | 'assigned' | 'project' | 'administrator';
   }>;
 }
 

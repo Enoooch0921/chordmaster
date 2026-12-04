@@ -59,22 +59,28 @@ const scopeSource = {
 };
 const scopeProps = { language: 'zh' as const, activeId: 'team', disabled: false, canManage: false, createOpen: false, onSelect: vi.fn(), onManage: vi.fn(), onCreate: vi.fn() };
 
-it('lets a setlist manager disclose only their own projects and owned or assigned setlists', async () => {
+it('loads a regular member’s explicit appointments only when scope is opened', async () => {
   const user = userEvent.setup();
-  render(<WorkspaceOptions {...scopeProps} libraries={scopeLibraries('setlist_manager')} activeScope={scopeSource} />);
+  const loadMyScope = vi.fn().mockResolvedValue({
+    projects: [{id: 'p', name: '我的主日專案', archived: false}],
+    setlists: [{id: 's', name: '我的歌單', projectId: 'p', archived: false, access: 'project'},
+      {id: 't', name: '交給我的歌單', projectId: null, archived: true, access: 'assigned'}],
+  });
+  render(<WorkspaceOptions {...scopeProps} libraries={scopeLibraries('viewer')} activeScope={scopeSource} loadMyScope={loadMyScope} />);
+  expect(loadMyScope).not.toHaveBeenCalled();
   const disclosure = screen.getByText('我的管理範圍').closest('details')!;
   expect(disclosure).not.toHaveAttribute('open');
   await user.click(screen.getByText('我的管理範圍'));
   expect(disclosure).toHaveAttribute('open');
-  expect(within(disclosure).getByText('自己建立的專案 · 1')).toBeVisible();
+  expect(await within(disclosure).findByText('可管理的專案 · 1')).toBeVisible();
   expect(within(disclosure).getByText('可管理的歌單 · 2')).toBeVisible();
   expect(within(disclosure).getByText('我的主日專案')).toBeVisible();
   expect(within(disclosure).getByText('我的歌單')).toBeVisible();
   expect(within(disclosure).getByText('交給我的歌單')).toBeVisible();
-  expect(within(disclosure).getByText('被指派 · 已封存')).toBeVisible();
+  expect(within(disclosure).getByText('歌單管理員 · 已封存')).toBeVisible();
   expect(within(disclosure).queryByText('其他同工專案')).not.toBeInTheDocument();
   expect(within(disclosure).queryByText('其他同工歌單')).not.toBeInTheDocument();
-  expect(within(disclosure).getByText(/不能修改歌詞、和弦或段落/)).toBeVisible();
+  expect(within(disclosure).getByText('專案繼承')).toBeVisible();
 });
 
 it('shows administrators all scopes and viewers their personal capo boundary', () => {
@@ -83,7 +89,7 @@ it('shows administrators all scopes and viewers their personal capo boundary', (
   expect(screen.getByText('全部歌單 · 3')).toBeInTheDocument();
   expect(screen.getByText('其他同工專案')).toBeInTheDocument();
   rerender(<WorkspaceOptions {...scopeProps} libraries={scopeLibraries('viewer')} activeScope={scopeSource} />);
-  expect(screen.getByText('不能修改共用內容；Capo 只影響自己的畫面。')).toBeInTheDocument();
+  expect(screen.getByText(/並設定個人 Capo/)).toBeInTheDocument();
   expect(screen.queryByText('我的歌單')).not.toBeInTheDocument();
   expect(screen.queryByText(/歌單 · 0/)).not.toBeInTheDocument();
 });
@@ -91,7 +97,7 @@ it('shows administrators all scopes and viewers their personal capo boundary', (
 it('uses a generic boundary when scope has not loaded and hides team scope in personal workspaces', () => {
   const { rerender } = render(<WorkspaceOptions {...scopeProps} libraries={scopeLibraries('editor')} />);
   expect(screen.getByText('我的管理範圍')).toBeInTheDocument();
-  expect(screen.getByText(/可管理團隊歌曲、建立歌單與專案/)).toBeInTheDocument();
+  expect(screen.getByText(/可新增、編輯及刪除曲庫歌曲/)).toBeInTheDocument();
   expect(screen.queryByText(/專案 · 0/)).not.toBeInTheDocument();
   rerender(<WorkspaceOptions {...scopeProps} libraries={[{ ...scopeLibraries('owner')[0], kind: 'personal' }]} activeScope={scopeSource} />);
   expect(screen.queryByText('我的管理範圍')).not.toBeInTheDocument();

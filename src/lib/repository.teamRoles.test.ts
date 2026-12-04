@@ -33,20 +33,29 @@ describe('team administrator role normalization', () => {
     expect(await makeRepository().getPendingTeamInvites()).toEqual([expect.objectContaining({ role: 'admin' })]);
   });
 
-  it('preserves validated member scopes without treating older or invalid scope payloads as empty', async () => {
+  it('preserves independent appointments for viewer and catalogue roles, leaving missing or invalid scopes unknown', async () => {
     const scope = {
       projects: [{ id: 'p', name: 'Sunday', archived: false }],
-      setlists: [{ id: 's', name: 'Worship', projectId: 'p', archived: true, access: 'assigned' }],
+      setlists: [
+        { id: 's', name: 'Worship', projectId: 'p', archived: true, access: 'project' },
+        { id: 'direct', name: 'Midweek', projectId: null, archived: false, access: 'assigned' },
+      ],
     };
     mocks.rpc.mockResolvedValue({ error: null, data: { members: [
       { userId: 'manager', role: 'setlist_manager', scope },
       { userId: 'legacy', role: 'editor' },
       { userId: 'invalid', role: 'editor', scope: { projects: [], setlists: [null] } },
       { userId: 'viewer', role: 'viewer', scope },
+      { userId: 'catalogue', role: 'editor', scope },
     ] } });
     const result = await makeRepository().getTeamManagement('team');
-    expect(result.members[0].scope).toEqual(scope);
-    expect(result.members.slice(1).map((member) => member.scope)).toEqual([undefined, undefined, undefined]);
+    expect(result.members.map(({ userId, role, scope: appointments }) => [userId, role, appointments])).toEqual([
+      ['manager', 'setlist_manager', scope],
+      ['legacy', 'editor', undefined],
+      ['invalid', 'editor', undefined],
+      ['viewer', 'viewer', scope],
+      ['catalogue', 'editor', scope],
+    ]);
   });
 });
 

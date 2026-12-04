@@ -94,6 +94,17 @@ const localizedMeta: Record<AppLanguage, {
     changelogEntries: [
       {
         version: APP_VERSION,
+        date: '2026-12-05',
+        title: 'Project, setlist and song library roles',
+        bullets: [
+          'Project pages show the project name in the header and identify the destination on the back button.',
+          'Manage song library access in the team directory. Assign project and setlist managers in Members and permissions.',
+          'Promoting a project manager replaces direct appointments on its setlists. Other projects and library access stay independent.',
+          'Setlist managers can select and order songs and change the key, version and performance notes for each occurrence.'
+        ]
+      },
+      {
+        version: '26.12.5',
         date: '2026-12-04',
         title: 'Team administrators can manage shared setlists',
         bullets: [
@@ -1741,6 +1752,17 @@ const localizedMeta: Record<AppLanguage, {
     changelogEntries: [
       {
         version: APP_VERSION,
+        date: '2026-12-05',
+        title: '專案、歌單與歌曲庫可分別任免管理員',
+        bullets: [
+          '專案頁左上角會顯示專案名稱，返回按鈕會標出目的地。',
+          '總管理員可在團隊成員名單調整歌曲庫權限，或到專案和歌單的「成員與權限」任免管理員。',
+          '升任專案管理員後會接管整個專案的歌單。解除時收回繼承權限，其他專案和歌曲庫的任命各自保留。',
+          '歌單管理員可以從曲庫選歌、移除歌曲、排序，並為每次出現的歌曲設定 Key、版本與備註。'
+        ]
+      },
+      {
+        version: '26.12.5',
         date: '2026-12-04',
         title: '總管理員可直接管理共享歌單',
         bullets: [

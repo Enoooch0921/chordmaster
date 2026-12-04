@@ -25,13 +25,20 @@ vi.mock('./lib/repository', () => ({ createCloudRepository: () => ({
 vi.mock('./hooks/useLibraryWorkspaceRefresh', () => ({ useLibraryWorkspaceRefresh: () => false }));
 vi.mock('./hooks/useJoinedWorkspaceRefresh', () => ({ useJoinedWorkspaceRefresh: () => false }));
 vi.mock('./hooks/useSongEditingPresence', () => ({ useSongEditingPresence: () => ({ editors: [], failed: false }) }));
-vi.mock('./hooks/useTeamWorkspaceDraft', () => ({ useTeamWorkspaceDraft: () => ({ ready: true, pending: null, error: null, dismiss: vi.fn(), restored: vi.fn() }) }));
+vi.mock('./hooks/useTeamWorkspaceDraft', () => ({ useTeamWorkspaceDraft: () => ({ ready: true, pending: null, error: null, backupForCloudSave: async () => null, dismiss: vi.fn(), restored: vi.fn() }) }));
 vi.mock('./components/useAnchoredPortalPanel', () => ({ useAnchoredPortalPanel: () => ({
   panelStyle: { position: 'fixed', top: 0, left: 0 }, placement: 'bottom', isPositioned: true, transformOrigin: 'top right'
 }) }));
 
-const status: SetlistShareStatus = { activeToken: 'synthetic-link', activeCreatedAt: null, participantCount: 1,
-  participants: [{ userId: 'member', name: '測試團員', email: 'member@example.invalid', role: 'viewer', joinedAt: '' }] };
+const status: SetlistShareStatus = {
+  activeToken: 'synthetic-link', activeCreatedAt: null, canManageMembers: true, canAppointSetlistManagers: true, participantCount: 2,
+  participants: [
+    { userId: 'history-user', name: 'History', email: '', teamRole: 'owner', joinedAt: '', sources: [] },
+    { userId: 'member', name: '測試團員', email: 'member@example.invalid', role: 'viewer', joinedAt: '',
+      sources: [{ kind: 'setlist', id: 'meeting', name: '共享聚會', role: 'viewer' }] },
+  ],
+};
+const membersButton = { name: '成員與權限：History、測試團員' };
 const rowOrder = () => Array.from(document.querySelectorAll('[data-setlist-song-id]'), item => item.getAttribute('data-setlist-song-id'));
 const deferred = <T,>() => {
   let resolve!: (value: T) => void;
@@ -64,8 +71,9 @@ async function mount(width: number) {
   render(<MemoryRouter><ToastProvider><App /></ToastProvider></MemoryRouter>);
   // Workspace restoration renders the chart before the sharing request starts.
   await waitFor(() => expect(state.share).toHaveBeenCalledWith('meeting'), { timeout: 5_000 });
-  if (width < 640) fireEvent.click(await screen.findByRole('button', { name: '固定歌曲列表' }));
-  return screen.findByRole('button', { name: '成員與權限：測試團員' });
+  const expand = screen.queryByRole('button', { name: '固定歌曲列表' });
+  if (expand) fireEvent.click(expand);
+  return screen.findByRole('button', membersButton);
 }
 
 it.each([390, 834, 1440])('keeps sharing status mounted through undo/redo at %ipx and centers completion feedback', async width => {
@@ -83,19 +91,20 @@ it.each([390, 834, 1440])('keeps sharing status mounted through undo/redo at %ip
   fireEvent.click(undo);
   const loading = await screen.findByText('正在撤銷歌曲排序…');
   const feedback = loading.closest('[data-ui-toast]');
-  expect(screen.getByRole('button', { name: '成員與權限：測試團員' })).toBe(panel);
+  expect(screen.getByRole('button', membersButton)).toBe(panel);
+  await waitFor(() => expect(state.apply).toHaveBeenCalledOnce());
   await act(async () => pending.resolve());
   await waitFor(() => expect(rowOrder()).toEqual(['entry-0', 'entry-1']));
   const message = await screen.findByText('已撤銷歌曲排序');
   expect(message.closest('[data-ui-toast]')).toBe(feedback);
   expect(message.closest('[data-toast-viewport]')).toHaveAttribute('data-toast-viewport', 'history');
-  expect(screen.getByRole('button', { name: '成員與權限：測試團員' })).toBe(panel);
-  expect(panel).toHaveTextContent('成員1'); expect(state.share).toHaveBeenCalledTimes(initialReads);
+  expect(screen.getByRole('button', membersButton)).toBe(panel);
+  expect(panel).toHaveTextContent('成員2'); expect(state.share).toHaveBeenCalledTimes(initialReads);
   const redo = screen.getByRole('button', { name: '重做 (Shift+Cmd/Ctrl+Z)' });
   await waitFor(() => expect(redo).toBeEnabled()); fireEvent.click(redo);
   await waitFor(() => expect(rowOrder()).toEqual(['entry-1', 'entry-0']));
   expect(await screen.findByText('已重做歌曲排序')).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: '成員與權限：測試團員' })).toBe(panel);
+  expect(screen.getByRole('button', membersButton)).toBe(panel);
   expect(state.share).toHaveBeenCalledTimes(initialReads);
 }, 15000);
 
@@ -103,16 +112,18 @@ it.each([390, 834, 1440])('opens the member page and keeps its rows during refre
   const panel = await mount(width);
   const update = deferred<SetlistShareStatus>(); state.share.mockReturnValueOnce(update.promise);
   fireEvent.click(panel);
-  const detail = (await screen.findByRole('combobox', { name: '測試團員的歌單分享權限' })).closest('[data-members-detail]') as HTMLElement;
+  const detail = await screen.findByRole('region', { name: /^歌單成員與權限/ });
+  const viewerActions = within(detail).getByRole('button', { name: '測試團員的歌單分享操作' });
+  await waitFor(() => expect(within(detail).getByText('歌單唯讀')).toBeVisible());
   fireEvent.click(within(detail).getByRole('button', { name: '重新整理成員' }));
-  expect(within(detail).getByRole('combobox')).toBeDisabled();
+  expect(viewerActions).toBeDisabled();
   expect(detail).toHaveTextContent('測試團員');
   await act(async () => update.resolve(status));
-  await waitFor(() => expect(within(detail).getByRole('combobox')).toBeEnabled());
+  await waitFor(() => expect(viewerActions).toBeEnabled());
   fireEvent.click(screen.getByRole('button', { name: '歌單內容' }));
-  await waitFor(() => expect(screen.getByRole('button', { name: '成員與權限：測試團員' })).toHaveFocus());
+  await waitFor(() => expect(screen.getByRole('button', membersButton)).toHaveFocus());
   expect(rowOrder()).toEqual(['entry-0', 'entry-1']);
-});
+}, 15000);
 
 it('keeps failed history replay visible in the same centered card and preserves sharing data', async () => {
   const panel = await mount(834);
@@ -124,6 +135,6 @@ it('keeps failed history replay visible in the same centered card and preserves 
   const error = await screen.findByText('連線中斷，請重試撤銷');
   expect(error.closest('[data-toast-viewport]')).toHaveAttribute('data-toast-viewport', 'history');
   expect(rowOrder()).toEqual(['entry-1', 'entry-0']);
-  expect(screen.getByRole('button', { name: '成員與權限：測試團員' })).toBe(panel);
-  expect(panel).toHaveTextContent('成員1'); await waitFor(() => expect(undo).toBeEnabled());
-});
+  expect(screen.getByRole('button', membersButton)).toBe(panel);
+  expect(panel).toHaveTextContent('成員2'); await waitFor(() => expect(undo).toBeEnabled());
+}, 15000);

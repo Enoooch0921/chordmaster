@@ -163,7 +163,7 @@ insert into public.libraries(id,name,kind,owner_user_id) values
  ('role-team','Team','team','11000000-0000-4000-8000-000000000001');
 insert into public.library_members(library_id,user_id,role) values
  ('role-team','11000000-0000-4000-8000-000000000001','owner'),
- ('role-team','11000000-0000-4000-8000-000000000002','setlist_manager') on conflict do nothing;
+ ('role-team','11000000-0000-4000-8000-000000000002','viewer') on conflict do nothing;
 insert into public.projects(id,library_id,name,created_by,updated_by) values
  ('team-project','role-team','Team project','11000000-0000-4000-8000-000000000002','11000000-0000-4000-8000-000000000002');
 insert into public.setlists(id,library_id,name,display_mode,created_by,updated_by) values
@@ -176,7 +176,7 @@ insert into public.user_setlist_memberships(user_id,setlist_id,role) values
  ('11000000-0000-4000-8000-000000000002','team-list','manager');
 set local role authenticated;
 select set_config('request.jwt.claim.sub','11000000-0000-4000-8000-000000000002',true);
-select pg_temp.check_value(public.can_write_project('team-project'), 'the team setlist manager can edit their own project');
+select pg_temp.check_value(not public.can_write_project('team-project'), 'a direct setlist manager has no management grant on the project they created');
 select pg_temp.check_denied($q$select public.revoke_project_sharing('team-project')$q$);
 select pg_temp.check_value(public.save_shared_setlist_song_settings('team-list','team-entry','{"title":"Service copy"}') @> '{"title":"Service copy","sections":[]}', 'a team arranger with a separate shared grant can update service settings');
 reset role;

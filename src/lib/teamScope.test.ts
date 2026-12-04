@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { LibraryRole, Project, Setlist, TeamManagementScope } from '../types';
-import { buildTeamManagementScope, getTeamScopeBoundary, getTeamScopeSummary, normalizeTeamManagementScope } from './teamScope';
+import { buildTeamManagementScope, getTeamScopeSummary, normalizeTeamManagementScope } from './teamScope';
 
 const project = (id: string, createdBy?: string, archived = false): Project => ({
   id, name: id, createdBy, archived, createdAt: 1, updatedAt: 1,
@@ -16,51 +16,29 @@ describe('team management scope', () => {
     setlists: [setlist('other-list', 'other'), setlist('own-list', 'me'), setlist('assigned-list', 'other', true), setlist('unknown-list')],
   };
 
-  it.each(['editor', 'setlist_manager'] as LibraryRole[])('shows only resources the %s can actually manage', (role) => {
-    expect(buildTeamManagementScope(role, source)).toEqual({
-      projects: [{ id: 'own-project', name: 'own-project', archived: false }],
-      setlists: [
-        { id: 'assigned-list', name: 'assigned-list', archived: false, projectId: null, access: 'assigned' },
-        { id: 'own-list', name: 'own-list', archived: false, projectId: null, access: 'created' },
-      ],
-    });
+  it.each(['editor', 'setlist_manager', 'viewer'] as LibraryRole[])('requires server appointments to determine %s scope', role => {
+    expect(buildTeamManagementScope(role, source)).toBeUndefined();
   });
 
   it.each(['owner', 'admin'] as LibraryRole[])('includes all team resources for %s without claiming they created every resource', (role) => {
     const scope = buildTeamManagementScope(role, source)!;
     expect(scope.projects).toHaveLength(3);
     expect(scope.setlists).toHaveLength(4);
-    expect(scope.setlists.find((entry) => entry.id === 'own-list')?.access).toBe('created');
+    expect(scope.setlists.find((entry) => entry.id === 'own-list')?.access).toBe('administrator');
     expect(scope.setlists.find((entry) => entry.id === 'assigned-list')?.access).toBe('administrator');
     expect(scope.setlists.find((entry) => entry.id === 'unknown-list')?.access).toBe('administrator');
     expect(getTeamScopeSummary(role, scope, 'zh')).toBe('全團隊管理');
   });
 
-  it('does not grant viewers scope from ownership or assignments', () => {
-    const scope = buildTeamManagementScope('viewer', source);
-    expect(scope).toEqual({ projects: [], setlists: [] });
-    expect(getTeamScopeBoundary('viewer', 'zh')).toContain('Capo 只影響自己的畫面');
-  });
-
-  it('keeps archived resources visible and chooses created over assigned for owned lists', () => {
-    const scope = buildTeamManagementScope('setlist_manager', {
-      userId: 'me', projects: [project('A', 'me', true), project('Z', 'me')],
-      setlists: [setlist('A', 'me', true, true), setlist('Z', 'other', true)],
-    })!;
-    expect(scope.projects.map(({ id }) => id)).toEqual(['Z', 'A']);
-    expect(scope.setlists).toEqual([
-      expect.objectContaining({ id: 'Z', access: 'assigned', archived: false }),
-      expect.objectContaining({ id: 'A', access: 'created', archived: true }),
-    ]);
-  });
-
-  it('falls back to generic permissions when ownership metadata is unavailable', () => {
-    expect(buildTeamManagementScope('editor', { ...source, userId: undefined })).toBeUndefined();
-    expect(getTeamScopeSummary('editor', undefined, 'zh')).toBe('全部歌曲 · 自建專案 · 自建或指派歌單');
-    expect(getTeamScopeSummary('setlist_manager', undefined, 'en')).not.toMatch(/\d/);
-    expect(getTeamScopeBoundary('setlist_manager', 'zh')).toContain('不能修改歌詞、和弦或段落');
-    expect(getTeamScopeBoundary('owner', 'zh')).toContain('指派或撤銷總管理員');
-    expect(getTeamScopeBoundary('admin', 'zh')).toContain('也可將一般成員升為總管理員；不能變更擁有者或其他總管理員');
+  it('includes both inherited and directly appointed setlists for regular members', () => {
+    const scope = { projects: [{ id: 'p', name: 'P', archived: false }], setlists: [
+      { id: 's', name: 'Sunday', projectId: 'p', archived: false, access: 'project' as const },
+      { id: 't', name: 'Friday', projectId: null, archived: false, access: 'assigned' as const },
+    ] };
+    for (const role of ['viewer', 'editor'] as const) {
+      expect(normalizeTeamManagementScope(scope, role)).toEqual(scope);
+      expect(getTeamScopeSummary(role, scope, 'zh')).toContain('1 個專案 · 2 份歌單');
+    }
   });
 
   it('preserves complete server scope and removes unrelated fields', () => {

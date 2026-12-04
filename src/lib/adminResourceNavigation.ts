@@ -1,6 +1,6 @@
 import type { CloudLibrarySummary, WorkspaceSnapshot } from '../types';
 import type { SetlistNavigationLocation } from './setlistNavigationMemory';
-import { canArrangeTeamSetlist, canManageTeamProject, isTeamAdministrator } from './teamPermissions';
+import { isTeamAdministrator } from './teamPermissions';
 
 export type SharedResourceTarget = { kind: 'setlist' | 'project'; id: string; songId?: string | null };
 
@@ -31,13 +31,13 @@ export async function findAdminResourceTeam(
 
 export async function findDelegatedWorkspace(
   repository: { getSharedManagerScope?: (kind: SharedResourceTarget['kind'], id: string) => Promise<'project' | 'setlist' | null> },
-  libraries: CloudLibrarySummary[], library: CloudLibrarySummary, userId: string, workspace: WorkspaceSnapshot, target: SharedResourceTarget,
+  libraries: CloudLibrarySummary[], library: CloudLibrarySummary, workspace: WorkspaceSnapshot, target: SharedResourceTarget,
 ) {
   if (library.kind !== 'team' || isTeamAdministrator(library.role) || !repository.getSharedManagerScope) return null;
   const list = workspace.setlists.find(item => item.id === target.id);
   const project = workspace.projects.find(item => item.id === target.id);
-  const needsSharing = target.kind === 'project' ? project && !canManageTeamProject(library.role, userId, project)
-    : list && !list.archived && !canArrangeTeamSetlist(library.role, userId, list);
+  const needsSharing = target.kind === 'project' ? project && !project.archived
+    : list && !list.archived;
   const personal = libraries.find(item => item.kind === 'personal');
   return needsSharing && personal && await repository.getSharedManagerScope(target.kind, target.id) ? personal : null;
 }

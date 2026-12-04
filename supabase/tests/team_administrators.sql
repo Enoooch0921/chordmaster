@@ -1,3 +1,5 @@
+-- Historical team-wide role contract, tested through 20261204152103.
+-- Current scoped role behavior is covered by independent_team_roles.sql and scoped_setlist_content.sql.
 \set ON_ERROR_STOP on
 -- Disposable database only, after all migrations. Every fixture rolls back.
 begin;

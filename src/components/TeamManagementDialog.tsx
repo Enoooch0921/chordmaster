@@ -4,7 +4,7 @@ import { useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowLeft, Check, ChevronDown, Copy, LoaderCircle, Search, UserMinus, UserPlus, X } from 'lucide-react';
 import { EDITABLE_TEAM_ROLES, TEAM_ROLES, canManageTeamMember, getAssignableTeamRoles, getTeamRoleDescription, getTeamRoleLabel } from '../constants/teamRoles';
-import type { AppLanguage, LibraryRole, TeamInvite, TeamManagementSnapshot } from '../types';
+import type { AppLanguage, LibraryRole, TeamInvite, TeamManagementSnapshot, TeamMember } from '../types';
 import TeamScopeDetails from './TeamScopeDetails';
 
 interface TeamManagementDialogProps {
@@ -31,6 +31,16 @@ interface TeamManagementDialogProps {
   onRemoveMember: (userId: string) => Promise<void>;
 }
 
+type DirectoryRole = LibraryRole | 'project_manager';
+const memberDirectoryRoles = (member: TeamMember): DirectoryRole[] => {
+  if (member.role === 'owner' || member.role === 'admin') return [member.role];
+  const roles: DirectoryRole[] = [];
+  if (member.role === 'editor') roles.push('editor');
+  if (member.scope?.projects.length) roles.push('project_manager');
+  if (member.scope?.setlists.some(list => list.access === 'assigned')) roles.push('setlist_manager');
+  return roles.length ? roles : [member.role];
+};
+
 function TeamRoleGuide({ language }: { language: AppLanguage }) {
   const zh = language === 'zh';
   return (
@@ -39,7 +49,10 @@ function TeamRoleGuide({ language }: { language: AppLanguage }) {
         <ChevronDown size={12} className="ui-motion-chevron group-open:rotate-180" />{zh ? '權限說明' : 'About roles'}
       </summary>
       <dl className="space-y-3 pb-4 text-xs leading-5">{TEAM_ROLES.map((role) => <div key={role} className="grid grid-cols-[6rem_minmax(0,1fr)] gap-3"><dt className="font-medium text-stone-700">{getTeamRoleLabel(role, language)}</dt><dd className="text-stone-500">{getTeamRoleDescription(role, language)}</dd></div>)}</dl>
-      <p className="pb-4 text-xs leading-5 text-stone-500">{zh ? '改為僅可檢視會移除歌單協作指派；日後恢復編輯角色時，需重新指派。' : 'Changing to View Only removes setlist assignments. Reassign them if editing access is restored later.'}</p>
+      <dl className="space-y-3 pb-4 text-xs leading-5">
+        <div className="grid grid-cols-[6rem_minmax(0,1fr)] gap-3"><dt className="font-medium text-stone-700">{zh ? '專案管理員' : 'Project Manager'}</dt><dd className="text-stone-500">{zh ? '可建立、編輯及刪除該專案下的歌單，並任免歌單管理員。' : 'Manages setlists in the project and appoints or removes their managers.'}</dd></div>
+        <div className="grid grid-cols-[6rem_minmax(0,1fr)] gap-3"><dt className="font-medium text-stone-700">{getTeamRoleLabel('setlist_manager', language)}</dt><dd className="text-stone-500">{getTeamRoleDescription('setlist_manager', language)}</dd></div>
+      </dl>
     </details>
   );
 }
@@ -59,7 +72,7 @@ export default function TeamManagementDialog(props: TeamManagementDialogProps) {
   const roleId = useId();
   const [view, setView] = useState<'members' | 'invites' | 'invite'>('members');
   const [query, setQuery] = useState('');
-  const [roleFilter, setRoleFilter] = useState<LibraryRole | 'all'>('all');
+  const [roleFilter, setRoleFilter] = useState<DirectoryRole | 'all'>('all');
   const [pendingActionId, setPendingActionId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [copyError, setCopyError] = useState<string | null>(null);
@@ -69,10 +82,13 @@ export default function TeamManagementDialog(props: TeamManagementDialogProps) {
   const busy = creatingInvite || Boolean(updatingUserId) || pendingActionId !== null;
   const normalizedQuery = query.trim().toLocaleLowerCase();
   const matchesQuery = (name: string, email: string) => `${name} ${email}`.toLocaleLowerCase().includes(normalizedQuery);
-  const visibleMembers = members.filter((member) => (roleFilter === 'all' || member.role === roleFilter) && matchesQuery(member.name, member.email));
+  const visibleMembers = members.filter((member) => (roleFilter === 'all' || memberDirectoryRoles(member).includes(roleFilter)) && matchesQuery(member.name, member.email));
   const visibleInvites = invites.filter((invite) => (roleFilter === 'all' || invite.role === roleFilter) && matchesQuery('', invite.email));
   const directoryEntries = view === 'invites' ? invites : members;
-  const directoryRoles = view === 'invites' ? EDITABLE_TEAM_ROLES : TEAM_ROLES;
+  const directoryRoles: readonly DirectoryRole[] = view === 'invites' ? EDITABLE_TEAM_ROLES
+    : ['owner', 'admin', 'project_manager', 'setlist_manager', 'editor', 'viewer'];
+  const directoryLabel = (role: DirectoryRole) => role === 'project_manager'
+    ? (zh ? '專案管理員' : 'Project Manager') : getTeamRoleLabel(role, language);
   const hasDirectoryFilter = Boolean(query.trim()) || roleFilter !== 'all';
   const assignableRoles = getAssignableTeamRoles(currentUserRole);
   const canManage = currentUserRole === 'owner' || currentUserRole === 'admin';
@@ -130,7 +146,7 @@ export default function TeamManagementDialog(props: TeamManagementDialogProps) {
           <div className="flex shrink-0 items-center justify-between gap-2 px-4 sm:px-6">
             <nav aria-label={zh ? '名單分類' : 'Directory views'} className="flex gap-5">
               {(['members', 'invites'] as const).map((tab) => <button key={tab} type="button" aria-pressed={view === tab}
-                onClick={() => { setView(tab); if (tab === 'invites' && (roleFilter === 'owner' || roleFilter === 'admin')) setRoleFilter('all'); }}
+                onClick={() => { setView(tab); if (tab === 'invites' && roleFilter !== 'viewer' && roleFilter !== 'editor') setRoleFilter('all'); }}
                 className={`flex min-h-12 items-center gap-1.5 border-b-2 text-[13px] transition-colors ${view === tab ? 'border-indigo-700 font-semibold text-indigo-800' : 'border-transparent text-stone-500 hover:text-stone-800'}`}>
                 {tab === 'members' ? (zh ? '成員' : 'Members') : (zh ? '待接受' : 'Pending')}<span className="text-[11px] font-normal tabular-nums text-stone-400">{tab === 'members' ? members.length : invites.length}</span>
               </button>)}
@@ -145,9 +161,9 @@ export default function TeamManagementDialog(props: TeamManagementDialogProps) {
               {query ? <button type="button" aria-label={zh ? '清除搜尋' : 'Clear search'} onClick={() => setQuery('')} className="flex h-11 w-7 shrink-0 items-center justify-center text-stone-400 hover:text-stone-700"><X size={13} /></button> : null}
             </div>
             <div className="relative ml-1 w-32 max-w-[45%] shrink-0 border-l border-stone-200 pl-2">
-              <select aria-label={zh ? '權限篩選' : 'Filter by role'} value={roleFilter} onChange={(event) => setRoleFilter(event.target.value as LibraryRole | 'all')} className="h-11 w-full appearance-none truncate bg-transparent pl-1 pr-5 text-xs text-stone-600 outline-none focus-visible:rounded focus-visible:ring-1 focus-visible:ring-stone-400">
+              <select aria-label={zh ? '權限篩選' : 'Filter by role'} value={roleFilter} onChange={(event) => setRoleFilter(event.target.value as DirectoryRole | 'all')} className="h-11 w-full appearance-none truncate bg-transparent pl-1 pr-5 text-xs text-stone-600 outline-none focus-visible:rounded focus-visible:ring-1 focus-visible:ring-stone-400">
                 <option value="all">{zh ? '全部權限' : 'All roles'} ({directoryEntries.length})</option>
-                {directoryRoles.map((role) => <option key={role} value={role}>{getTeamRoleLabel(role, language)} ({directoryEntries.filter((entry) => entry.role === role).length})</option>)}
+                {directoryRoles.map((role) => <option key={role} value={role}>{directoryLabel(role)} ({view === 'invites' ? invites.filter(entry => entry.role === role).length : members.filter(entry => memberDirectoryRoles(entry).includes(role)).length})</option>)}
               </select>
               <ChevronDown size={12} className="pointer-events-none absolute right-0 top-1/2 -translate-y-1/2 text-stone-400" />
             </div>
@@ -160,6 +176,7 @@ export default function TeamManagementDialog(props: TeamManagementDialogProps) {
               {visibleMembers.map((member) => {
                 const editable = canManageTeamMember(currentUserRole, member.role);
                 const updating = updatingUserId === member.userId || pendingActionId === member.userId;
+                const scopedRoles = memberDirectoryRoles(member).filter(role => role === 'project_manager' || role === 'setlist_manager');
                 const name = member.name || member.email;
                 return <li key={member.userId} className="py-2">
                   <div className="flex min-w-0 items-center gap-2">
@@ -185,7 +202,9 @@ export default function TeamManagementDialog(props: TeamManagementDialogProps) {
                       {editable ? <button type="button" disabled={busy || loading} aria-label={zh ? `移除 ${name}` : `Remove ${name}`} title={zh ? '移除成員' : 'Remove member'} onClick={() => void runAction(member.userId, () => onRemoveMember(member.userId))} className="flex size-11 items-center justify-center rounded-md text-stone-300 hover:bg-rose-50 hover:text-rose-600 focus-visible:outline-2 focus-visible:outline-stone-400 disabled:cursor-wait disabled:opacity-40">{updating ? <LoaderCircle size={15} className="animate-spin text-stone-500" /> : <UserMinus size={15} />}</button> : <span className="size-11" aria-hidden="true" />}
                     </div>
                   </div>
-                  <div className="pb-1 pl-10 pr-1"><TeamScopeDetails language={language} role={member.role} scope={member.scope} /></div>
+                  <div className="pb-1 pl-10 pr-1">
+                    {scopedRoles.length > 0 && <p className="text-xs font-medium text-stone-700">{scopedRoles.map(directoryLabel).join(' · ')}</p>}
+                    <TeamScopeDetails language={language} role={member.role} scope={member.scope} /></div>
                 </li>;
               })}
             </ul> : null}

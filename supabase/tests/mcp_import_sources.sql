@@ -43,9 +43,13 @@ insert into public.library_members(library_id,user_id,role) values
  ('shared-band','81500000-0000-4000-8000-000000000001','owner'),
  ('shared-band','81500000-0000-4000-8000-000000000002','admin'),
  ('shared-band','81500000-0000-4000-8000-000000000003','editor'),
- ('shared-band','81500000-0000-4000-8000-000000000004','setlist_manager'),
+ ('shared-band','81500000-0000-4000-8000-000000000004','viewer'),
  ('shared-band','81500000-0000-4000-8000-000000000005','viewer'),
  ('separate-band','81500000-0000-4000-8000-000000000003','owner') on conflict do nothing;
+insert into public.setlists(id,library_id,name,display_mode,created_by,updated_by) values
+ ('import-service','shared-band','Sunday','chord-fixed-key','81500000-0000-4000-8000-000000000001','81500000-0000-4000-8000-000000000001');
+insert into public.user_setlist_memberships(user_id,setlist_id,role) values
+ ('81500000-0000-4000-8000-000000000004','import-service','manager');
 insert into chordmaster_private.mcp_write_users(user_id) values
  ('81500000-0000-4000-8000-000000000004'),('81500000-0000-4000-8000-000000000005');
 insert into chordmaster_private.mcp_connections(user_id,session_id,client_id,client_name,scopes)

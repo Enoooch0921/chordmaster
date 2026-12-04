@@ -1,19 +1,23 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { ChevronRight } from 'lucide-react';
-import type { AppLanguage, ProjectManagerCandidate } from '../types';
+import type { AppLanguage, ScopedManagerCandidate } from '../types';
 
-export interface ProjectManagerAppointmentActions {
-  loadProjectManagerCandidates?: (projectId: string) => Promise<ProjectManagerCandidate[]>;
-  onAppointProjectManager?: (projectId: string, userId: string) => Promise<void>;
+type Scope = 'project' | 'setlist';
+
+export interface ScopedManagerAppointmentActions {
+  loadManagerCandidates?: (kind: Scope, resourceId: string) => Promise<ScopedManagerCandidate[]>;
+  onAppointManager?: (kind: Scope, resourceId: string, userId: string) => Promise<void>;
 }
 
-type Props = Required<ProjectManagerAppointmentActions> & { language: AppLanguage; projectId: string };
+type Props = Required<ScopedManagerAppointmentActions> & { language: AppLanguage; kind: Scope; resourceId: string };
 type Phase = 'closed' | 'loading' | 'unavailable' | 'ready' | 'saving';
 
-export default function ProjectManagerAppointment({ language, projectId, loadProjectManagerCandidates, onAppointProjectManager }: Props) {
+export default function ScopedManagerAppointment({ language, kind, resourceId, loadManagerCandidates, onAppointManager }: Props) {
   const zh = language === 'zh';
+  const scope = kind === 'project' ? (zh ? '專案' : 'project') : (zh ? '歌單' : 'setlist');
+  const roleName = zh ? scope + '管理員' : scope + ' manager';
   const [phase, setPhase] = useState<Phase>('closed');
-  const [candidates, setCandidates] = useState<ProjectManagerCandidate[]>([]);
+  const [candidates, setCandidates] = useState<ScopedManagerCandidate[]>([]);
   const [selectedId, setSelectedId] = useState('');
   const [saveError, setSaveError] = useState(false);
   const [announcement, setAnnouncement] = useState('');
@@ -36,7 +40,7 @@ export default function ProjectManagerAppointment({ language, projectId, loadPro
     setSaveError(false);
     setAnnouncement('');
     try {
-      const eligible = await loadProjectManagerCandidates(projectId);
+      const eligible = await loadManagerCandidates(kind, resourceId);
       if (generation !== request.current) return;
       setCandidates(eligible);
       setPhase('ready');
@@ -57,9 +61,9 @@ export default function ProjectManagerAppointment({ language, projectId, loadPro
     setPhase('saving');
     setSaveError(false);
     try {
-      await onAppointProjectManager(projectId, selected.userId);
+      await onAppointManager(kind, resourceId, selected.userId);
       if (generation !== request.current) return;
-      setAnnouncement(zh ? '已任命' + selected.name + '為專案管理員。' : selected.name + ' is now a project manager.');
+      setAnnouncement(zh ? '已任命' + selected.name + '為' + roleName + '。' : selected.name + ' is now a ' + roleName + '.');
       close();
     } catch {
       if (generation !== request.current) return;
@@ -72,7 +76,7 @@ export default function ProjectManagerAppointment({ language, projectId, loadPro
   return <div className="pm-appointment">
     <button ref={trigger} type="button" className="pm-appointment-trigger ui-press" aria-expanded={open} aria-controls={panelId}
       disabled={phase === 'saving'} onClick={open ? close : load}>
-      <ChevronRight size={15} aria-hidden="true"/>{zh ? '任命專案管理員' : 'Appoint a project manager'}
+      <ChevronRight size={15} aria-hidden="true"/>{zh ? '任命' + roleName : 'Appoint a ' + roleName}
     </button>
     <div id={panelId} hidden={!open}>
       {phase === 'loading' && <p role="status">{zh ? '正在載入可任命的成員…' : 'Loading eligible members…'}</p>}
@@ -80,12 +84,14 @@ export default function ProjectManagerAppointment({ language, projectId, loadPro
         <button type="button" className="pm-text-button ui-press" onClick={load}>{zh ? '重新載入' : 'Retry'}</button></>}
       {(phase === 'ready' || phase === 'saving') && (candidates.length ? <form onSubmit={submit}>
         <label>{zh ? '選擇成員' : 'Choose a member'}
-          <select name="projectManager" value={selectedId} disabled={phase === 'saving'} onChange={event => {setSelectedId(event.target.value); setSaveError(false);}}>
+          <select name="manager" value={selectedId} disabled={phase === 'saving'} onChange={event => {setSelectedId(event.target.value); setSaveError(false);}}>
             <option value="">{zh ? '請選擇成員' : 'Select a member'}</option>
             {candidates.map(person => <option key={person.userId} value={person.userId}>{person.name}</option>)}
           </select>
         </label>
-        <p>{zh ? '這位成員將能管理這個專案內的所有歌單。' : 'This member will be able to manage all setlists in this project.'}</p>
+        <p>{kind === 'project'
+          ? (zh ? '這位成員將能管理專案內的所有歌單，並任命歌單管理員。' : 'This member will be able to manage all setlists in the project and appoint setlist managers.')
+          : (zh ? '這位成員將能管理這份歌單。' : 'This member will be able to manage this setlist.')}</p>
         {saveError && <p role="alert">{zh ? '任命失敗。請重新載入成員後再試。' : 'Appointment failed. Reload the members and try again.'}</p>}
         <button type="submit" className="pm-text-button ui-press" disabled={!selected || phase === 'saving'}>
           {phase === 'saving' ? (zh ? '任命中…' : 'Appointing…') : (zh ? '確認任命' : 'Confirm appointment')}

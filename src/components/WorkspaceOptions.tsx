@@ -1,7 +1,9 @@
+import { useEffect, useState } from 'react';
+import { isTeamAdministrator } from '../lib/teamPermissions';
 import { Check, Plus, Users } from 'lucide-react';
 import { getTeamRoleLabel } from '../constants/teamRoles';
 import { buildTeamManagementScope, type TeamWorkspaceScopeSource } from '../lib/teamScope';
-import type { AppLanguage, CloudLibrarySummary } from '../types';
+import type { AppLanguage, CloudLibrarySummary, LibraryRole, TeamManagementScope } from '../types';
 import TeamScopeDetails from './TeamScopeDetails';
 
 interface WorkspaceOptionsProps {
@@ -9,6 +11,7 @@ interface WorkspaceOptionsProps {
   libraries: CloudLibrarySummary[];
   activeId?: string;
   activeScope?: TeamWorkspaceScopeSource;
+  loadMyScope?: (id: string, role: LibraryRole) => Promise<TeamManagementScope | undefined>;
   disabled: boolean;
   canManage: boolean;
   createOpen: boolean;
@@ -17,9 +20,24 @@ interface WorkspaceOptionsProps {
   onCreate: () => void;
 }
 
-export default function WorkspaceOptions({ language, libraries, activeId, activeScope, disabled, canManage, createOpen, onSelect, onManage, onCreate }: WorkspaceOptionsProps) {
+export default function WorkspaceOptions({ language, libraries, activeId, activeScope, loadMyScope, disabled, canManage, createOpen, onSelect, onManage, onCreate }: WorkspaceOptionsProps) {
   const zh = language === 'zh';
   const activeLibrary = libraries.find((library) => library.id === activeId);
+  const [scopeOpen, setScopeOpen] = useState(false);
+  const [remoteScope, setRemoteScope] = useState<{ id: string; role: LibraryRole; scope?: TeamManagementScope }>();
+  const teamId = activeLibrary?.kind === 'team' ? activeLibrary.id : undefined;
+  const role = activeLibrary?.role;
+  useEffect(() => {
+    if (!scopeOpen || !teamId || !role || isTeamAdministrator(role) || !loadMyScope) return;
+    let active = true;
+    setRemoteScope(undefined);
+    loadMyScope(teamId, role).then(scope => {
+      if (active) setRemoteScope({ id: teamId, role, scope });
+    }, () => { if (active) setRemoteScope({ id: teamId, role }); });
+    return () => { active = false; };
+  }, [scopeOpen, teamId, role, loadMyScope]);
+  const resolved = remoteScope?.id === teamId && remoteScope?.role === role ? remoteScope : undefined;
+  const localScope = role && activeScope ? buildTeamManagementScope(role, activeScope) : undefined;
   return (
     <div>
       <div aria-label={zh ? '切換工作區' : 'Switch workspace'} className="max-h-52 overflow-y-auto">
@@ -36,7 +54,11 @@ export default function WorkspaceOptions({ language, libraries, activeId, active
         key={activeLibrary.id}
         language={language}
         role={activeLibrary.role}
-        scope={activeScope ? buildTeamManagementScope(activeLibrary.role, activeScope) : undefined}
+        scope={localScope ?? resolved?.scope}
+        onOpenChange={setScopeOpen}
+        scopeStatus={scopeOpen && loadMyScope && !isTeamAdministrator(activeLibrary.role) && !resolved?.scope
+          ? resolved ? (zh ? '目前無法讀取管理範圍，收合後再展開即可重試。' : 'Could not load. Close and reopen to retry.')
+            : (zh ? '讀取管理範圍中…' : 'Loading scope…') : undefined}
         summaryLabel={zh ? '我的管理範圍' : 'My scope'}
         className="px-2"
       /> : null}

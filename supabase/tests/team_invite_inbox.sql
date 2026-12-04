@@ -51,8 +51,8 @@ values ('invite-inbox-team', '20000000-0000-0000-0000-000000000001', 'owner');
 
 set local role authenticated;
 select set_config('request.jwt.claim.sub', '20000000-0000-0000-0000-000000000001', true);
-select public.create_team_invite('invite-inbox-team', 'invitee@test.local', 'setlist_manager');
-select public.create_team_invite('invite-inbox-team', 'invitee@test.local', 'setlist_manager');
+select public.create_team_invite('invite-inbox-team', 'invitee@test.local', 'editor');
+select public.create_team_invite('invite-inbox-team', 'invitee@test.local', 'editor');
 reset role;
 
 -- The second create replaces the first and must leave exactly one live invite
@@ -95,7 +95,7 @@ select pg_temp.assert_true(
     select 1 from public.library_members
     where library_id = 'invite-inbox-team'
       and user_id = '20000000-0000-0000-0000-000000000002'
-      and role = 'setlist_manager'
+      and role = 'editor'
   ),
   'accepting creates the requested team membership'
 );

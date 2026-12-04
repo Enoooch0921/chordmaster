@@ -3,7 +3,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 /** In-memory PostgreSQL with the same migrations, roles and RLS used by permission tests. */
-export async function openDisposablePostgres(runtime) {
+export async function openDisposablePostgres(runtime, { throughMigration } = {}) {
   const { PGlite } = await import(pathToFileURL(join(resolve(runtime), 'dist/index.js')).href);
   const { pgcrypto } = await import(pathToFileURL(join(resolve(runtime), 'dist/contrib/pgcrypto.js')).href);
   const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -45,9 +45,15 @@ export async function openDisposablePostgres(runtime) {
   const first = ['20260415_auth_sync_share.sql', '202604151710_library_bootstrap_rls_fix.sql'];
   migrations.splice(migrations.indexOf('20260530_projects.sql'), 1);
   migrations.splice(migrations.indexOf('20260530_project_sharing.sql'), 0, '20260530_projects.sql');
-  for (const name of [...first, ...migrations.filter((item) => !first.includes(item))]) {
+  const ordered = [...first, ...migrations.filter((item) => !first.includes(item))];
+  if (throughMigration && !ordered.includes(throughMigration)) {
+    await db.close();
+    throw new Error(`Unknown migration cutoff: ${throughMigration}`);
+  }
+  const selected = throughMigration ? ordered.slice(0, ordered.indexOf(throughMigration) + 1) : ordered;
+  for (const name of selected) {
     await db.exec(await readFile(join(root, 'supabase/migrations', name), 'utf8'));
   }
-  console.log(`Applied ${migrations.length} migrations to disposable PostgreSQL.`);
+  console.log(`Applied ${selected.length} migrations through ${selected.at(-1)} to disposable PostgreSQL.`);
   return db;
 }

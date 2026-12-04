@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import App from './App';
+import { getNavigationStorageKey, saveNavigationLocation } from './lib/setlistNavigationMemory';
 import { ToastProvider } from './components/Toast';
 import type { WorkspaceSnapshot } from './types';
 let fixture: WorkspaceSnapshot;
@@ -61,6 +62,10 @@ it.each(['songs', 'setlists'])('uses Tab for individual beats and Enter for bars
     { id: 'chorus', title: 'Chorus', bars: [{ id: 'bar-5', chords: ['Dm'] }] }
   ];
   const before = JSON.stringify(fixture);
+  if (mode === 'setlists') saveNavigationLocation(getNavigationStorageKey(null, null), {
+    version: 1, workspaceMode: 'setlists', view: 'detail', filter: { kind: 'all' },
+    parentFilter: { kind: 'all' }, setlistId: 'set', songId: 'entry',
+  });
   mount();
   await openKeyboard();
   expect(screen.getAllByText(mode === 'setlists' ? '服事歌單模式' : '歌曲庫模式')[0]).toBeInTheDocument();

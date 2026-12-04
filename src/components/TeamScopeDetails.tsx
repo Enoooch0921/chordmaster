@@ -1,5 +1,5 @@
 import { getTeamRoleDescription, getTeamRoleLabel } from '../constants/teamRoles';
-import { getTeamScopeBoundary, getTeamScopeSummary } from '../lib/teamScope';
+import { getTeamScopeSummary } from '../lib/teamScope';
 import { isTeamAdministrator } from '../lib/teamPermissions';
 import type { AppLanguage, LibraryRole, TeamManagementScope } from '../types';
 
@@ -9,27 +9,30 @@ interface TeamScopeDetailsProps {
   scope?: TeamManagementScope;
   className?: string;
   summaryLabel?: string;
+  onOpenChange?: (open: boolean) => void;
+  scopeStatus?: string;
 }
 
-export default function TeamScopeDetails({ language, role, scope, className = '', summaryLabel }: TeamScopeDetailsProps) {
+export default function TeamScopeDetails({ language, role, scope, className = '', summaryLabel, onOpenChange, scopeStatus }: TeamScopeDetailsProps) {
   const zh = language === 'zh';
   const all = isTeamAdministrator(role);
   const accessLabels = zh
-    ? { created: '自己建立', assigned: '被指派', administrator: '全團隊' }
-    : { created: 'Created', assigned: 'Assigned', administrator: 'Team access' };
+    ? { created: '自己建立', assigned: '歌單管理員', project: '專案繼承', administrator: '全團隊' }
+    : { created: 'Created', assigned: 'Setlist manager', project: 'Via project', administrator: 'Team access' };
   return (
-    <details className={`ui-details text-xs leading-5 text-stone-600 ${className}`}>
+    <details onToggle={event => onOpenChange?.(event.currentTarget.open)} className={`ui-details text-xs leading-5 text-stone-600 ${className}`}>
       <summary className="cursor-pointer py-1 marker:text-stone-400 hover:text-stone-700">
         {summaryLabel ?? getTeamScopeSummary(role, scope, language)}
         {!summaryLabel ? <span className="ml-2 text-stone-500">{zh ? '查看範圍' : 'View scope'}</span> : null}
       </summary>
       <div className="space-y-2 pb-2 pt-1">
         <p className="font-medium text-stone-600">{getTeamRoleLabel(role, language)}</p>
-        <p>{scope ? getTeamScopeBoundary(role, language) : getTeamRoleDescription(role, language)}</p>
-        {scope && role !== 'viewer' ? (
+        <p>{getTeamRoleDescription(role, language)}</p>
+        {scopeStatus && <p role="status">{scopeStatus}</p>}
+        {scope && (role !== 'viewer' || scope.projects.length > 0 || scope.setlists.length > 0) ? (
           <div className="max-h-52 space-y-2 overflow-y-auto pr-1">
             <div>
-              <p className="font-medium text-stone-600">{zh ? `${all ? '全部' : '自己建立的'}專案 · ${scope.projects.length}` : `${all ? 'All' : 'Own'} projects · ${scope.projects.length}`}</p>
+              <p className="font-medium text-stone-600">{zh ? `${all ? '全部' : '可管理的'}專案 · ${scope.projects.length}` : `${all ? 'All' : 'Managed'} projects · ${scope.projects.length}`}</p>
               {scope.projects.length ? <ul className="mt-0.5 space-y-0.5">
                 {scope.projects.map((project) => <li key={project.id} className="flex items-start gap-2">
                   <span className="min-w-0 flex-1 break-words">{project.name || (zh ? '未命名專案' : 'Untitled project')}</span>

@@ -118,7 +118,7 @@ it('waits for cloud shared projects before restoring or replacing the saved loca
 
 const openMembers = async () => {
   fireEvent.click(await screen.findByRole('button', { name: /^成員與權限/ }));
-  await screen.findByRole('heading', { name: /^成員與權限/ });
+  await screen.findByRole('heading', { name: /^專案成員與權限/ });
 };
 it('lets a team administrator appoint a project manager and refreshes the project roster', async () => {
   state.cloud = true;
@@ -171,7 +171,7 @@ it('puts project folders and loose setlists at the same root level without an Al
   fireEvent.click(within(root()).getByRole('button',{name:/^洛杉磯烈火/}));
   await within(root()).findByRole('button',{name:/^聚會一(?: |$)/});
   expect(within(root()).queryByRole('button',{name:/^臨時聚會(?: |$)/})).toBeNull();
-  fireEvent.click(within(document.querySelector('[data-setlist-panel-layer][data-ui-presence="visible"] [data-setlist-browser-header]')!).getByRole('button',{name:'歌單'}));
+  fireEvent.click(within(document.querySelector('[data-setlist-panel-layer][data-ui-presence="visible"] [data-setlist-browser-header]')!).getByRole('button',{name:'返回專案與歌單'}));
   fireEvent.click(await within(root()).findByRole('button',{name:/^臨時聚會(?: |$)/}));
   await screen.findByDisplayValue('臨時聚會');
   fireEvent.click(await screen.findByRole('button',{name:/返回.*歌單/}));
@@ -228,6 +228,10 @@ it('keeps a shared project setlist inside its folder and deduplicates its direct
  await waitFor(()=>expect(loadNavigationLocation(getNavigationStorageKey('user','team'))?.parentFilter).toEqual({kind:'shared-project',projectId:'la'}));
  fireEvent.click(screen.getByRole('button',{name:/返回.*歌單/}));
  await waitFor(()=>expect(within(document.querySelector('[data-setlist-panel-layer][data-ui-presence="visible"] [data-setlist-browser-header]')!).getByRole('heading',{name:'洛杉磯烈火'})).toBeInTheDocument());
+ const bar = within(document.querySelector<HTMLElement>('[data-topbar]')!);
+ expect(bar.getAllByText('專案').length).toBeGreaterThan(0);
+ expect(bar.getAllByText('洛杉磯烈火').length).toBeGreaterThan(0);
+ expect(bar.queryByText('聚會一')).toBeNull();
  expect(within(list()).getAllByRole('button',{name:/^聚會一(?: |$)/})).toHaveLength(1);
 });
 it('centralizes project members and permissions behind the folder entry and returns to that folder', async () => {
@@ -237,7 +241,7 @@ it('centralizes project members and permissions behind the folder entry and retu
   await within(detail as HTMLElement).findByText('測試成員');
   fireEvent.change(within(detail as HTMLElement).getByRole('combobox',{name:'測試成員的專案分享權限'}),{target:{value:'manager'}});
   await waitFor(()=>expect(state.changeRole).toHaveBeenCalledWith('la','member','manager'));
-  fireEvent.click(screen.getByRole('button',{name:'專案歌單'}));
+  fireEvent.click(screen.getByRole('button',{name:'返回專案歌單'}));
   await within(document.querySelector('[data-setlist-panel-layer][data-ui-presence="visible"] [data-setlist-scroll]')!).findByRole('button',{name:/^聚會一(?: |$)/});
   await waitFor(()=>expect(document.querySelector('[data-project-management-detail]')).toBeNull());
 });
@@ -250,7 +254,7 @@ it('keeps late membership results from replacing the newly opened project folder
   state.projectStatus.mockImplementation((id:string)=>id==='la'?first:Promise.resolve(status('成員乙')));
   saveNavigationLocation(getNavigationStorageKey('user','team'),{...remembered,view:'list'});mount();
   await waitFor(()=>expect(state.projectStatus).toHaveBeenCalledWith('la'));
-  fireEvent.click(within(document.querySelector('[data-setlist-panel-layer][data-ui-presence="visible"] [data-setlist-browser-header]')!).getByRole('button',{name:'歌單'}));
+  fireEvent.click(within(document.querySelector('[data-setlist-panel-layer][data-ui-presence="visible"] [data-setlist-browser-header]')!).getByRole('button',{name:'返回專案與歌單'}));
   fireEvent.click(await screen.findByRole('button',{name:/^另一專案/}));await screen.findByRole('button',{name:/^成員與權限：成員乙/});
   await act(async()=>resolveFirst(status('成員甲')));
   expect(screen.getByRole('button',{name:/^成員與權限/})).toHaveAccessibleName('成員與權限：成員乙');expect(screen.queryByRole('button',{name:/成員甲/})).toBeNull();
@@ -301,8 +305,8 @@ it('archives from the project title menu and restores the folder through archive
  fireEvent.click(await screen.findByRole('button',{name:'更多專案操作'}));
  fireEvent.click(await screen.findByRole('menuitem',{name:'取消歸檔'}));
  await screen.findByText('已將專案取消歸檔。');
- fireEvent.click(screen.getByRole('button',{name:'所有專案'}));
- fireEvent.click(within(document.querySelector('[data-project-management]')!).getByRole('button',{name:'歌單'}));
+ fireEvent.click(screen.getByRole('button',{name:'返回已歸檔專案'}));
+ fireEvent.click(within(document.querySelector('[data-project-management]')!).getByRole('button',{name:'返回專案與歌單'}));
  await screen.findByRole('button',{name:'專案操作：洛杉磯烈火'});
  expect(document.querySelector('[data-project-folder="la"]')).toBeInTheDocument();
 });

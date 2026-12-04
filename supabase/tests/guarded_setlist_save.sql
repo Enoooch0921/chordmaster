@@ -20,7 +20,7 @@ insert into auth.users(id,email) values ('83000000-0000-4000-8000-000000000001',
 insert into public.libraries(id,name,kind,owner_user_id) values ('guard','Guard','team','83000000-0000-4000-8000-000000000001');
 insert into public.library_members(library_id,user_id,role) values
  ('guard','83000000-0000-4000-8000-000000000001','owner'),
- ('guard','83000000-0000-4000-8000-000000000002','setlist_manager') on conflict do nothing;
+ ('guard','83000000-0000-4000-8000-000000000002','viewer') on conflict do nothing;
 insert into public.songs(id,library_id,title,content_json,created_by,updated_by) values
  ('s','guard','Source','{"title":"Source","originalKey":"D","currentKey":"D","sections":[{"id":"v","title":"Verse","bars":[{"id":"a","chords":["D"]}]}]}',
  '83000000-0000-4000-8000-000000000001','83000000-0000-4000-8000-000000000001');
@@ -30,7 +30,8 @@ insert into public.setlists(id,library_id,name,ai_revision,display_mode,created_
 insert into public.setlist_songs(id,setlist_id,song_id,order_index,override_json) values
  ('lead','list','s',0,'{}'),('ending','list','s',1,'{"overrideKey":"G","songData":{"title":"Ending","currentKey":"F","sections":[]},"sectionOrder":["v","v"]}'),
  ('unrelated','other','s',0,'{}');
-insert into public.user_setlist_memberships(user_id,setlist_id,role) values ('83000000-0000-4000-8000-000000000003','list','manager');
+insert into public.user_setlist_memberships(user_id,setlist_id,role) values ('83000000-0000-4000-8000-000000000003','list','manager'),
+ ('83000000-0000-4000-8000-000000000002','list','manager');
 insert into public.user_setlist_capo_overrides(user_id,setlist_song_id,capo) values ('83000000-0000-4000-8000-000000000003','ending',2);
 insert into chordmaster_private.mcp_connections(user_id,session_id,client_id,client_name,scopes) values
  ('83000000-0000-4000-8000-000000000001','owner-ai','fixture','Fixture AI',array['chordmaster.read','chordmaster.setlist.propose']);
@@ -119,10 +120,14 @@ select pg_temp.ok((select source_baseline->'sourceContent'=(select v from witnes
 insert into witness select 'lead-base',source_baseline from public.setlist_songs where id='lead';
 insert into witness select 'ending-score',override_json-'overrideKey' from public.setlist_songs where id='ending';
 select pg_temp.login('83000000-0000-4000-8000-000000000002','arranger-web');
-select pg_temp.ok(pg_temp.save(0,'[{"id":"encore","song_id":"s","order_index":2,"override_json":{"sourceSetlistSongId":"lead","expectedTeamRole":"setlist_manager","overrideKey":"A","songData":{"title":"untrusted"}}}]','Concert','setlist_manager'),
-  'team arranger duplicates exact performance entry');
+select pg_temp.fails($q$select pg_temp.save(0,'[{"id":"encore","song_id":"s","order_index":2,"override_json":{"sourceSetlistSongId":"lead","overrideKey":"A"}}]','Concert','setlist_manager')$q$,'42501');
+select pg_temp.login('83000000-0000-4000-8000-000000000001','owner-web');
+select pg_temp.ok(pg_temp.save(0,jsonb_build_array(jsonb_build_object('id','encore','song_id','s','order_index',2,
+  'override_json',override_json||'{"overrideKey":"A","sourceSetlistSongId":"lead"}'::jsonb))), 'administrator duplicates an entry with its canonical score')
+from public.setlist_songs where id='lead';
 select pg_temp.ok((select override_json->'songData'=(select override_json->'songData' from public.setlist_songs where id='lead') and source_baseline=(select v from witness where key='lead-base') from public.setlist_songs where id='encore'),
   'duplicate has canonical score and baseline');
+select pg_temp.login('83000000-0000-4000-8000-000000000002','arranger-web');
 select pg_temp.fails($q$select pg_temp.save(0,'[]','unauthorized rename','editor',array['encore'])$q$,'42501');
 select pg_temp.fails($q$select public.save_setlist_checked('guard','other',0,pg_temp.header(),'[]','{}','setlist_manager')$q$,'42501');
 select pg_temp.login('83000000-0000-4000-8000-000000000003','guest-web');

@@ -1,3 +1,4 @@
+import { scopedSetlistContent } from './scopedSetlistContent';
 import { getAdminResourceLibrary } from './adminResourceLibrary';
 import {
   AppNotification,
@@ -10,7 +11,7 @@ import {
   Project,
   SharedMemberRole,
   ProjectShareStatus,
-  ProjectManagerCandidate,
+  ScopedManagerCandidate,
   ShareContact,
   Setlist,
   SetlistAssignableMember,
@@ -27,6 +28,7 @@ import {
   StoredSong,
   TeamInvite,
   TeamManagementSnapshot,
+  TeamManagementScope,
   PendingTeamInvite,
   TeamSongArchiveResult,
   TeamSongDeleteResult,
@@ -340,14 +342,19 @@ export interface WorkspaceRepository {
   loadPersonalWorkspace(): Promise<WorkspaceSnapshot>;
   loadJoinedWorkspace(): Promise<Pick<WorkspaceSnapshot, 'joinedSetlists' | 'joinedProjects'>>;
   loadJoinedWorkspaceUpdate?(knownVersion: string | null): Promise<ConditionalSnapshot<JoinedWorkspace>>;
-  listProjectManagerCandidates(projectId: string): Promise<ProjectManagerCandidate[]>;
+  listProjectManagerCandidates(projectId: string): Promise<ScopedManagerCandidate[]>;
   appointProjectManager(projectId: string, userId: string): Promise<void>;
+  listSetlistManagerCandidates(setlistId: string): Promise<ScopedManagerCandidate[]>;
+  appointSetlistManager(setlistId: string, userId: string): Promise<void>;
+  revokeScopedManager(kind: 'project' | 'setlist', resourceId: string, userId: string): Promise<void>;
   getSharedManagerScope(kind: 'setlist' | 'project', id: string): Promise<'project' | 'setlist' | null>;
+  scopedSetlists?: typeof scopedSetlistContent;
   getAdminResourceLibrary(kind: 'setlist' | 'project', id: string): Promise<string | null>;
   listLibraries(): Promise<CloudLibrarySummary[]>;
   setActiveLibrary(libraryId: string | null): void;
   getPersonalLibraryId(): Promise<string>;
   createTeam(name: string): Promise<CloudLibrarySummary>;
+  getMyTeamManagementScope(libraryId: string, role: LibraryRole): Promise<TeamManagementScope | undefined>;
   getTeamManagement(libraryId: string): Promise<TeamManagementSnapshot>;
   createTeamInvite(libraryId: string, email: string, role: Exclude<LibraryRole, 'owner'>): Promise<TeamInvite>;
   getPendingTeamInvites(): Promise<PendingTeamInvite[]>;
@@ -920,6 +927,9 @@ export const createLocalRepository = (): WorkspaceRepository => ({
   },
   async listProjectManagerCandidates() { return []; },
   async appointProjectManager() { throw new Error('Cloud workspace required.'); },
+  async listSetlistManagerCandidates() { return []; },
+  async appointSetlistManager() { throw new Error('Cloud workspace required.'); },
+  async revokeScopedManager() { throw new Error('Cloud workspace required.'); },
   async getSharedManagerScope() { return null; },
   async getAdminResourceLibrary() { return null; },
   async listLibraries() {
@@ -934,6 +944,7 @@ export const createLocalRepository = (): WorkspaceRepository => ({
   async createTeam() {
     throw new Error('Please sign in before creating a team.');
   },
+  async getMyTeamManagementScope() { return undefined; },
   async getTeamManagement() {
     throw new Error('Please sign in before managing a team.');
   },
@@ -1768,6 +1779,9 @@ export const createCloudRepository = (params: {
         if (data === true) return;
         throw new Error('The setlist save was not confirmed.');
       }
+      if (error.code === '40001' && error.message?.includes('新的 AI 編排')) {
+        throw withWorkspaceResponseStatus({ ...error, message: '雲端歌單已有新的編排，請重新載入後再套用草稿。' }, result.status);
+      }
       if (retrying || existingSetlist?.ai_revision !== undefined || setlist.aiRevision !== undefined || previousSetlist?.aiRevision !== undefined
         || (error.code !== 'PGRST202' && error.code !== '42883')) throw withWorkspaceResponseStatus(error, result.status);
     }
@@ -1859,6 +1873,7 @@ export const createCloudRepository = (params: {
   return {
     checkConnection(signal) { return checkSupabaseConnection(signal); },
     loadLibraryDelta,
+    scopedSetlists: scopedSetlistContent,
     getAdminResourceLibrary,
     async getSharedManagerScope(kind, id) {
       if (!supabase) throw new Error('Supabase is not configured.');
@@ -1870,11 +1885,27 @@ export const createCloudRepository = (params: {
       if (!supabase) throw new Error('Supabase is not configured.');
       const { data, error } = await supabase.rpc('list_project_manager_candidates', { p_project_id: projectId });
       if (error) throw error;
-      return (data ?? []) as ProjectManagerCandidate[];
+      return (data ?? []) as ScopedManagerCandidate[];
     },
     async appointProjectManager(projectId, userId) {
       if (!supabase) throw new Error('Supabase is not configured.');
       const { error } = await supabase.rpc('appoint_project_manager', { p_project_id: projectId, p_user_id: userId });
+      if (error) throw error;
+    },
+    async listSetlistManagerCandidates(setlistId) {
+      if (!supabase) throw new Error('Supabase is not configured.');
+      const {data, error} = await supabase.rpc('list_setlist_manager_candidates', {p_setlist_id: setlistId});
+      if (error) throw error;
+      return (data ?? []) as ScopedManagerCandidate[];
+    },
+    async appointSetlistManager(setlistId, userId) {
+      if (!supabase) throw new Error('Supabase is not configured.');
+      const {error} = await supabase.rpc('appoint_setlist_manager', {p_setlist_id: setlistId, p_user_id: userId});
+      if (error) throw error;
+    },
+    async revokeScopedManager(kind, resourceId, userId) {
+      if (!supabase) throw new Error('Supabase is not configured.');
+      const {error} = await supabase.rpc('revoke_scoped_manager', {p_resource_type: kind, p_resource_id: resourceId, p_user_id: userId});
       if (error) throw error;
     },
     loadJoinedWorkspace,
@@ -1991,6 +2022,12 @@ export const createCloudRepository = (params: {
       const library = normalizeLibrarySummary(data);
       if (!library) throw new Error('Unable to create team.');
       return library;
+    },
+
+    async getMyTeamManagementScope(libraryId, role) {
+      const { data, error } = await supabase.rpc('get_my_team_management_scope', { p_library_id: libraryId });
+      if (error) throw error;
+      return normalizeTeamManagementScope(data, role);
     },
 
     async getTeamManagement(libraryId) {

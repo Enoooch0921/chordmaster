@@ -8,15 +8,15 @@ insert into auth.users(id,email,aud,role,encrypted_password,email_confirmed_at,r
  ('00000000-0000-0000-0000-000000000101','history-owner@test.invalid','authenticated','authenticated','',now(),'{}','{}',now(),now()),
  ('00000000-0000-0000-0000-000000000102','history-viewer@test.invalid','authenticated','authenticated','',now(),'{}','{}',now(),now()),
  ('00000000-0000-0000-0000-000000000103','history-outsider@test.invalid','authenticated','authenticated','',now(),'{}','{}',now(),now()),
- ('00000000-0000-0000-0000-000000000104','history-editor@test.invalid','authenticated','authenticated','',now(),'{}','{}',now(),now());
+ ('00000000-0000-0000-0000-000000000104','history-admin@test.invalid','authenticated','authenticated','',now(),'{}','{}',now(),now());
 insert into public.libraries(id,name,kind,owner_user_id) values('history-team','Undo fixture','team','00000000-0000-0000-0000-000000000101');
 insert into public.library_members(library_id,user_id,role) values
  ('history-team','00000000-0000-0000-0000-000000000101','owner'),('history-team','00000000-0000-0000-0000-000000000102','viewer'),
- ('history-team','00000000-0000-0000-0000-000000000104','editor') on conflict do nothing;
+ ('history-team','00000000-0000-0000-0000-000000000104','admin') on conflict do nothing;
 insert into public.projects(id,library_id,name,created_by,updated_by) values
  ('history-project','history-team','Original project','00000000-0000-0000-0000-000000000101','00000000-0000-0000-0000-000000000101'),
  ('history-other','history-team','Other project','00000000-0000-0000-0000-000000000101','00000000-0000-0000-0000-000000000101'),
- ('history-editor-project','history-team','Editor project','00000000-0000-0000-0000-000000000104','00000000-0000-0000-0000-000000000104');
+ ('history-admin-project','history-team','Admin project','00000000-0000-0000-0000-000000000104','00000000-0000-0000-0000-000000000104');
 insert into public.songs(id,library_id,title,content_json,created_by,updated_by) values
  ('history-song','history-team','Song','{"title":"Song","originalKey":"C","currentKey":"C","timeSignature":"4/4","sections":[]}',
  '00000000-0000-0000-0000-000000000101','00000000-0000-0000-0000-000000000101');
@@ -27,8 +27,8 @@ insert into public.setlist_songs(id,setlist_id,song_id,order_index,override_json
  ('history-b','history-list','history-song',1,'{"overrideKey":"D","sectionOrder":[]}');
 insert into public.user_project_memberships(user_id,project_id,role) values('00000000-0000-0000-0000-000000000102','history-project','viewer');
 insert into public.user_setlist_memberships(user_id,setlist_id) values('00000000-0000-0000-0000-000000000102','history-list');
-insert into public.setlist_editor_assignments(setlist_id,library_id,user_id,assigned_by) values
- ('history-list','history-team','00000000-0000-0000-0000-000000000104','00000000-0000-0000-0000-000000000101');
+insert into public.user_setlist_memberships(user_id,setlist_id,role,manager_only) values
+ ('00000000-0000-0000-0000-000000000103','history-list','manager',true);
 insert into public.user_setlist_capo_overrides(user_id,setlist_song_id,capo) values('00000000-0000-0000-0000-000000000102','history-a',3);
 select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000101',true);
 set local role authenticated;
@@ -70,7 +70,7 @@ select pg_temp.assert_history((select count(*)=2 from public.setlist_songs where
 select pg_temp.assert_history((select source_baseline=current_setting('history.baseline')::jsonb from public.setlist_songs where id='history-a'),'server source baseline restored');
 reset role;
 select pg_temp.assert_history(exists(select 1 from public.user_setlist_memberships where setlist_id='history-list'),'setlist membership restored');
-select pg_temp.assert_history(exists(select 1 from public.setlist_editor_assignments where setlist_id='history-list'),'editor assignment restored');
+select pg_temp.assert_history(exists(select 1 from public.user_setlist_memberships where setlist_id='history-list' and user_id='00000000-0000-0000-0000-000000000103' and role='manager'),'scoped manager restored');
 select pg_temp.assert_history((select capo=3 from public.user_setlist_capo_overrides where setlist_song_id='history-a'),'other member capo restored');
 set local role authenticated;
 select pg_temp.history_error($q$select public.trash_workspace_resources('history-team','[{"type":"setlist","id":"history-list","expected":{"name":"Meeting"}},{"type":"setlist","id":"history-list","expected":{"name":"Meeting"}}]')$q$);
@@ -92,22 +92,24 @@ select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000104'
 select set_config('history.assigned_receipt',public.trash_workspace_resource('history-team','setlist','history-list','{"name":"Meeting"}')::text,true);
 select set_config('chordmaster.restore_trash_id',current_setting('history.assigned_receipt'),true);
 select pg_temp.assert_history(not public.is_workspace_history_restore('history-list','history-team','history-project','00000000-0000-0000-0000-000000000101'),'client receipt GUC cannot forge trusted restore context');
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000102',true);
 select pg_temp.history_error($q$insert into public.setlists(id,library_id,name,project_id,created_by) values('history-list','history-team','Forged restore','history-project','00000000-0000-0000-0000-000000000104')$q$);
 select pg_temp.history_error('insert into chordmaster_private.workspace_restore_context(backend_pid,transaction_id,trash_id) values(pg_backend_pid(),txid_current(),current_setting(''history.assigned_receipt'')::uuid)');
+select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000104',true);
 select public.restore_workspace_resource(current_setting('history.assigned_receipt')::uuid);
-select pg_temp.assert_history(public.can_write_setlist('history-list'),'assigned editor can restore their deleted setlist');
+select pg_temp.assert_history(public.can_write_setlist('history-list'),'administrator can restore their deleted setlist');
 select set_config('history.assigned_receipt',public.trash_workspace_resource('history-team','setlist','history-list','{"name":"Meeting"}')::text,true);
 reset role;
 update public.library_members set role='viewer' where library_id='history-team' and user_id='00000000-0000-0000-0000-000000000104';
 set local role authenticated;
 select pg_temp.history_error($q$select public.restore_workspace_resource(current_setting('history.assigned_receipt')::uuid)$q$);
 reset role;
-select pg_temp.assert_history(not exists(select 1 from public.setlists where id='history-list'),'demoted editor restore rolls back the entire setlist');
-select pg_temp.assert_history(not exists(select 1 from public.setlist_editor_assignments where setlist_id='history-list'),'failed restore does not revive delegated access');
-update public.library_members set role='editor' where library_id='history-team' and user_id='00000000-0000-0000-0000-000000000104';
+select pg_temp.assert_history(not exists(select 1 from public.setlists where id='history-list'),'demoted administrator restore rolls back the entire setlist');
+select pg_temp.assert_history(not exists(select 1 from public.user_setlist_memberships where setlist_id='history-list' and user_id='00000000-0000-0000-0000-000000000103' and role='manager'),'failed restore does not revive delegated access');
+update public.library_members set role='admin' where library_id='history-team' and user_id='00000000-0000-0000-0000-000000000104';
 set local role authenticated;
 select public.restore_workspace_resource(current_setting('history.assigned_receipt')::uuid);
-select set_config('history.revoke_receipt',public.trash_workspace_resource('history-team','project','history-editor-project','{"name":"Editor project","archived":false}')::text,true);
+select set_config('history.revoke_receipt',public.trash_workspace_resource('history-team','project','history-admin-project','{"name":"Admin project","archived":false}')::text,true);
 reset role;
 update public.library_members set role='viewer' where library_id='history-team' and user_id='00000000-0000-0000-0000-000000000104';
 set local role authenticated;

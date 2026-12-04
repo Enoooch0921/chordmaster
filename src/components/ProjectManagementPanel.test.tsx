@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeAll, expect, it, vi } from 'vitest';
 vi.mock('./useAnchoredPortalPanel',()=>({useAnchoredPortalPanel:()=>({panelStyle:{position:'fixed',top:0,left:0},placement:'bottom',isPositioned:true,transformOrigin:'top right'})}));
-import ProjectManagementPanel from './ProjectManagementPanel';
+import ProjectManagementPanel, { MembersPanel } from './ProjectManagementPanel';
 import type { ComponentProps } from 'react';
 const project = { id:'la', name:'洛杉磯烈火', createdAt:1, updatedAt:1 };
 const member = {userId:'anna',name:'安娜',email:'anna@example.invalid',role:'viewer' as const,joinedAt:''};
@@ -18,18 +18,18 @@ it('shows either the project index or one detail and returns focus to the opened
  expect(screen.queryByRole('button',{name:/洛杉磯烈火/})).toBeNull();
  expect(screen.queryByRole('button',{name:'新增'})).toBeNull();
  expect(screen.getByText('安娜')).toBeVisible();expect(screen.getByRole('combobox',{name:'安娜的專案分享權限'})).toHaveValue('viewer');
- fireEvent.click(screen.getByRole('button',{name:'所有專案'}));expect(options.onInspect).toHaveBeenLastCalledWith(null);
+ fireEvent.click(screen.getByRole('button',{name:'返回專案管理'}));expect(options.onInspect).toHaveBeenLastCalledWith(null);
  view.rerender(<ProjectManagementPanel {...options}/>);
  expect(screen.getByRole('button',{name:/洛杉磯烈火/})).toHaveFocus();
 });
 it('shows explicit role choices without duplicating the project setlist list',async()=>{
  const options=props({project});render(<ProjectManagementPanel {...options}/>);
  const headings=screen.getAllByRole('heading',{level:3}).map(node=>node.textContent);
- expect(headings).toEqual(['成員與權限1']);
+ expect(headings).toEqual(['專案成員與權限1']);
  expect(screen.queryByRole('button',{name:/聚會一/})).toBeNull();
  fireEvent.change(screen.getByRole('combobox',{name:'安娜的專案分享權限'}),{target:{value:'manager'}});
  await waitFor(()=>expect(options.onRoleChange).toHaveBeenCalledWith(project,member,'manager'));
- expect(screen.getByText('專案管理員可調整專案內各份歌單的調性與歌序。')).toBeVisible();
+ expect(screen.getByText('專案管理員可建立、編輯及刪除專案內的歌單。')).toBeVisible();
 });
 it('keeps project destruction in a menu and honors management permissions',async()=>{
  const options=props({project});const view=render(<ProjectManagementPanel {...options}/>);
@@ -64,7 +64,7 @@ it('lists only the individually shared setlists for a child-only member and keep
   expect(screen.getByText('個別歌單 · 上午聚會').parentElement).toHaveTextContent('歌單管理員');
   expect(screen.getByText('個別歌單 · 晚禱').parentElement).toHaveTextContent('歌單唯讀');
   expect(screen.queryByText('直接加入專案')).toBeNull();
-  expect(screen.getByText('團隊曲庫').parentElement).toHaveTextContent('歌曲管理員');
+  expect(screen.getByText('團隊曲庫').parentElement).toHaveTextContent('歌曲庫管理員');
   expect(screen.queryByRole('combobox')).toBeNull();
   expect(screen.queryByRole('button', { name:'安娜的專案分享操作' })).toBeNull();
 });
@@ -128,7 +128,7 @@ it('shows project role names in English and saves their unchanged sharing values
 
 it('only offers verified team administrators an appointment and loads candidates on demand', async () => {
   const candidate = {userId:'solo',name:'只加入歌單的成員'};
-  const actions = {loadProjectManagerCandidates:vi.fn().mockResolvedValue([candidate]),onAppointProjectManager:vi.fn().mockResolvedValue(undefined)};
+  const actions = {loadManagerCandidates:vi.fn().mockResolvedValue([candidate]),onAppointManager:vi.fn().mockResolvedValue(undefined)};
   const status = {...props().memberStatus!,canManageMembers:true,canAppointProjectManagers:false};
   const options = props({project,...actions, memberStatus:status});
   const view = render(<ProjectManagementPanel {...options}/>);
@@ -137,17 +137,17 @@ it('only offers verified team administrators an appointment and loads candidates
   expect(screen.getByRole('button',{name:'安娜的專案分享操作'})).toBeVisible();
   view.rerender(<ProjectManagementPanel {...options} memberStatus={{...status,canAppointProjectManagers:true}}/>);
   const trigger = screen.getByRole('button',{name:'任命專案管理員'});
-  expect(actions.loadProjectManagerCandidates).not.toHaveBeenCalled();
+  expect(actions.loadManagerCandidates).not.toHaveBeenCalled();
   fireEvent.click(trigger);
   const select = await screen.findByRole('combobox',{name:'選擇成員'});
-  expect(actions.loadProjectManagerCandidates).toHaveBeenCalledWith(project.id);
+  expect(actions.loadManagerCandidates).toHaveBeenCalledWith('project',project.id);
   const confirm = screen.getByRole('button',{name:'確認任命'});
   expect(confirm).toBeDisabled();
   fireEvent.change(select,{target:{value:candidate.userId}});
   fireEvent.click(confirm);
   await screen.findByText('已任命只加入歌單的成員為專案管理員。');
   expect(trigger).toHaveFocus();
-  expect(actions.onAppointProjectManager).toHaveBeenCalledWith(project.id,candidate.userId);
+  expect(actions.onAppointManager).toHaveBeenCalledWith('project',project.id,candidate.userId);
   expect(screen.queryByRole('combobox',{name:'選擇成員'})).toBeNull();
 });
 
@@ -165,7 +165,7 @@ it('recovers candidate loading and appointment failures and clears the picker on
   const candidate = {userId:'solo',name:'Alex'};
   const load = vi.fn().mockRejectedValueOnce(Error('offline')).mockResolvedValue([candidate]);
   const appoint = vi.fn().mockRejectedValueOnce(Error('permission changed'));
-  const opts=props({project,language:'en',memberStatus:{...props().memberStatus!,canAppointProjectManagers:true},loadProjectManagerCandidates:load,onAppointProjectManager:appoint});
+  const opts=props({project,language:'en',memberStatus:{...props().memberStatus!,canAppointProjectManagers:true},loadManagerCandidates:load,onAppointManager:appoint});
   const view = render(<ProjectManagementPanel {...opts}/>);
   fireEvent.click(screen.getByRole('button',{name:'Appoint a project manager'}));
   await screen.findByRole('alert');
@@ -178,4 +178,61 @@ it('recovers candidate loading and appointment failures and clears the picker on
   expect(screen.getByRole('button',{name:'Appoint a project manager'})).toHaveAttribute('aria-expanded','false');
   expect(screen.queryByRole('combobox',{name:'Choose a member'})).toBeNull();
   expect(appoint).toHaveBeenCalledOnce();
+});
+
+
+it('delegates only this setlist even when the actor cannot administer sharing, and represents inherited management once',async()=>{
+  const editor = {userId:'songEditor',name:'編輯同工',email:'',joinedAt:'',teamRole:'editor' as const,
+    sources:[{kind:'setlist' as const,id:list.id,name:list.name,role:'manager' as const}]};
+  const inherited = {userId:'projectLead',name:'專案同工',email:'',joinedAt:'',sources:[
+    {kind:'project' as const,id:project.id,name:project.name,role:'manager' as const},
+    {kind:'setlist' as const,id:list.id,name:list.name,role:'manager' as const}
+  ]};
+  const candidates = [{userId:'new',name:'團隊成員'}];
+  const load = vi.fn().mockResolvedValue(candidates);
+  const appoint = vi.fn().mockResolvedValue(undefined);
+  const revoke = vi.fn();
+  const opts: ComponentProps<typeof MembersPanel> = {language:'zh',kind:'setlist',id:list.id,name:list.name,meta:'',actions:[],backLabel:'返回',onBack:vi.fn(),
+    canViewMembers:true,canShare:false,memberStatus:{...props().memberStatus!,canManageMembers:false,canAppointSetlistManagers:true,participants:[editor,inherited]},
+    membersLoading:false,membersError:false,sharing:false,onRefresh:vi.fn(),onShare:vi.fn(),onRoleChange:vi.fn(),onRemove:vi.fn(),
+    loadManagerCandidates:load,onAppointManager:appoint,onRevokeManager:revoke};
+  const view = render(<MembersPanel {...opts}/>);
+  const inheritedRow = within(screen.getByText(inherited.name).closest('li')!);
+  expect(inheritedRow.getByText('專案管理員')).toBeVisible();
+  expect(inheritedRow.queryByText('歌單管理員')).toBeNull();
+  expect(inheritedRow.queryByRole('button')).toBeNull();
+  const editorRow = within(screen.getByText(editor.name).closest('li')!);
+  expect(editorRow.getByText('團隊曲庫').parentElement).toHaveTextContent('管理員');
+  expect(editorRow.getByText('直接指派').parentElement).toHaveTextContent('歌單管理員');
+  fireEvent.click(editorRow.getByRole('button',{name:'編輯同工的歌單管理職務'}));
+  fireEvent.click(await screen.findByRole('menuitem',{name:'解除歌單管理員'}));
+  expect(revoke).toHaveBeenCalledWith('setlist',list.id,editor);
+  expect(opts.onRemove).not.toHaveBeenCalled();
+  const button=screen.getByRole('button',{name:'任命歌單管理員'});
+  fireEvent.click(button);
+  fireEvent.change(await screen.findByRole('combobox',{name:'選擇成員'}),{target:{value:'new'}});
+  fireEvent.click(screen.getByRole('button',{name:'確認任命'}));
+  await screen.findByText('已任命團隊成員為歌單管理員。');
+  expect(appoint).toHaveBeenCalledWith('setlist',list.id,'new');
+  expect(load).toHaveBeenCalledWith('setlist',list.id);
+  view.rerender(<MembersPanel {...opts} memberStatus={{...opts.memberStatus!,canAppointSetlistManagers:false}}/>);
+  expect(screen.queryByRole('button',{name:'任命歌單管理員'})).toBeNull();
+  expect(editorRow.queryByRole('button')).toBeNull();
+});
+
+
+it('uses the actual return destination for the index, archived projects and project details', () => {
+  const opts=props({language:'en'});
+  const view=render(<ProjectManagementPanel {...opts}/>);
+  fireEvent.click(screen.getByRole('button',{name:'Back to projects and setlists'}));
+  expect(opts.onBack).toHaveBeenCalledOnce();
+  view.rerender(<ProjectManagementPanel {...opts} indexBackLabel="Sunday services"/>);
+  fireEvent.click(screen.getByRole('button',{name:'Sunday services'}));
+  expect(opts.onBack).toHaveBeenCalledTimes(2);
+  view.rerender(<ProjectManagementPanel {...opts} project={project} archivedOnly/>);
+  expect(screen.getByRole('heading',{name:/Project members and permissions/})).toBeVisible();
+  fireEvent.click(screen.getByRole('button',{name:'Back to archived projects'}));
+  view.rerender(<ProjectManagementPanel {...opts} project={project} projectBackLabel="Sunday setlists"/>);
+  fireEvent.click(screen.getByRole('button',{name:'Sunday setlists'}));
+  expect(opts.onInspect).toHaveBeenCalledTimes(2);
 });

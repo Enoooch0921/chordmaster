@@ -4,10 +4,10 @@ import { Users, CloudAlert, Archive, ArchiveRestore, ChevronDown, ChevronLeft, C
 import type { AppLanguage, JoinedProject, Project, SharedMemberRole, ProjectShareStatus, Setlist, ShareParticipant } from '../types';
 import { getTeamRoleLabel } from '../constants/teamRoles';
 import { isTeamAdministrator } from '../lib/teamPermissions';
-import { canManageShareMembers, directShareRole } from '../lib/sharedMemberAccess';
+import { canManageShareMembers, directShareRole, managerAppointmentAccess } from '../lib/sharedMemberAccess';
 import { AnimatedPopover } from './ui/InteractionMotion';
 import { useAnchoredPortalPanel } from './useAnchoredPortalPanel';
-import ProjectManagerAppointment, { type ProjectManagerAppointmentActions } from './ProjectManagerAppointment';
+import ScopedManagerAppointment, { type ScopedManagerAppointmentActions } from './ScopedManagerAppointment';
 import './ProjectManagementPanel.css';
 
 type Action = { label: string; icon: ReactNode; run: () => void; danger?: boolean; disabled?: boolean };
@@ -62,13 +62,14 @@ const sharingRoleLabels = {
   },
 };
 
-function SharedMemberRow({ language, kind, id, member, canManage, canAppointProjectManagers, busy, onRoleChange, onRemove }: {
+function SharedMemberRow({ language, kind, id, member, canManage, appointmentAccess, busy, onRoleChange, onRevokeManager, onRemove }: {
   language: AppLanguage;
   kind: 'project' | 'setlist';
   id: string;
   member: ShareParticipant;
   canManage: boolean;
-  canAppointProjectManagers?: boolean;
+  appointmentAccess?: boolean;
+  onRevokeManager?: () => void;
   busy: boolean;
   onRoleChange: (role: SharedMemberRole) => Promise<void>;
   onRemove: () => void;
@@ -80,14 +81,17 @@ function SharedMemberRow({ language, kind, id, member, canManage, canAppointProj
   const roles = sharingRoleLabels[language];
   const directRole = directShareRole(member, kind, id);
   const otherSources = member.sources?.filter(source => source.kind !== kind || source.id !== id) ?? [];
-  const canChangeProjectManagers = kind !== 'project' || canAppointProjectManagers !== false;
-  const canEdit = directRole !== null && canManage && canChangeProjectManagers;
-  const canRemove = directRole !== null && canManage && (canChangeProjectManagers || directRole === 'viewer');
+  // Personal shares and older servers use one editable sharing role. In a team,
+  // management is a distinct assignment with its own appointment/revocation RPC.
+  const teamScope = appointmentAccess !== undefined;
+  const canEdit = directRole !== null && canManage && !teamScope;
+  const canRemove = directRole !== null && canManage && (!teamScope || directRole === 'viewer');
   const projectManagerSource = kind === 'setlist' ? otherSources.find(source => source.kind === 'project' && source.role === 'manager') : undefined;
   const inheritedManager = Boolean(projectManagerSource || (kind === 'setlist' && !member.sources && member.inheritsProjectManager));
   const wholeTeam = member.teamRole && isTeamAdministrator(member.teamRole);
   const scope = kind === 'project' ? (zh ? '專案' : 'project') : (zh ? '歌單' : 'setlist');
   const directScope = kind === 'project' ? (zh ? '直接加入專案' : 'Joined project directly') : (zh ? '直接加入歌單' : 'Joined setlist directly');
+  const canRevoke = appointmentAccess === true && directRole === 'manager' && !inheritedManager && onRevokeManager;
   const scopeLabelId = useId();
   const changeRole = async (role: SharedMemberRole) => {
     if (!canEdit || role === directRole) return;
@@ -97,7 +101,7 @@ function SharedMemberRow({ language, kind, id, member, canManage, canAppointProj
   };
 
   const directSharingRow = directRole && <div className="pm-member-grant">
-      <span id={scopeLabelId}>{directScope}</span>
+      <span id={scopeLabelId}>{teamScope && directRole === 'manager' ? (zh ? '直接指派' : 'Direct appointment') : directScope}</span>
       {canEdit ? <span className="pm-role-control" lang={zh ? 'zh-Hant' : 'en'} data-swipe-ignore>
         <select aria-label={zh ? name + '的' + scope + '分享權限' : 'Direct ' + scope + ' sharing role for ' + name} aria-describedby={scopeLabelId}
           value={pendingRole ?? directRole} disabled={disabled}
@@ -112,9 +116,13 @@ function SharedMemberRow({ language, kind, id, member, canManage, canAppointProj
       <span>{source.kind === 'project' ? (zh ? '繼承自專案' : 'From project') : (zh ? '個別歌單' : 'Setlist access')} · {source.name || (source.kind === 'project' ? (zh ? '未命名專案' : 'Untitled project') : (zh ? '未命名歌單' : 'Untitled setlist'))}</span>
       <span>{roles[source.kind][source.role]}</span>
     </div>);
-  const shareActions = canRemove && <span data-swipe-ignore>
-    <ManagementActions label={zh ? name + '的' + scope + '分享操作' : 'Direct ' + scope + ' sharing actions for ' + name} disabled={disabled}
-      actions={[{ label: zh ? '移除' + scope + '分享權限' : 'Remove direct ' + scope + ' sharing access', icon: <Trash2 size={16}/>, danger: true, run: onRemove }]}/>
+  const shareActions = (canRemove || canRevoke) && <span data-swipe-ignore>
+    <ManagementActions label={canRevoke
+      ? (zh ? name + '的' + scope + '管理職務' : scope + ' manager actions for ' + name)
+      : (zh ? name + '的' + scope + '分享操作' : 'Direct ' + scope + ' sharing actions for ' + name)} disabled={disabled}
+      actions={canRevoke
+        ? [{ label: zh ? '解除' + scope + '管理員' : 'Revoke ' + scope + ' manager role', icon: <Trash2 size={16}/>, danger:true, run:onRevokeManager }]
+        : [{ label: zh ? '移除' + scope + '分享權限' : 'Remove direct ' + scope + ' sharing access', icon: <Trash2 size={16}/>, danger:true, run:onRemove }]}/>
   </span>;
   return <div className="pm-member" aria-busy={disabled}>
     {member.picture
@@ -139,7 +147,7 @@ function SharedMemberRow({ language, kind, id, member, canManage, canAppointProj
             <span>{projectManagerSource ? (zh ? '繼承自專案 · ' : 'From project · ') + projectManagerSource.name : (zh ? '繼承自專案' : 'From project')}</span>
             <span>{roles.project.manager}</span>
           </div>
-          {directRole && <details className="pm-additional-sharing">
+          {!teamScope && directRole && <details className="pm-additional-sharing">
             <summary><ChevronRight size={14} aria-hidden="true"/>{zh ? '個別歌單分享設定' : 'Direct setlist sharing settings'}</summary>
             <p>{zh ? '此成員可透過專案管理這份歌單。' : 'This member can manage the setlist through the project.'}</p>
             {directSharingRow}
@@ -161,7 +169,7 @@ export function MembersButton({ language, kind, status, loading, error, onClick 
   language: AppLanguage; kind: 'project' | 'setlist'; status: ProjectShareStatus | null;
   loading: boolean; error: boolean; onClick: () => void;
 }) {
-  const canAppoint = kind === 'project' && status?.canAppointProjectManagers === true;
+  const canAppoint = managerAppointmentAccess(status, kind) === true;
   if (!error && !status?.activeToken && !status?.participants.length && !canAppoint) return null;
   const zh = language === 'zh';
   const label = zh ? '成員與權限' : 'Members and permissions';
@@ -177,17 +185,21 @@ export function MembersButton({ language, kind, status, loading, error, onClick 
 }
 
 export function MembersPanel({ language, kind, id, name, meta, actions, backLabel, onBack, canViewMembers,
-  canShare, memberStatus, membersLoading, membersError, sharing, allowLegacyManagement = true, onRefresh, onShare, onRoleChange, onRemove, loadProjectManagerCandidates, onAppointProjectManager }: ProjectManagerAppointmentActions & {
+  canShare, memberStatus, membersLoading, membersError, sharing, allowLegacyManagement = true, onRefresh, onShare, onRoleChange, onRemove, loadManagerCandidates, onAppointManager, onRevokeManager }: ScopedManagerAppointmentActions & {
   language: AppLanguage; kind: 'project' | 'setlist'; id: string; name: string; meta: string; actions: Action[];
   backLabel: string; onBack: () => void; canViewMembers: boolean; canShare: boolean; memberStatus: ProjectShareStatus | null;
   membersLoading: boolean; membersError: boolean; sharing: boolean; allowLegacyManagement?: boolean; onRefresh: () => void; onShare: () => void;
   onRoleChange: (member: ShareParticipant, role: SharedMemberRole) => Promise<void>; onRemove: (member: ShareParticipant) => void;
+  onRevokeManager?: (kind: 'project' | 'setlist', id: string, member: ShareParticipant) => void;
 }) {
   const zh = language === 'zh';
   const heading = useRef<HTMLHeadingElement>(null);
   const headingId = useId();
   const [pendingHere, setPending] = useState(false);
   const participants = memberStatus?.participants ?? [];
+  const appointmentAccess = managerAppointmentAccess(memberStatus, kind);
+  const sectionTitle = kind === 'project' ? (zh ? '專案成員與權限' : 'Project members and permissions')
+    : (zh ? '歌單成員與權限' : 'Setlist members and permissions');
   const includesTeamManagers = participants.some(member => member.teamRole && isTeamAdministrator(member.teamRole));
   const canManage = canManageShareMembers(memberStatus, allowLegacyManagement && canShare);
   useLayoutEffect(() => { heading.current?.focus({ preventScroll: true }); }, [id]);
@@ -206,29 +218,31 @@ export function MembersPanel({ language, kind, id, name, meta, actions, backLabe
     <div className="pm-scroll" data-project-scroll>
       <div data-project-management-detail={kind === 'project' ? id : undefined} data-members-detail={kind}>
         <section className='pm-section' aria-labelledby={headingId} data-project-sharing-id={kind === 'project' ? id : undefined} aria-busy={membersLoading || pendingHere}>
-          <div className='pm-section-heading'><h3 id={headingId}>{zh ? '成員與權限' : 'Members and permissions'}{canViewMembers && <span>{membersLoading && !memberStatus ? '…' : participants.length}</span>}</h3>
+          <div className='pm-section-heading'><h3 id={headingId}>{sectionTitle}{canViewMembers && <span>{membersLoading && !memberStatus ? '…' : participants.length}</span>}</h3>
             <div className='pm-section-actions'>{canViewMembers && <button type='button' className='pm-icon-button' aria-label={zh ? '重新整理成員' : 'Refresh members'} disabled={membersLoading || pendingHere} onClick={onRefresh}><RefreshCw size={16} /></button>}{canShare && <button type='button' className='pm-text-button ui-press' disabled={sharing} onClick={onShare}><Share2 size={15} />{sharing ? (zh ? '準備中…' : 'Preparing…') : (zh ? '邀請' : 'Invite')}</button>}</div>
           </div>
           {canViewMembers && <p className="pm-roster-note">{kind === 'project'
             ? (zh ? '專案分享涵蓋所有歌單，個別分享適用於列出的歌單。' : 'Project sharing covers every setlist. Individual grants apply to the listed setlists.')
             : (zh ? '共享權限來自這份歌單或所屬專案。' : 'Shared access comes from this setlist or its parent project.')}
             {includesTeamManagers && (zh ? ' 團隊擁有者和總管理員可管理全團隊的專案與歌單。' : ' Team owners and administrators can manage all projects and setlists in their team.')}</p>}
-          {kind === 'project' && canViewMembers && !membersError && memberStatus?.canAppointProjectManagers === true
-            && loadProjectManagerCandidates && onAppointProjectManager && <ProjectManagerAppointment key={id} projectId={id} language={language}
-              loadProjectManagerCandidates={loadProjectManagerCandidates} onAppointProjectManager={onAppointProjectManager}/>}
+          {canViewMembers && !membersError && appointmentAccess === true
+            && loadManagerCandidates && onAppointManager && <ScopedManagerAppointment key={kind + id} resourceId={id} kind={kind} language={language}
+              loadManagerCandidates={loadManagerCandidates} onAppointManager={onAppointManager}/>}
           {!canViewMembers ? <p className='pm-message'>{zh ? '目前無法查看共享成員。' : 'Shared members are unavailable.'}</p>
             : membersError ? <p role='alert' className='pm-message pm-error'>{zh ? '無法載入成員。請重新整理再試。' : 'Members could not be loaded. Refresh to retry.'}</p>
             : membersLoading && !memberStatus ? <div role='status' className='pm-loading'>{zh ? '正在載入成員…' : 'Loading members…'}</div>
             : <>
               {participants.length > 0 ? <ul className='pm-members'>{participants.map(member =>
                 <li key={member.userId}>
-                  <SharedMemberRow language={language} kind={kind} id={id} canManage={canManage} canAppointProjectManagers={memberStatus?.canAppointProjectManagers} member={member} busy={membersLoading || pendingHere}
+                  <SharedMemberRow language={language} kind={kind} id={id} canManage={canManage} appointmentAccess={appointmentAccess} member={member} busy={membersLoading || pendingHere}
+                    onRevokeManager={onRevokeManager ? () => onRevokeManager(kind, id, member) : undefined}
                     onRoleChange={role => changeRole(member, role)} onRemove={() => onRemove(member)}/>
                 </li>
               )}</ul> : <p className='pm-message'>{zh ? (kind === 'project' ? '尚無共享成員。邀請團員加入，一起使用專案歌單。' : '尚無共享成員。邀請團員加入這份歌單。') : (kind === 'project' ? 'No shared members yet. Invite your team to use this project’s setlists.' : 'No shared members yet. Invite your team to this setlist.')}</p>}
               {participants.length > 0 && <p className='pm-permission-note'>{kind === 'project'
-                ? (zh ? '專案管理員可調整專案內各份歌單的調性與歌序。' : 'Project managers can change keys and song order across the project’s setlists.')
-                : (zh ? '歌單管理員可調整這份歌單的調性與歌序。專案管理員也能調整專案裡的歌單。' : 'Setlist managers can change keys and song order here. Project managers can do this across the project’s setlists.')}</p>}
+                ? (zh ? '專案管理員可建立、編輯及刪除專案內的歌單。' : 'Project managers can create, edit and delete setlists in this project.')
+                  + (appointmentAccess === undefined ? '' : (zh ? '也能任免這些歌單的管理員。' : ' They can also appoint and remove managers for those setlists.'))
+                : (zh ? '歌單管理員可從歌曲庫選歌、增減曲目，並調整這場演出的歌序、調性與備註。' : 'Setlist managers can add songs from the library, remove songs, and change song order, keys and performance notes here.')}</p>}
             </>}
         </section>
       </div>
@@ -236,7 +250,7 @@ export function MembersPanel({ language, kind, id, name, meta, actions, backLabe
   </div>;
 }
 
-interface Props extends ProjectManagerAppointmentActions {
+interface Props extends ScopedManagerAppointmentActions {
   language: AppLanguage;
   projects: Project[];
   joinedProjects: JoinedProject[];
@@ -254,6 +268,7 @@ interface Props extends ProjectManagerAppointmentActions {
   membersLoading: boolean;
   membersError: boolean;
   sharing: boolean;
+  indexBackLabel?: string;
   projectBackLabel?: string;
   onBack: () => void;
   onInspect: (id: string | null) => void;
@@ -269,6 +284,7 @@ interface Props extends ProjectManagerAppointmentActions {
   onRefreshMembers: (id: string) => void;
   onRoleChange: (project: Project, member: ShareParticipant, role: SharedMemberRole) => Promise<void>;
   onRemoveMember: (project: Project, member: ShareParticipant) => void;
+  onRevokeManager?: (kind: 'project' | 'setlist', id: string, member: ShareParticipant) => void;
   pinnedProjectIds?: ReadonlySet<string>;
   onTogglePin?: (projectId: string) => void;
 }
@@ -300,14 +316,14 @@ export default function ProjectManagementPanel(props: Props) {
   ] : [];
   if (project) return <MembersPanel key={project.id} language={language} kind="project" id={project.id} name={project.name}
     meta={String(projectSetlists.length) + (zh ? ' 份歌單' : ' setlists') + (project.archived ? (zh ? ' · 已歸檔' : ' · Archived') : '')}
-    actions={projectActions} backLabel={props.projectBackLabel ?? (zh ? '所有專案' : 'All projects')} onBack={() => props.onInspect(null)}
+    actions={projectActions} backLabel={props.projectBackLabel ?? (props.archivedOnly ? (zh ? '返回已歸檔專案' : 'Back to archived projects') : (zh ? '返回專案管理' : 'Back to project management'))} onBack={() => props.onInspect(null)}
     canViewMembers={canViewMembers} allowLegacyManagement={props.allowLegacyManagement} canShare={props.canShare(project)} memberStatus={memberStatus} membersLoading={membersLoading}
-    loadProjectManagerCandidates={props.loadProjectManagerCandidates} onAppointProjectManager={props.onAppointProjectManager}
+    loadManagerCandidates={props.loadManagerCandidates} onAppointManager={props.onAppointManager} onRevokeManager={props.onRevokeManager}
     membersError={membersError} sharing={props.sharing} onRefresh={() => props.onRefreshMembers(project.id)} onShare={() => props.onShare(project)}
     onRoleChange={(member, role) => props.onRoleChange(project, member, role)} onRemove={member => props.onRemoveMember(project, member)}/>;
   return <div lang={zh ? 'zh-Hant' : 'en'} className='project-manager' data-project-management>
     <header className='pm-header'>
-      <button type='button' className='pm-back' onClick={props.onBack}><ChevronLeft size={17}/>{zh ? '歌單' : 'Setlists'}</button>
+      <button type='button' className='pm-back' onClick={props.onBack}><ChevronLeft size={17}/>{props.indexBackLabel ?? (zh ? '返回專案與歌單' : 'Back to projects and setlists')}</button>
       <div className='pm-title-row'>
         <h2 ref={heading} tabIndex={-1}>{props.archivedOnly ? (zh ? '已歸檔專案' : 'Archived projects') : (zh ? '專案管理' : 'Project management')}</h2>
         {props.canCreate && !props.archivedOnly && <button type='button' className='pm-new-button' onClick={props.onCreate}><Plus size={16}/>{zh ? '新增' : 'New'}</button>}

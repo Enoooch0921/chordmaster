@@ -2,13 +2,12 @@ import type { AppLanguage, LibraryRole } from '../types';
 
 export const DEFAULT_TEAM_INVITE_ROLE: Exclude<LibraryRole, 'owner'> = 'viewer';
 
-export const TEAM_ROLES: ReadonlyArray<LibraryRole> = ['owner', 'admin', 'editor', 'setlist_manager', 'viewer'];
+export const TEAM_ROLES: ReadonlyArray<LibraryRole> = ['owner', 'admin', 'editor', 'viewer'];
 
 // Invitations never grant administrative access. Owners and admins promote existing
 // members to admin separately after they have joined the team.
 export const EDITABLE_TEAM_ROLES: ReadonlyArray<Exclude<LibraryRole, 'owner'>> = [
   'editor',
-  'setlist_manager',
   'viewer'
 ];
 
@@ -28,9 +27,9 @@ export const getTeamRoleLabel = (role: LibraryRole, language: AppLanguage) => {
     switch (role) {
       case 'owner': return '團隊擁有者';
       case 'admin': return '總管理員';
-      case 'editor': return '歌曲管理員';
+      case 'editor': return '歌曲庫管理員';
       case 'setlist_manager': return '歌單管理員';
-      case 'viewer': return '僅可檢視';
+      case 'viewer': return '一般成員';
       default: return role;
     }
   }
@@ -38,9 +37,9 @@ export const getTeamRoleLabel = (role: LibraryRole, language: AppLanguage) => {
   switch (role) {
     case 'owner': return 'Team Owner';
     case 'admin': return 'Team Admin';
-    case 'editor': return 'Song Manager';
+    case 'editor': return 'Song Library Manager';
     case 'setlist_manager': return 'Setlist Manager';
-    case 'viewer': return 'View Only';
+    case 'viewer': return 'Member';
     default: return role;
   }
 };
@@ -49,10 +48,10 @@ export const getTeamRoleDescription = (role: LibraryRole, language: AppLanguage)
   if (language === 'zh') {
     switch (role) {
       case 'owner': return '完整權限，可管理歌曲、歌單、專案、成員與邀請，並指派或撤銷總管理員。';
-      case 'admin': return '可管理全部團隊歌曲、歌單、專案及一般成員的權限與邀請，也可將一般成員升為總管理員；不能變更擁有者或其他總管理員。';
-      case 'editor': return '可管理團隊歌曲、建立歌單與專案、管理自己建立的專案，並編輯自己建立或被指派的歌單。';
-      case 'setlist_manager': return '可建立歌單與專案，管理自己建立的專案，並在自己建立或被指派的歌單中從團隊曲庫選歌、排序及設定共用 Key。團隊曲庫為唯讀，歌單內的和弦、歌詞與段落也僅可檢視。';
-      case 'viewer': return '可查看團隊歌曲、歌單與專案，並設定自己的 Capo；不能修改共用內容。';
+      case 'admin': return '可管理全團隊的歌曲、專案與歌單，並任免歌曲庫、專案與歌單管理員。';
+      case 'editor': return '可新增、編輯及刪除曲庫歌曲，包括歌詞、和弦與曲譜。可以另外受任管理專案或歌單。';
+      case 'setlist_manager': return '可在指定歌單加入、移除和排序歌曲，調整 Key、版本及備註。';
+      case 'viewer': return '可查看有權存取的曲譜、專案和歌單，並設定個人 Capo。';
       default: return '';
     }
   }
@@ -60,8 +59,8 @@ export const getTeamRoleDescription = (role: LibraryRole, language: AppLanguage)
   switch (role) {
     case 'owner': return 'Full access to songs, setlists, projects, members, and invitations, including assigning and removing team admins.';
     case 'admin': return 'Can manage all team songs, setlists, projects, regular members, and invitations, including promoting regular members to admin. Cannot change the owner or other admins.';
-    case 'editor': return 'Can manage team songs, create setlists and projects, manage their own projects, and edit setlists they create or are assigned.';
-    case 'setlist_manager': return 'Can create setlists and projects, manage their own projects, and add songs from the team library, reorder them, and set shared keys in setlists they create or are assigned. Source songs, chords, lyrics, and sections are read-only.';
+    case 'editor': return 'Can create, edit and delete library songs, including lyrics, chords and charts. May also be appointed to specific projects or setlists.';
+    case 'setlist_manager': return 'Can select, remove and reorder songs and change keys, versions and notes in appointed setlists.';
     case 'viewer': return 'Can view team songs, setlists, and projects and choose their own capo without changing shared content.';
     default: return '';
   }

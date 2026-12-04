@@ -8,7 +8,9 @@ import type { JoinedWorkspace } from './lib/joinedWorkspaceRefresh';
 import type { AppNotification, LibraryRole, WorkspaceSnapshot } from './types';
 
 const state = vi.hoisted(() => ({ kind: 'personal', role: 'owner' as LibraryRole,
+  hasScopedContent: false, scopedCatalogue: vi.fn(), annotations: vi.fn(), changeScoped: vi.fn(),
   notices: [] as AppNotification[], teamRole: null as LibraryRole | null, adminLibrary: vi.fn(), sharedManager: vi.fn(), workspaceRead: vi.fn(), active: vi.fn(),
+  managerCandidates:vi.fn(), appointSetlistManager:vi.fn(), revokeScopedManager:vi.fn(),
   revoke:vi.fn(), leaveSetlist: vi.fn(), leaveProject: vi.fn(),
   joinedRefreshPaused: false, loadJoined: vi.fn(),
   onSharedUpdate: null as ((workspace: JoinedWorkspace) => void) | null,
@@ -19,12 +21,14 @@ vi.mock('./lib/auth', () => ({ useSupabaseAuth: () => ({ user: { id: 'user', ema
   session: { access_token: 'test' }, status: 'authenticated', isConfigured: true, signInWithGoogle: vi.fn(), signOut: vi.fn() }) }));
 vi.mock('./lib/workspace', async original => ({ ...await original<typeof import('./lib/workspace')>(), loadPersistentWorkspaceSnapshot: async () => fixture }));
 vi.mock('./lib/repository', () => ({ createCloudRepository: () => ({
+  scopedSetlists: state.hasScopedContent ? { catalogue: state.scopedCatalogue, annotations: state.annotations, change: state.changeScoped } : undefined,
   listLibraries: async () => [{ id: 'library', name: '測試工作區', kind: state.kind, role: state.role, ownerUserId: 'user', createdAt: '', updatedAt: '' },
     ...(state.teamRole ? [{ id: 'team', kind: 'team', role: state.teamRole, name: '練習團隊', ownerUserId: 'someone-else', createdAt:'', updatedAt:'' }] : [])],
   setActiveLibrary: state.active, loadLibraryWorkspace: state.workspaceRead, getAdminResourceLibrary: state.adminLibrary, getSharedManagerScope: state.sharedManager,
   createShareLink: state.create, saveSong: state.saveSong, saveSetlist: state.saveSetlist, saveProject: state.saveProject,
   loadJoinedWorkspace: state.loadJoined, applyWorkspaceHistory: state.reorder,
   revokeSetlistSharing:state.revoke, leaveSharedSetlist: state.leaveSetlist, leaveSharedProject: state.leaveProject,
+  listSetlistManagerCandidates:state.managerCandidates, appointSetlistManager:state.appointSetlistManager, revokeScopedManager:state.revokeScopedManager,
   setSetlistMemberRole: state.setRole, setProjectSetlistSongKey: state.setKey,
   saveSharedSetlistSongSettings: state.saveSettings,
   getSetlistShareStatus: state.status, getProjectShareStatus: state.projectStatus,
@@ -55,7 +59,8 @@ beforeAll(() => {
 });
 beforeEach(() => {
   localStorage.clear(); vi.clearAllMocks(); state.kind = 'personal'; state.role = 'owner';
-  state.notices = []; state.teamRole = null;
+  state.notices = []; state.teamRole = null; state.hasScopedContent = false;
+  state.scopedCatalogue.mockReset(); state.annotations.mockReset().mockResolvedValue({}); state.changeScoped.mockReset().mockResolvedValue(undefined);
   state.adminLibrary.mockResolvedValue(null);
   state.sharedManager.mockResolvedValue(null);
   state.workspaceRead.mockImplementation(async (id: string) => id === 'team' ? teamFixture : fixture);
@@ -112,7 +117,7 @@ it('opens the existing selected-setlist invitation directly and reuses its own l
   await waitFor(() => expect(state.status).toHaveBeenCalledWith('first'));
   const members = await screen.findByRole('button', { name: /^成員與權限/ });
   expect(members).toHaveTextContent('成員0');
-  expect(screen.queryByRole('heading', { name: /^成員與權限/ })).toBeNull();
+  expect(screen.queryByRole('heading', { name: /^歌單成員與權限/ })).toBeNull();
   fireEvent.click(members);
   await screen.findByText(/尚無共享成員/);
   fireEvent.click(await screen.findByRole('button', { name: '邀請' }));
@@ -349,7 +354,7 @@ it('opens a failed count and retries from the setlist member page', async () => 
   saveNavigationLocation(navigationKey(), { ...loadNavigationLocation(navigationKey())!, view: 'detail' });
   mount();
   fireEvent.click(await screen.findByRole('button', { name: /成員載入失敗/ }));
-  const detail = await screen.findByRole('region', { name: /^成員與權限/ });
+  const detail = await screen.findByRole('region', { name: /^歌單成員與權限/ });
   expect(within(detail).getByRole('alert')).toHaveTextContent('無法載入成員');
   fireEvent.click(screen.getByRole('button', { name: '重新整理成員' }));
   await screen.findByText(/尚無共享成員/);
@@ -541,7 +546,7 @@ it('lets joined project viewers read the roster of their project and its setlist
   expect((await screen.findByText('直接加入專案')).parentElement).toHaveTextContent('專案管理員');
   expect(screen.queryByRole('combobox')).toBeNull();
   expect(screen.queryByRole('button', {name:'邀請'})).toBeNull();
-  fireEvent.click(screen.getByRole('button', {name:'專案歌單'}));
+  fireEvent.click(screen.getByRole('button', {name:'返回專案歌單'}));
   fireEvent.click(await screen.findByRole('button', {name:/^歌單1/}));
   await waitFor(() => expect(document.querySelector('[data-members-trigger="setlist"]')).toHaveAccessibleName('成員與權限：團員'));
   fireEvent.click(document.querySelector('[data-members-trigger="setlist"]')!);
@@ -715,4 +720,146 @@ it('lets an administrator deliberately return to the personal overview instead o
   fireEvent.click(await screen.findByRole('button',{name:/^歌單2/}));
   expect(await screen.findByRole('textbox',{name:'歌單名稱'})).toHaveValue('歌單2');
   expect(state.active).toHaveBeenLastCalledWith('team');
+});
+
+
+it.each(['standalone team administrator','parent project manager'] as const)('appoints and revokes setlist managers on this list as a %s',async actor=>{
+  const setlist=fixture.setlists[0];
+  const isAdmin=actor==='standalone team administrator';
+  if (isAdmin) {
+    state.kind='team';
+    state.role='admin';
+    saveNavigationLocation(navigationKey(), {...loadNavigationLocation(navigationKey())!,view:'detail'});
+  } else {
+    const joined={...setlist,projectId:'p',isJoined:true as const,role:'manager' as const};
+    fixture={...fixture,projects:[],setlists:[],joinedSetlists:[],joinedProjects:[{id:'p',name:'主日敬拜',role:'manager',isJoined:true,createdAt:1,updatedAt:1,setlists:[joined]}]};
+    const filter={kind:'shared-project' as const,projectId:'p'};
+    saveNavigationLocation(navigationKey(), {...loadNavigationLocation(navigationKey())!,filter,parentFilter:filter,view:'list'});
+  }
+  const managers=new Set<string>();
+  const candidates=[{userId:'u1',name:'晚堂同工'},{userId:'u2',name:'早堂同工'}];
+  state.managerCandidates.mockImplementation(async()=>candidates.filter(person=>!managers.has(person.userId)));
+  state.appointSetlistManager.mockImplementation(async(_id,userId)=>{managers.add(userId);});
+  state.revokeScopedManager.mockImplementation(async(_kind,_id,userId)=>{managers.delete(userId);});
+  state.status.mockImplementation(async()=>({
+    canManageMembers:isAdmin,canAppointSetlistManagers:true,activeToken:null,participantCount:managers.size,
+    participants:candidates.filter(person=>managers.has(person.userId)).map(person=>({...person,role:'manager',joinedAt:'',email:'',
+      sources:[{kind:'setlist',id:setlist.id,name:setlist.name,role:'manager'}]}))
+  }));
+  mount();
+  await waitFor(() => expect(state.workspaceRead).toHaveBeenCalled(),{timeout:5000});
+  const toggle = document.querySelector<HTMLButtonElement>('[data-sidebar-workspace="setlists"]');
+  if (toggle?.getAttribute('aria-expanded') === 'false') fireEvent.click(toggle);
+  if (!isAdmin) fireEvent.click(await screen.findByRole('button',{name:/^歌單1/}));
+  await waitFor(()=>expect(document.querySelector('[data-members-trigger="setlist"]')).toBeInTheDocument());
+  fireEvent.click(document.querySelector('[data-members-trigger="setlist"]')!);
+  for(const candidate of candidates){
+    fireEvent.click(await screen.findByRole('button',{name:'任命歌單管理員'}));
+    fireEvent.change(await screen.findByRole('combobox',{name:'選擇成員'}),{target:{value:candidate.userId}});
+    fireEvent.click(screen.getByRole('button',{name:'確認任命'}));
+    await screen.findByText(candidate.name,{selector:'strong'});
+    expect(state.appointSetlistManager).toHaveBeenCalledWith(setlist.id,candidate.userId);
+  }
+  fireEvent.click(screen.getByRole('button',{name:'晚堂同工的歌單管理職務'}));
+  fireEvent.click(await screen.findByRole('menuitem',{name:'解除歌單管理員'}));
+  const confirmation=await screen.findByRole('alertdialog');
+  fireEvent.click(within(confirmation).getByRole('button',{name:'解除歌單管理員'}));
+  await waitFor(()=>expect(screen.queryByText('晚堂同工',{selector:'strong'})).toBeNull());
+  expect(screen.getByText('早堂同工',{selector:'strong'})).toBeInTheDocument();
+  expect(state.revokeScopedManager).toHaveBeenCalledWith('setlist',setlist.id,'u1');
+  expect(state.setRole).not.toHaveBeenCalled();
+});
+
+it('adds library songs, removes an occurrence and saves performance details as a direct setlist manager', {timeout:30000}, async () => {
+  state.hasScopedContent = true;
+  const [list] = fixture.setlists;
+  const [original] = fixture.songs;
+  state.scopedCatalogue.mockResolvedValue([{ ...original, id: 'catalogue-only', title: '團隊曲庫曲目' }]);
+  let annotations = {};
+  state.annotations.mockImplementation(async () => annotations);
+  fixture = { ...fixture, setlists: [], projects: [], joinedSetlists: [{ ...list, isJoined: true, role: 'manager' }] };
+  state.changeScoped.mockImplementation(async (action, _id, _project, data) => {
+    const current = fixture.joinedSetlists[0];
+    if (action === 'performance') annotations = { ...annotations, [data.entryId]: { notes: data.notes, version: data.version } };
+    if (action === 'add') current.songs = [...current.songs, ...data.entries.map((entry: { id: string; songId: string }) => ({
+      ...list.songs[0], id: entry.id, songId: entry.songId, order: 1, songData: { ...original, title: '團隊曲庫曲目' },
+    }))];
+    if (action === 'remove') current.songs = current.songs.filter(entry => !data.entries.some((removed: { id: string }) => removed.id === entry.id));
+    fixture.joinedSetlists = [{ ...current, updatedAt: current.updatedAt + 1 }];
+  });
+  saveNavigationLocation(navigationKey(), { ...loadNavigationLocation(navigationKey())!, view: 'detail' });
+  const { container } = mount();
+  await waitFor(() => expect(state.workspaceRead).toHaveBeenCalled(), {timeout:5000});
+  fireEvent.click(await screen.findByRole('button', { name: '歌曲操作：測試歌曲' }, {timeout:5000}));
+  fireEvent.click(await screen.findByRole('menuitem', { name: '本場版本與備註' }));
+  const form = await screen.findByRole('form', { name: '本場版本與備註' });
+  fireEvent.change(within(form).getByLabelText('本場版本'), { target: { value: '木吉他版' } });
+  fireEvent.change(within(form).getByLabelText('演出備註'), { target: { value: '主領先進' } });
+  fireEvent.click(within(form).getByRole('button', { name: '儲存' }));
+  await waitFor(() => expect(state.changeScoped).toHaveBeenCalledWith('performance','first',null,
+    { entryId:'first-entry', version:'木吉他版', notes:'主領先進' }, { version:'', notes:'' }));
+  await screen.findByText('主領先進');
+  expect(container.querySelector('[data-setlist-preview-song-id="first-entry"]')).toHaveTextContent('木吉他版');
+  fireEvent.click(screen.getByRole('button', { name: '加入歌曲' }));
+  fireEvent.click(await screen.findByRole('button', { name: /團隊曲庫曲目/ }));
+  fireEvent.click(screen.getByRole('button', { name: '加入 1 首' }));
+  await waitFor(() => expect(state.changeScoped).toHaveBeenCalledWith('add','first',null,
+    { entries:[{ id:expect.any(String), songId:'catalogue-only' }] },{ order:['first-entry'] }));
+  const actions = await screen.findByRole('button', { name: '歌曲操作：團隊曲庫曲目' });
+  fireEvent.click(actions);
+  {
+    fireEvent.click(await screen.findByRole('menuitem', { name: /移出/ }));
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', {name:/移出/}));
+    await waitFor(() => expect(state.changeScoped.mock.calls.map(call => call[0])).toEqual(['performance','add','remove']));
+    await waitFor(() => expect(screen.queryByRole('button', { name: '歌曲操作：團隊曲庫曲目' })).toBeNull());
+  }
+  expect(state.saveSong).not.toHaveBeenCalled();
+  expect(state.saveSetlist).not.toHaveBeenCalled();
+});
+
+it('creates and renames a setlist in the joined project, then deletes the same setlist as its project manager', {timeout:30000}, async () => {
+  state.hasScopedContent = true;
+  const [project] = fixture.projects;
+  const [list] = fixture.setlists;
+  fixture = { ...fixture, setlists: [], projects: [], joinedSetlists: [], joinedProjects: [
+    { ...project, isJoined: true, role: 'manager', setlists: [{ ...list, projectId:project.id }] },
+  ] };
+  const filter = { kind:'shared-project' as const, projectId:project.id };
+  saveNavigationLocation(navigationKey(), { ...loadNavigationLocation(navigationKey())!, filter, parentFilter:filter, view:'list', setlistId:null, songId:null });
+  state.changeScoped.mockImplementation(async (action,id,_project,data) => {
+    const p = fixture.joinedProjects![0];
+    if (action === 'create') p.setlists = [...p.setlists, { ...p.setlists[0], id, name:data.name, songs:[] }];
+    if (action === 'rename') p.setlists = p.setlists.map(list => list.id===id ? { ...list,name:data.name } : list);
+    if (action === 'delete') p.setlists = p.setlists.filter(list => list.id!==id);
+    fixture.joinedProjects = [{ ...p }];
+  });
+  const enterName = async (name: string) => {
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByRole('textbox'),{target:{value:name}});
+    fireEvent.click(within(dialog).getByRole('button',{name:'儲存'}));
+  };
+  {
+    mount();
+    await screen.findByRole('heading', {name:'測試專案'}, {timeout:5000});
+    fireEvent.click(await screen.findByRole('button',{ name:'新增' }));
+    fireEvent.click(await screen.findByRole('menuitem',{ name:'新增歌單' }));
+    await enterName('本週主日');
+    await waitFor(() => expect(state.changeScoped).toHaveBeenCalledWith('create',expect.any(String),'project',{name:'本週主日'},{}));
+    await screen.findByRole('heading',{ name:'本週主日' });
+    const created = state.changeScoped.mock.calls[0][1];
+    expect(state.changeScoped).toHaveBeenCalledWith('create',created,'project',{name:'本週主日'},{});
+    fireEvent.click(screen.getByRole('button',{ name:'歌單操作' }));
+    fireEvent.click(await screen.findByRole('menuitem',{ name:'重新命名歌單' }));
+    await enterName('週日早堂');
+    await screen.findByRole('heading',{ name:'週日早堂' });
+    fireEvent.click(screen.getByRole('button',{ name:'歌單操作' }));
+    fireEvent.click(await screen.findByRole('menuitem',{ name:'刪除' }));
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button',{name:'刪除'}));
+    await waitFor(() => expect(state.changeScoped).toHaveBeenCalledWith('delete',created,'project',
+      expect.anything(),{ name:'週日早堂', updatedAt:1, order:[] }));
+    expect(state.saveProject).not.toHaveBeenCalled();
+    expect(state.saveSetlist).not.toHaveBeenCalled();
+  }
 });
