@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import type { TeamObserverSnapshot } from '../types';
 
 export interface TeamDeletionPreview {
   name: string;
@@ -19,9 +20,10 @@ export interface TeamTestingAccess {
   revokedAt: string | null;
   revokedBy: string | null;
   canRead: boolean;
+  canViewManagementDirectory: boolean;
 }
 
-async function request<T>(rpc: string, args: Record<string, string>) {
+async function request<T>(rpc: string, args: Record<string, string | boolean>) {
   if (!supabase) throw new Error('Cloud workspace required.');
   const { data, error } = await supabase.rpc(rpc, args);
   if (error) throw error;
@@ -46,6 +48,14 @@ export const teamOwnership = {
   },
   revokeTestingAccess(id: string, userId: string) {
     return request<void>('revoke_team_tester', { p_library_id: id, p_user_id: userId });
+  },
+  observerSnapshot(id: string) {
+    return request<TeamObserverSnapshot>('get_team_tester_dashboard', { p_library_id: id });
+  },
+  setObserverVisibility(id: string, userId: string, enabled: boolean, grantedAt: string) {
+    return request<void>('set_team_tester_directory_access', {
+      p_library_id: id, p_user_id: userId, p_enabled: enabled, p_expected_designated_at: grantedAt,
+    });
   },
   testerWorkspace(id: string) {
     return request<string | null>('get_my_team_test_workspace', { p_library_id: id });

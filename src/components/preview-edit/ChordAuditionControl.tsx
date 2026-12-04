@@ -22,6 +22,9 @@ interface Props {
   prominent?: boolean;
   editorShortcut?: boolean;
   readerShortcut?: boolean;
+  toolbarHost?: HTMLElement | null;
+  settingsContent?: React.ReactNode;
+  onSettingsChange?: (open: boolean) => void;
   playbackTuning?: PlaybackTuning;
   settingsHidden?: boolean;
   feedbackHost: HTMLElement | null;
@@ -48,7 +51,7 @@ export function issueText(issue: AuditionPlan['issue'], zh: boolean) {
   }
 }
 
-export default function ChordAuditionControl({ language, song, target, identity, scope, setScope, selectionLabel, prominent = false, editorShortcut = false, readerShortcut = false, playbackTuning, settingsHidden, feedbackHost, visualDelayMs, setVisualDelayMs, metronome, setMetronome, melody, setMelody, onPlaybackChange }: Props) {
+export default function ChordAuditionControl({ language, song, target, identity, scope, setScope, selectionLabel, prominent = false, editorShortcut = false, readerShortcut = false, toolbarHost, settingsContent, onSettingsChange, playbackTuning, settingsHidden, feedbackHost, visualDelayMs, setVisualDelayMs, metronome, setMetronome, melody, setMelody, onPlaybackChange }: Props) {
   const zh = language === 'zh';
   const showShortcut = editorShortcut || readerShortcut;
   const labels = zh ? { chord: '這個和弦', bar: '這個小節', section: '從這裡到段尾', song: '從這裡到曲尾', map: '按曲序播完整首', practice: '練唱模式' }
@@ -56,14 +59,15 @@ export default function ChordAuditionControl({ language, song, target, identity,
   const compactLabel = (zh
     ? { chord: selectionLabel || '試聽', bar: '小節', section: '至段尾', song: '至曲尾', map: '按曲序', practice: '練唱' }
     : { chord: selectionLabel || 'Play', bar: 'Bar', section: 'Section End', song: 'Song End', map: 'Song map', practice: 'Sing along' })[scope];
-  const label = prominent ? (scope === 'chord' && selectionLabel
+  const readerToolbar = toolbarHost !== undefined;
+  const label = readerToolbar ? (zh ? '播放' : 'Play') : prominent ? (scope === 'chord' && selectionLabel
     ? (zh ? `試聽 ${selectionLabel}` : `Play ${selectionLabel}`)
     : zh ? { chord: '試聽和弦', bar: '播放小節', section: '播至段尾', song: '播至曲尾', map: '按曲序', practice: '練唱' }[scope]
       : { chord: 'Play chord', bar: 'Play bar', section: 'To section end', song: 'To song end', map: 'Song map', practice: 'Sing along' }[scope]) : compactLabel;
   const [playing, setPlaying] = useState(false);
   const stopLabel = zh ? '停止' : 'Stop';
   const playTarget = scope === 'chord' && selectionLabel ? selectionLabel : labels[scope];
-  const actionLabel = scope === 'practice' ? (playing ? (zh ? '停止練唱' : 'Stop practice') : (zh ? '開始練唱' : 'Start sing-along practice')) : playing ? (zh ? '停止試聽' : 'Stop audition') : (zh ? `試聽${playTarget}` : `Play ${playTarget}`);
+  const actionLabel = readerToolbar ? (playing ? (zh ? '停止播放' : 'Stop playback') : label) : scope === 'practice' ? (playing ? (zh ? '停止練唱' : 'Stop practice') : (zh ? '開始練唱' : 'Start sing-along practice')) : playing ? (zh ? '停止試聽' : 'Stop audition') : (zh ? `試聽${playTarget}` : `Play ${playTarget}`);
   const [mapPosition, setMapPosition] = useState<{ visit: number; label: string; description: string } | null>(null);
   const [notice, setNotice] = useState('');
   const [fallbackTempo, setFallbackTempo] = useState(false);
@@ -195,11 +199,11 @@ export default function ChordAuditionControl({ language, song, target, identity,
     } catch { failed(); }
   };
 
-  return <div className="chord-audition" data-prominent={prominent || undefined} role="group" aria-label={zh ? '和弦試聽' : 'Chord audition'}>
+  const controls = <div className="chord-audition" data-reader-transport={readerToolbar || undefined} data-keyboard-refined={readerToolbar || undefined} data-preview-only-control={readerToolbar || undefined} data-prominent={prominent || undefined} role="group" aria-label={zh ? '和弦試聽' : 'Chord audition'}>
     <div className="chord-audition-split" data-playing={playing || undefined}>
       <button type="button" data-audition-button data-playing={playing || undefined}
         aria-keyshortcuts={showShortcut ? AUDITION_SHORTCUT : undefined}
-        data-shortcut-label={editorShortcut ? (zh ? '試聽' : 'Audition') : undefined}
+        data-shortcut-label={showShortcut ? (readerToolbar ? actionLabel : zh ? '試聽' : 'Audition') : undefined}
         title={showShortcut ? undefined : actionLabel}
         aria-label={actionLabel}
         onMouseDown={event => { if (editorShortcut) event.preventDefault(); }} onClick={event => {
@@ -216,14 +220,18 @@ export default function ChordAuditionControl({ language, song, target, identity,
           <span className="chord-audition-label" style={{ visibility: playing ? undefined : 'hidden' }}>{stopLabel}</span>
         </span>
       </button>
-      <ChordAuditionSettings visualDelayMs={visualDelayMs} setVisualDelayMs={setVisualDelayMs} zh={zh} labels={labels} scope={scope} setScope={setScope}
+      <ChordAuditionSettings visualDelayMs={visualDelayMs} setVisualDelayMs={setVisualDelayMs} toolbarButton={readerToolbar} onOpenChange={onSettingsChange} zh={zh} labels={labels} scope={scope} setScope={setScope}
         metronome={metronome} setMetronome={setMetronome} melody={melody} setMelody={setMelody} hidden={settingsHidden}>
+        {settingsContent}
         {playbackTuning && <PracticeTuningControls song={song} tuning={playbackTuning.tuning} onChange={playbackTuning.setTuning} zh={zh} audition />}
       </ChordAuditionSettings>
     </div>
+  </div>;
+  return <>
+    {readerToolbar ? toolbarHost && createPortal(controls, toolbarHost) : controls}
     {feedbackHost && createPortal(<div aria-live="polite" className="chord-audition-notice">{[playing && mapPosition?.description, notice || tempoHint,
       scope === 'map' && !mapPosition && !notice && !tempoHint ? (zh ? '從曲序開頭' : 'From map start') : '',
       metronome && clickUnavailable ? (zh ? '節拍器載入失敗，可再按播放重試。' : 'Metronome unavailable. Play again to retry.') : ''
     ].filter(Boolean).join(' ')}</div>, feedbackHost)}
-  </div>;
+  </>;
 }

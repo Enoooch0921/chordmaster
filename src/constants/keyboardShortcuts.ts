@@ -320,7 +320,7 @@ export const KEYBOARD_SHORTCUT_SECTIONS: KeyboardShortcutSection[] = [
       {
         keys: [AUDITION_SHORTCUT.replace('+', ' + ')],
         action: { en: 'Play or stop the selected audition range', zh: '開始或停止目前範圍的和弦試聽' },
-        context: { en: 'In the chord editor or while the score’s audition panel is open.', zh: '適用於和弦編輯器，以及一般譜面已開啟的試聽面板。' }
+        context: { en: 'On the chart or in the chord editor.', zh: '適用於看譜及和弦編輯。' }
       },
       {
         keys: ['Tab', 'Shift + Tab'],

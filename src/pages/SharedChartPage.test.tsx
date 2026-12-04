@@ -44,8 +44,20 @@ vi.mock('../lib/supabase', () => ({
   }
 }));
 
+vi.mock('../lib/auditionPiano', () => ({
+  AuditionPiano: class {
+    play = vi.fn().mockResolvedValue(undefined);
+    stop = vi.fn();
+    dispose = vi.fn();
+    setPracticeTuning = vi.fn();
+    setMetronomeEnabled = vi.fn();
+    setMelodyEnabled = vi.fn();
+  }
+}));
+
 vi.mock('../components/ChordSheet', () => ({
-  default: ({ song: sharedSong }: { song: { title: string } }) => <div data-testid="shared-chart">{sharedSong.title}</div>
+  default: ({ song: sharedSong, practiceTuning }: { song: { title: string }; practiceTuning?: { semitones: number } }) =>
+    <div data-testid="shared-chart" data-tuning={practiceTuning?.semitones ?? 0}>{sharedSong.title}</div>
 }));
 
 const song = (title: string) => ({
@@ -112,6 +124,24 @@ describe('SharedChartPage song imports', () => {
   });
 
   afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+  it('keeps the public chart transposed while playing after closing audition settings', async () => {
+    mocks.resolveShareLink.mockResolvedValue({
+      resourceType: 'song', song: { id: 'first', title: 'Sunday', song: song('Sunday') }
+    });
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(24, 80, 180, 60));
+    renderPage();
+    const play = await screen.findByRole('button', { name: '播放' });
+    fireEvent.click(play);
+    expect(play).toHaveAccessibleName('停止播放');
+    fireEvent.click(screen.getByRole('button', { name: '試聽設定' }));
+    const settings = screen.getByRole('dialog', { name: '試聽設定' });
+    fireEvent.click(within(settings).getByRole('button', { name: '升半音' }));
+    fireEvent.keyDown(settings, { key: 'Escape' });
+    expect(screen.getByTestId('shared-chart')).toHaveAttribute('data-tuning', '1');
+    fireEvent.click(play);
+    expect(screen.getByTestId('shared-chart')).toHaveAttribute('data-tuning', '0');
+  });
 
   it('updates an open public setlist after the owner changes a key and adds a song', async () => {
     vi.useFakeTimers();

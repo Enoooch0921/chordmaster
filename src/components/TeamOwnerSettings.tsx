@@ -13,6 +13,7 @@ type Props = {
   remove: (name: string, revision: string) => Promise<void>;
   loadAccess: () => Promise<TeamTestingAccess[]>;
   revokeAccess: (userId: string) => Promise<void>;
+  setObserverVisibility?: (userId: string, enabled: boolean, grantedAt: string) => Promise<void>;
   onBusyChange: (busy: boolean) => void;
 };
 const inputClass = 'min-h-11 w-full rounded-lg border border-stone-300 bg-white px-3 text-base text-stone-800 focus-visible:outline-indigo-600';
@@ -36,6 +37,7 @@ export default function TeamOwnerSettings(props: Props) {
   const [person, setPerson] = useState('');
   const [confirmTransfer, setConfirmTransfer] = useState(false);
   const [access, setAccess] = useState<TeamTestingAccess[]>([]);
+  const [pendingVisibility, setPendingVisibility] = useState<{ userId: string; enabled: boolean; grantedAt: string } | null>(null);
   const [preview, setPreview] = useState<TeamDeletionPreview | null>(null);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -59,6 +61,7 @@ export default function TeamOwnerSettings(props: Props) {
     const code = typeof cause === 'object' && cause ? (cause as { code?: string }).code : undefined;
     if (code === '40001') return zh ? '團隊資料剛有變動。請返回並重新開啟，確認最新資料。' : 'The team changed. Go back and reopen to review the latest information.';
     if (code === '42501') return zh ? '目前帳號沒有執行這項操作的權限。' : 'Your account cannot perform this action.';
+    if (code === '22023' && action === 'access') return zh ? '請重新讀取這筆存取紀錄後再試。' : 'Reload this access record and try again.';
     if (code === '22023' && action === 'transfer') return zh ? '請選擇一位現任總管理員。' : 'Choose a current team administrator.';
     if (code === '22023') return zh ? '請確認輸入的團隊名稱。' : 'Check the team name and try again.';
     if (code === 'P0001') return zh ? '團隊仍有關聯資料，請重新讀取後檢查。' : 'The team still has linked data. Reload to see the details.';
@@ -67,7 +70,7 @@ export default function TeamOwnerSettings(props: Props) {
   };
   const open = async (next: Action) => {
     const current = ++generation.current;
-    setAction(next); setError(''); setSuccess(''); setPerson(''); setConfirmTransfer(false);
+    setAction(next); setError(''); setSuccess(''); setPerson(''); setPendingVisibility(null); setConfirmTransfer(false);
     setOriginal(props.teamName); setName(next === 'rename' ? props.teamName : '');
     setPreview(null); setAccess([]); setLoading(next === 'delete' || next === 'access');
     try {
@@ -87,9 +90,16 @@ export default function TeamOwnerSettings(props: Props) {
         setSuccess(zh ? '已更新團隊名稱。' : 'Team name updated.'); setAction(null);
       } else if (action === 'transfer' && chosen) await props.transfer(chosen.userId);
       else if (action === 'delete' && preview && name === preview.name && !preview.blockers.length) await props.remove(name, preview.revision);
-      else if (action === 'access' && person) {
+      else if (action === 'access' && pendingVisibility && props.setObserverVisibility) {
+        const {userId, enabled, grantedAt} = pendingVisibility;
+        if (!access.some(row => row.userId === userId && row.canRead && row.grantedAt === grantedAt)) return;
+        await props.setObserverVisibility(userId, enabled, grantedAt);
+        setAccess(rows => rows.map(row => row.userId === userId ? {...row, canViewManagementDirectory: enabled} : row));
+        setPendingVisibility(null);
+        setSuccess(zh ? '已更新管理資料的可見範圍。' : 'Management directory access updated.');
+      } else if (action === 'access' && person) {
         await props.revokeAccess(person); setPerson('');
-        setAccess(rows => rows.map(row => row.userId === person ? {...row, canRead: false} : row));
+        setAccess(rows => rows.map(row => row.userId === person ? {...row, canRead: false, canViewManagementDirectory: false} : row));
         setSuccess(zh ? '已撤銷正式團隊的讀取權。' : 'Team read access revoked.');
       }
     } catch (e) { setError(readableError(e)); }
@@ -129,7 +139,24 @@ export default function TeamOwnerSettings(props: Props) {
             <span>{row.canRead ? (zh ? '開發測試人員 · 正式團隊唯讀' : 'Developer tester · Team read-only') : (zh ? '已撤銷' : 'Revoked')}</span>
             {!row.canRead && row.revokedAt && <time dateTime={row.revokedAt} className="ml-2 text-xs">{new Date(row.revokedAt).toLocaleDateString(zh ? 'zh-TW' : 'en')}</time>}</div>
           {row.canRead && (person === row.userId ? <div><button type="button" className={button} disabled={busy} onClick={()=>setPerson('')}>{zh ? '取消' : 'Cancel'}</button><button className={button + ' text-rose-700'} disabled={busy}>{zh ? '確認撤銷' : 'Confirm revocation'}</button></div>
-            : <button type="button" disabled={busy} className={button} onClick={()=>setPerson(row.userId)}>{zh ? '撤銷讀取權' : 'Revoke access'}</button>)}
+            : <button type="button" disabled={busy} className={button} onClick={()=>{setPendingVisibility(null); setSuccess(''); setPerson(row.userId);}}>{zh ? '撤銷讀取權' : 'Revoke access'}</button>)}
+          {row.canRead && props.setObserverVisibility && <div className="basis-full">
+            <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 font-medium">
+              <input type="checkbox" name="managementDirectory" className="size-4 accent-indigo-700 focus-visible:outline-indigo-600"
+                aria-label={zh ? `允許${row.name || row.email}查看管理資料` : `Allow ${row.name || row.email} to view management records`}
+                checked={row.canViewManagementDirectory} disabled={busy}
+                onChange={event => { setPerson(''); setSuccess(''); setPendingVisibility({userId: row.userId, enabled: event.target.checked, grantedAt: row.grantedAt}); }}/>
+              {zh ? '查看專案與歌單成員權限、邀請狀態' : 'View project and setlist access and invitation status'}
+            </label>
+            {pendingVisibility?.userId === row.userId && <div className="space-y-1 rounded-lg bg-stone-100 p-3">
+              <p role="status">{pendingVisibility.enabled
+                ? (zh ? `允許「${row.name || row.email}」查看各專案與歌單的成員權限，以及團隊邀請狀態？` : `Allow ${row.name || row.email} to view project and setlist permissions and team invitation status?`)
+                : (zh ? `收回「${row.name || row.email}」的管理資料檢視權？之後只能查看成員名單。` : `Limit ${row.name || row.email} to the member directory again?`)}</p>
+              <button type="button" className={button} disabled={busy} onClick={() => setPendingVisibility(null)}>{zh ? '取消' : 'Cancel'}</button>
+              <button type="submit" className={button + ' text-indigo-800'} disabled={busy}>{pendingVisibility.enabled
+                ? (zh ? '確認開放管理資料' : 'Confirm directory access') : (zh ? '確認收回管理資料' : 'Confirm restricted access')}</button>
+            </div>}
+          </div>}
         </div>)}</>}
       {error && <p role="alert" className="text-rose-700">{error}</p>}
       {error && (action==='delete' || action==='access') && <button className={button} type="button" disabled={busy || loading} onClick={()=>void open(action)}>{zh ? '重新讀取' : 'Reload'}</button>}

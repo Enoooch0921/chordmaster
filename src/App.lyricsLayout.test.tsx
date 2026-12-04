@@ -128,7 +128,7 @@ it.each(['written', 'arranged'])('continues one %s practice session at the curre
   }
   expect(stop).toHaveBeenCalled();
   expect(mark()).toBeNull();
-  expect(screen.getByRole('button', { name: '試聽' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '播放' })).toBeInTheDocument();
   expect(document.querySelector('[data-audition-chart="entry-one"][data-audition-bar="one-bar"]')).toHaveTextContent('D');
   expect(document.querySelector('[data-tempo-event="second-bar"]')).toHaveTextContent('120');
   toggle();
@@ -161,8 +161,8 @@ it('shares temporary audition tuning with lyrics and applies live edits to the c
   const auditionTempo = () => screen.getByRole('spinbutton', { name: '試聽速度 (BPM)' });
 
   toggleMode();
-  fireEvent.click(screen.getByRole('button', { name: '試聽' }));
   openSettings('試聽設定');
+  expect(play).not.toHaveBeenCalled();
   expect(screen.getByLabelText('目前試聽調性')).toHaveTextContent('D');
   raise();
   fireEvent.change(auditionTempo(), { target: { value: '72' } });
@@ -176,8 +176,7 @@ it('shares temporary audition tuning with lyrics and applies live edits to the c
   expect(screen.getByRole('spinbutton', { name: '練唱速度 (BPM)' })).toHaveValue(72);
   closeSettings();
   toggleMode();
-  fireEvent.click(screen.getByRole('button', { name: '試聽' }));
-  fireEvent.click(screen.getByRole('button', { name: '試聽從這裡到曲尾' }));
+  fireEvent.click(screen.getByRole('button', { name: '播放' }));
   expect(retune).toHaveBeenLastCalledWith({ semitones: 1, tempoRatio: .75 });
   openSettings('試聽設定');
   raise();
@@ -190,7 +189,7 @@ it('shares temporary audition tuning with lyrics and applies live edits to the c
   toggleMode();
   expect(screen.getByRole('button', { name: '停止和弦播放' })).toBeInTheDocument();
   toggleMode();
-  expect(screen.getByRole('button', { name: '停止試聽' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '停止播放' })).toBeInTheDocument();
   expect(play).toHaveBeenCalledTimes(1);
   act(play.mock.calls[0][2]);
   expect(chord()).toHaveTextContent('D');
@@ -205,33 +204,32 @@ it('keeps playing when sync changes another song or only the current chart metad
   const stop = vi.spyOn(AuditionPiano.prototype, 'stop');
   render(<MemoryRouter><ToastProvider><App /></ToastProvider></MemoryRouter>);
   await screen.findByDisplayValue('歌詞排版聚會');
-  fireEvent.click(screen.getByRole('button', { name: '試聽' }));
-  fireEvent.click(screen.getByRole('button', { name: '試聽從這裡到曲尾' }));
+  fireEvent.click(screen.getByRole('button', { name: '播放' }));
   expect(play).toHaveBeenCalledOnce();
 
   const remote = { ...fixture, lastSavedAt: 2, songs: fixture.songs.map((song, index) => index === 0
     ? song : { ...song, title: '同步後的歌曲 two', updatedAt: 2 }) };
   act(() => refreshLibrary(remote));
-  expect(screen.getByRole('button', { name: '停止試聽' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '停止播放' })).toBeInTheDocument();
 
   const list = fixture.setlists[0];
   const [entry, otherEntry] = list.songs;
   const metadataOnly = { ...entry, songData: { ...entry.songData!, title: '同步後的歌曲 one' } };
   act(() => refreshLibrary({ ...remote, lastSavedAt: 3, setlists: [{ ...list, updatedAt: 3, songs: [metadataOnly, otherEntry] }] }));
 
-  expect(screen.getByRole('button', { name: '停止試聽' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '停止播放' })).toBeInTheDocument();
   expect(stop).not.toHaveBeenCalled();
   const plan = play.mock.calls[0][0];
   act(() => play.mock.calls[0][1](plan.duration / 2, plan));
   expect(document.querySelector('[data-audition-playing]')).toBeInTheDocument();
   act(play.mock.calls[0][2]);
-  expect(screen.getByRole('button', { name: '試聽從這裡到曲尾' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '播放' })).toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole('button', { name: '試聽從這裡到曲尾' }));
+  fireEvent.click(screen.getByRole('button', { name: '播放' }));
   const revised = { ...metadataOnly, songData: { ...metadataOnly.songData, tempo: 112 } };
   act(() => refreshLibrary({ ...remote, lastSavedAt: 4, setlists: [{ ...list, updatedAt: 4, songs: [revised, otherEntry] }] }));
   expect(stop).toHaveBeenCalledOnce();
-  expect(screen.getByRole('button', { name: '試聽從這裡到曲尾' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '播放' })).toBeInTheDocument();
 });
 
 it('opens locked reading, navigates songs, and retains both A4 layouts independently of reading size', async () => {

@@ -1,6 +1,5 @@
-import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { Headphones, ChevronDown, ChevronLeft, ChevronRight, X } from 'lucide-react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type { AppLanguage, Bar, Song } from '../types';
 import { isAuditionShortcut } from '../constants/keyboardShortcuts';
 import { useAuditionPreferences } from '../hooks/useAuditionPreferences';
@@ -11,7 +10,6 @@ import { getChordEvents } from '../utils/chordSubdivisions';
 import { chordBeatPositionLabel } from '../utils/chordBeatOffsets';
 import { hasUnmeteredChords } from '../utils/unmeteredChords';
 import ChordAuditionControl, { type ChordPlayback } from './preview-edit/ChordAuditionControl';
-import { AnimatedDisclosure } from './ui/InteractionMotion';
 import './preview-edit/PreviewKeyboard.css';
 
 interface Props {
@@ -21,6 +19,8 @@ interface Props {
   userId?: string | null;
   triggerHost: HTMLSpanElement | null;
   chartVisible: boolean;
+  canEditChart?: boolean;
+  selectedBar?: { sectionIndex: number; barIndex: number } | null;
   hidePanel: boolean;
   playbackTuning: PlaybackTuning;
   onOpenChange?: (open: boolean) => void;
@@ -40,31 +40,26 @@ function auditionPositions(bar: Bar, beats: number) {
   ).flat();
 }
 
-export default function ReaderAudition({ song, identity, language, chartRef, triggerHost, userId, chartVisible, hidePanel, playbackTuning, onOpenChange, onPlaybackChange }: Props) {
+export default function ReaderAudition({ song, identity, language, chartRef, triggerHost, userId, chartVisible, hidePanel, canEditChart = false, selectedBar, playbackTuning, onOpenChange, onPlaybackChange }: Props) {
   const zh = language === 'zh';
-  const [open, setOpen] = useState(false);
-  useEffect(() => {
-    if (!open) return;
-    onOpenChange?.(true);
-    return () => onOpenChange?.(false);
-  }, [open, onOpenChange]);
-  const [choosingStart, setChoosingStart] = useState(false);
-  const panelId = useId();
-  const pickerId = useId();
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    if (open) panelRef.current?.focus({ preventScroll: true });
-  }, [open]);
-  const close = () => {
-    setOpen(false);
-    setChoosingStart(false);
-    triggerRef.current?.focus({ preventScroll: true });
-  };
   const preferences = useAuditionPreferences(userId, 'song');
-  const byMap = preferences.scope === 'map';
+  const [useSelectedStart, setUseSelectedStart] = useState(!!selectedBar);
+  const scope = useSelectedStart && preferences.scope === 'map' ? 'song' : preferences.scope;
+  const byMap = scope === 'map';
   const [feedbackHost, setFeedbackHost] = useState<HTMLDivElement | null>(null);
-  const [selection, setSelection] = useState({ measure: 0, position: 0 });
+  const [selection, setSelection] = useState(() => ({ bar: selectedBar ?? null, position: 0 }));
+  const selectedSection = selectedBar?.sectionIndex;
+  const selectedIndex = selectedBar?.barIndex;
+  useLayoutEffect(() => {
+    setUseSelectedStart(selectedSection !== undefined && selectedIndex !== undefined);
+    setSelection({ bar: selectedSection === undefined || selectedIndex === undefined ? null
+      : { sectionIndex: selectedSection, barIndex: selectedIndex }, position: 0 });
+  }, [identity, selectedSection, selectedIndex]);
+  const playback = useRef<ChordPlayback | null>(null);
+  const reportPlayback = useCallback((next: ChordPlayback | null) => {
+    playback.current = next;
+    onPlaybackChange(next);
+  }, [onPlaybackChange]);
   const measures = useMemo(() => {
     const meters = getSongTimeSignatureStates(song).barActiveTimeSignatures;
     const occurrences = new Map<string, number>();
@@ -81,37 +76,93 @@ export default function ReaderAudition({ song, identity, language, chartRef, tri
   const sectionStarts = useMemo(() => measures.flatMap((m, index) =>
     m.sectionIndex !== measures[index - 1]?.sectionIndex ? [index] : []
   ), [measures]);
-  const measureIndex = measures[selection.measure] ? selection.measure : 0;
+  const measureIndex = Math.max(0, measures.findIndex(m => m.sectionIndex === selection.bar?.sectionIndex && m.barIndex === selection.bar.barIndex));
   const measure = measures[measureIndex];
   const untimed = measure && (measure.bar.chordTimingUnspecified || hasUnmeteredChords(measure.bar));
   const positions = useMemo(() => measure ? auditionPositions(measure.bar, measure.beats) : [], [measure]);
 
-  // Listen on the visible chart only. The reader never opens an editing session.
   useEffect(() => {
     const chart = chartRef.current;
-    if (!open || !chart || !chartVisible) return;
+    if (!chart || !chartVisible) return;
+    const barSelector = '[data-audition-section-index][data-audition-bar-index]';
+    const editSelector = '[data-audition-edit-target], [data-preview-hover-field], [data-preview-edit-anchor]';
+    const controlSelector = 'button, input, select, textarea, a, [contenteditable="true"]';
+    const beatSelector = '[data-audition-token], [data-audition-beat], [data-preview-slot-index]';
+    const blankAt = (event: PointerEvent) => {
+      const hit = chart.ownerDocument.elementFromPoint(event.clientX, event.clientY);
+      if (!hit || hit.closest(`${editSelector}, ${controlSelector}, ${beatSelector}, [role="button"]`)) return null;
+      const bar = hit.closest<HTMLElement>(barSelector);
+      return bar && chart.contains(bar) && bar.dataset.auditionChart === identity ? bar : null;
+    };
+    // At phone zoom the browser can move a tap from a gap onto a nearby editing control.
+    let blankTouch: { pointerId: number; bar: HTMLElement } | null = null;
+    let releasedAt: number | null = null;
+    const resetTouch = () => { blankTouch = null; releasedAt = null; };
+    const trackPress = (event: PointerEvent) => {
+      resetTouch();
+      if (event.pointerType !== 'touch' || !event.isPrimary) return;
+      const bar = blankAt(event);
+      if (bar) blankTouch = { pointerId: event.pointerId, bar };
+    };
+    const trackRelease = (event: PointerEvent) => {
+      if (blankTouch?.pointerId === event.pointerId && blankAt(event) === blankTouch.bar) releasedAt = event.timeStamp;
+      else resetTouch();
+    };
     const pick = (event: MouseEvent) => {
-      if (event.defaultPrevented || !(event.target instanceof Element) || event.target.closest('button,select,a,input')) return;
-      const cell = event.target.closest<HTMLElement>('[data-audition-section-index][data-audition-bar-index]');
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey
+          || !(event.target instanceof Element)) return;
+      const tappedBlank = releasedAt !== null && event.detail > 0 && event.timeStamp - releasedAt < 750
+        ? blankTouch?.bar : null;
+      resetTouch();
+      const target = tappedBlank ?? event.target;
+      const cell = target.closest<HTMLElement>(barSelector);
       if (!cell || cell.dataset.auditionChart !== identity) return;
-      const index = measures.findIndex(m => m.sectionIndex === Number(cell.dataset.auditionSectionIndex)
-        && m.barIndex === Number(cell.dataset.auditionBarIndex));
-      if (index < 0) return;
-      event.stopPropagation();
-      if (byMap) return;
-      const mark = event.target.closest<HTMLElement>('[data-audition-token], [data-audition-beat], [data-preview-slot-index]');
-      const m = measures[index];
+      if (tappedBlank && event.target !== tappedBlank) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      const editTarget = target.closest(editSelector);
+      if (canEditChart && editTarget) {
+        playback.current?.stop();
+        return;
+      }
+      if (target.closest(controlSelector)) return;
+      const sectionIndex = Number(cell.dataset.auditionSectionIndex);
+      const barIndex = Number(cell.dataset.auditionBarIndex);
+      const m = measures.find(item => item.sectionIndex === sectionIndex && item.barIndex === barIndex);
+      if (!m) return;
+      const mark = target.closest<HTMLElement>(beatSelector);
       const beat = Number(mark?.dataset.auditionBeat ?? mark?.dataset.previewSlotIndex ?? 0);
       const offset = Number(mark?.dataset.auditionOffset ?? 0);
       const position = mark?.dataset.auditionToken !== undefined ? Number(mark.dataset.auditionToken)
         : auditionPositions(m.bar, m.beats).findIndex(p => p.beat === beat && p.offset === offset);
-      setSelection({ measure: index, position: Math.max(0, position) });
+      setUseSelectedStart(true);
+      setSelection({ bar: { sectionIndex, barIndex }, position: Math.max(0, position) });
     };
+    chart.addEventListener('pointerdown', trackPress, true);
+    chart.addEventListener('pointerup', trackRelease, true);
+    chart.addEventListener('pointercancel', resetTouch, true);
     chart.addEventListener('click', pick, true);
-    return () => chart.removeEventListener('click', pick, true);
-  }, [open, chartRef, chartVisible, identity, measures, byMap]);
+    return () => {
+      chart.removeEventListener('pointerdown', trackPress, true);
+      chart.removeEventListener('pointerup', trackRelease, true);
+      chart.removeEventListener('pointercancel', resetTouch, true);
+      chart.removeEventListener('click', pick, true);
+    };
+  }, [chartRef, chartVisible, canEditChart, identity, measures]);
 
-  const readerShortcut = open && chartVisible && !hidePanel;
+  useLayoutEffect(() => {
+    if (!chartVisible || byMap || !selection.bar || !measure) return;
+    const cell = chartRef.current?.querySelector<HTMLElement>(
+      `[data-audition-chart="${CSS.escape(identity)}"][data-audition-section-index="${measure.sectionIndex}"][data-audition-bar-index="${measure.barIndex}"]`
+    );
+    cell?.setAttribute('data-audition-start', '');
+    return () => cell?.removeAttribute('data-audition-start');
+  }, [byMap, chartRef, chartVisible, identity, selection.bar, measure]);
+
+  useEffect(() => () => onOpenChange?.(false), [onOpenChange, chartVisible, triggerHost, hidePanel]);
+
+  const readerShortcut = chartVisible && !hidePanel && !!triggerHost;
   useEffect(() => {
     if (!readerShortcut) return;
 
@@ -122,11 +173,10 @@ export default function ReaderAudition({ song, identity, language, chartRef, tri
         || target.closest('input, textarea, select, [role="textbox"], [role="slider"], [role="menu"], [inert]')) return;
       if (document.querySelector('dialog[open], [aria-modal="true"]:not([inert]):not([aria-hidden="true"]), [data-performance-overlay]')) return;
 
-      const panel = panelRef.current;
-      if (!panel || panel.closest('[inert]')) return;
-      if (target !== document.body && !panel.contains(target) && !chartRef.current?.contains(target)) return;
+      if (!triggerHost || triggerHost.closest('[inert]')) return;
+      if (target !== document.body && !triggerHost.contains(target) && !chartRef.current?.contains(target)) return;
 
-      const playButton = panel.querySelector<HTMLButtonElement>('[data-audition-button]');
+      const playButton = triggerHost.querySelector<HTMLButtonElement>('[data-audition-button]');
       if (!playButton) return;
       event.preventDefault();
       if (!event.repeat) playButton.click();
@@ -134,76 +184,54 @@ export default function ReaderAudition({ song, identity, language, chartRef, tri
 
     window.addEventListener('keydown', handleAuditionShortcut);
     return () => window.removeEventListener('keydown', handleAuditionShortcut);
-  }, [chartRef, readerShortcut]);
+  }, [chartRef, readerShortcut, triggerHost]);
 
   if (!measure) return null;
   const position = positions[selection.position] ?? positions[0];
   const sectionName = (index: number) => measures[index].sectionTitle.trim()
     || (zh ? `段落 ${measures[index].sectionIndex + 1}` : `Section ${measures[index].sectionIndex + 1}`);
-  const barLabel = zh ? `第 ${measure.barIndex + 1} 小節` : `Bar ${measure.barIndex + 1}`;
-  const beatDetail = position && (untimed || position.beat || position.offset)
-    ? (untimed ? position.label : zh ? `第 ${position.label} 拍` : `Beat ${position.label}`) : '';
-  const barLocation = `${sectionName(measureIndex)} · ${barLabel}`;
-  const location = beatDetail ? `${barLocation} · ${beatDetail}` : barLocation;
-  const changeStart = zh ? '更換起點' : 'Change start';
-  const goToMeasure = (index: number) => setSelection({ measure: index, position: 0 });
+  const goToMeasure = (index: number, nextPosition = 0) => {
+    const { sectionIndex, barIndex } = measures[index];
+    setSelection({ bar: { sectionIndex, barIndex }, position: nextPosition });
+  };
   const beatLabel = untimed ? (zh ? '和弦' : 'Chord') : (zh ? '拍位' : 'Beat');
-  const toggleLabel = open ? (zh ? '收起試聽' : 'Hide playback') : (zh ? '試聽' : 'Listen');
-  return <>
-    {triggerHost && createPortal(
-      <button type="button" ref={triggerRef} className="reader-audition-toggle" data-preview-only-control
-        aria-expanded={open} aria-controls={panelId} aria-label={toggleLabel} onClick={() => open ? close() : setOpen(true)}>
-        <Headphones size={16} aria-hidden="true" />{open ? (zh ? '收起' : 'Hide') : toggleLabel}
-      </button>, triggerHost)}
-    <AnimatedDisclosure open={open}>
-      <div ref={panelRef} id={panelId} tabIndex={-1} role="region" hidden={hidePanel} aria-label={zh ? '和弦試聽' : 'Chord playback'}
-        className="reader-audition" data-keyboard-refined data-preview-only-control
-        onKeyDown={event => { if (event.key === 'Escape' && !event.defaultPrevented) {
-          event.stopPropagation(); close();
-        } }}>
-        <div className="reader-audition-controls">
-          <ChordAuditionControl song={song} identity={identity} language={language} selectionLabel=""
-            target={{ sectionId: measure.sectionId, sectionOccurrence: measure.sectionOccurrence, barId: measure.barId,
-              slotIndex: position?.beat ?? 0, offset: position?.offset, orderedIndex: position?.orderedIndex }}
-            {...preferences} playbackTuning={playbackTuning} settingsHidden={hidePanel} readerShortcut={readerShortcut}
-            onPlaybackChange={onPlaybackChange} feedbackHost={feedbackHost}/>
-          {byMap ? <div ref={setFeedbackHost} /> : <button type="button" className="reader-start" aria-expanded={choosingStart} aria-controls={pickerId}
-            aria-label={`${changeStart} · ${location}`} title={zh ? `更換起點（也可點譜） · ${location}` : `Change start or tap the score · ${location}`} onClick={() => setChoosingStart(value => !value)}>
-            <span className="reader-start-section">{sectionName(measureIndex)}</span>
-            <span className="reader-start-bar">{barLabel}{beatDetail && ` · ${beatDetail}`}</span>
-            <ChevronDown size={12} aria-hidden="true" className={`ui-motion-chevron ${choosingStart ? 'rotate-180' : ''}`} />
-          </button>}
-          <button type="button" className="reader-audition-close" aria-label={zh ? '收起試聽面板' : 'Collapse playback panel'}
-            aria-keyshortcuts="Escape" onClick={close}><X size={17} aria-hidden="true" /></button>
+  const startPicker = !byMap && <fieldset className="reader-start-fieldset">
+    <legend>{zh ? '播放起點' : 'Playback start'}</legend>
+    <div className="reader-start-picker">
+      <label>{zh ? '段落' : 'Section'}
+        <select name="audition-section" value={measure.sectionIndex}
+          onChange={event => goToMeasure(sectionStarts[event.target.selectedIndex])}>
+          {sectionStarts.map(index => <option key={index} value={measures[index].sectionIndex}>{sectionName(index)}</option>)}
+        </select>
+      </label>
+      <div className="reader-bar-field" role="group" aria-label={zh ? '小節' : 'Bar'}>
+        <span>{zh ? '小節' : 'Bar'}</span>
+        <div className="reader-bar-stepper">
+          <button type="button" disabled={measureIndex === 0} aria-label={zh ? '上一小節' : 'Previous bar'}
+            onClick={() => goToMeasure(measureIndex - 1)}><ChevronLeft size={16} aria-hidden="true" /></button>
+          <output aria-label={zh ? '目前小節' : 'Selected bar'}>{measure.barIndex + 1}</output>
+          <button type="button" disabled={measureIndex === measures.length - 1} aria-label={zh ? '下一小節' : 'Next bar'}
+            onClick={() => goToMeasure(measureIndex + 1)}><ChevronRight size={16} aria-hidden="true" /></button>
         </div>
-        <AnimatedDisclosure open={choosingStart && !byMap}>
-          <div className="reader-start-picker" id={pickerId}>
-            <label>{zh ? '段落' : 'Section'}
-              <select name="audition-section" value={measure.sectionIndex}
-                onChange={event => goToMeasure(sectionStarts[event.target.selectedIndex])}>
-                {sectionStarts.map(index => <option key={index} value={measures[index].sectionIndex}>{sectionName(index)}</option>)}
-              </select>
-            </label>
-            <div className="reader-bar-field" role="group" aria-label={zh ? '小節' : 'Bar'}>
-              <span>{zh ? '小節' : 'Bar'}</span>
-              <div className="reader-bar-stepper">
-                <button type="button" disabled={measureIndex === 0} aria-label={zh ? '上一小節' : 'Previous bar'}
-                  onClick={() => goToMeasure(measureIndex - 1)}><ChevronLeft size={16} aria-hidden="true" /></button>
-                <output aria-label={zh ? '目前小節' : 'Selected bar'}>{measure.barIndex + 1}</output>
-                <button type="button" disabled={measureIndex === measures.length - 1} aria-label={zh ? '下一小節' : 'Next bar'}
-                  onClick={() => goToMeasure(measureIndex + 1)}><ChevronRight size={16} aria-hidden="true" /></button>
-              </div>
-            </div>
-            <label>{beatLabel}
-              <select name="audition-position" value={Math.max(0, positions.indexOf(position))} disabled={!positions.length}
-                onChange={e => setSelection({ measure: measureIndex, position: Number(e.target.value) })}>
-                {positions.map((p, i) => <option key={i} value={i}>{p.label}</option>)}
-              </select>
-            </label>
-          </div>
-        </AnimatedDisclosure>
-        {!byMap && <div ref={setFeedbackHost} />}
       </div>
-    </AnimatedDisclosure>
+      <label>{beatLabel}
+        <select name="audition-position" value={Math.max(0, positions.indexOf(position))} disabled={!positions.length}
+          onChange={e => goToMeasure(measureIndex, Number(e.target.value))}>
+          {positions.map((p, i) => <option key={i} value={i}>{p.label}</option>)}
+        </select>
+      </label>
+    </div>
+  </fieldset>;
+  return <>
+    <ChordAuditionControl song={song} identity={identity} language={language} selectionLabel=""
+      target={{ sectionId: measure.sectionId, sectionOccurrence: measure.sectionOccurrence, barId: measure.barId,
+        slotIndex: position?.beat ?? 0, offset: position?.offset, orderedIndex: position?.orderedIndex }}
+      {...preferences} scope={scope} setScope={next => {
+        setUseSelectedStart(false);
+        preferences.setScope(next);
+      }} playbackTuning={playbackTuning} readerShortcut={readerShortcut} toolbarHost={triggerHost}
+      settingsHidden={hidePanel || !chartVisible} settingsContent={startPicker} onSettingsChange={onOpenChange}
+      onPlaybackChange={reportPlayback} feedbackHost={feedbackHost} />
+    <div className="reader-audition-feedback" hidden={hidePanel || !chartVisible} ref={setFeedbackHost} />
   </>;
 }

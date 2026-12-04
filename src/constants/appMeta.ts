@@ -67,7 +67,7 @@ const localizedMeta: Record<AppLanguage, {
         title: 'Chart playback & lyrics',
         description: 'Follow the same song from the chart into the lyrics.',
         bullets: [
-          'Open Listen on the chart. Choose the whole song in map order when you have saved an arrangement.',
+          'Press Play on the chart. Select the space in a measure to start there. Choose map order in playback settings for a saved arrangement.',
           'Switch between chart and lyrics to keep the chords playing. Use Stop in either view.',
           'Start Sing along from the lyrics. Close the lyrics to follow the same beat on the chart. Tap a section once to queue it at the section end. Tap it again to jump immediately.'
         ]
@@ -94,6 +94,15 @@ const localizedMeta: Record<AppLanguage, {
     changelogEntries: [
       {
         version: APP_VERSION,
+        date: '2026-12-05',
+        title: 'Play directly from the chart',
+        bullets: [
+          'Press Play to start at the beginning or at the measure you select. On an editable chart, selecting a chord opens its editor and stops playback.',
+          'Developer testers can open a read-only team directory. The team owner can grant access to project and setlist assignments and pending invitation status.'
+        ]
+      },
+      {
+        version: '26.12.7',
         date: '2026-12-05',
         title: 'Team permissions and ownership',
         bullets: [
@@ -1734,7 +1743,7 @@ const localizedMeta: Record<AppLanguage, {
         title: '試聽與練唱',
         description: '同一首歌可以一邊播放和弦，一邊切換譜面與歌詞。',
         bullets: [
-          '在譜面開啟「試聽」。歌曲已有曲序時，可選「按曲序播完整首」。',
+          '點譜面上的「播放」從頭播，先點小節空白處可從該處播放。歌曲有曲序時，可到播放設定選擇按曲序播放。',
           '播放中切到歌詞，和弦會接著播。要結束播放，可在譜面或歌詞頁按「停止」。',
           '在歌詞頁點「練唱」，關閉歌詞後可在譜面接著看當前小節和拍位。點段落一次會在當前段落結束後跳轉，再點同一段就立即跳轉。'
         ]
@@ -1761,6 +1770,15 @@ const localizedMeta: Record<AppLanguage, {
     changelogEntries: [
       {
         version: APP_VERSION,
+        date: '2026-12-05',
+        title: '點選小節直接播放',
+        bullets: [
+          '點「播放」從頭播，或先點小節的空白處選起點。有編輯權時，點和弦會停止播放並開啟編輯。',
+          '開發測試人員可以查看唯讀成員名單。擁有者可另外允許檢視專案與歌單的分工及待接受邀請。'
+        ]
+      },
+      {
+        version: '26.12.7',
         date: '2026-12-05',
         title: '團隊權限儀表板與擁有者設定',
         bullets: [

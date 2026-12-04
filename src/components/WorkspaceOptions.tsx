@@ -18,10 +18,11 @@ interface WorkspaceOptionsProps {
   createOpen: boolean;
   onSelect: (id: string) => void;
   onManage: () => void;
+  onObserve?: (libraryId: string) => void;
   onCreate: () => void;
 }
 
-export default function WorkspaceOptions({ language, libraries, activeId, activeScope, loadMyScope, loadTestWorkspace, disabled, canManage, createOpen, onSelect, onManage, onCreate }: WorkspaceOptionsProps) {
+export default function WorkspaceOptions({ language, libraries, activeId, activeScope, loadMyScope, loadTestWorkspace, disabled, canManage, createOpen, onSelect, onManage, onObserve, onCreate }: WorkspaceOptionsProps) {
   const zh = language === 'zh';
   const activeLibrary = libraries.find((library) => library.id === activeId);
   const [scopeOpen, setScopeOpen] = useState(false);
@@ -77,6 +78,9 @@ export default function WorkspaceOptions({ language, libraries, activeId, active
       /> : null}
       {testWorkspace && <div className="border-t border-gray-100 px-2 py-2 text-xs text-gray-600">
         <p>{zh ? '正式團隊為唯讀。請在專屬測試區編輯。' : 'This team is read-only. Make changes in your test workspace.'}</p>
+        {teamId && onObserve && <button type="button" aria-haspopup="dialog" className="ui-press mr-3 min-h-11 font-semibold text-indigo-700" disabled={disabled} onClick={() => onObserve(teamId)}>
+          {zh ? '查看權限儀表板（唯讀）' : 'View permissions dashboard (read-only)'}
+        </button>}
         <button type="button" className="ui-press min-h-11 font-semibold text-indigo-700" onClick={() => onSelect(testWorkspace)} disabled={disabled}>{zh ? '開啟測試區' : 'Open test workspace'}</button>
       </div>}
       <div className="mt-1 flex flex-wrap items-center justify-between gap-x-2 border-t border-gray-100">

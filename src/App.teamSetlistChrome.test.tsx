@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import App from './App';
+import { AuditionPiano } from './lib/auditionPiano';
 import { ToastProvider } from './components/Toast';
 import type { LibraryRole, WorkspaceSnapshot } from './types';
 import { getNavigationStorageKey, saveNavigationLocation } from './lib/setlistNavigationMemory';
@@ -27,33 +28,33 @@ beforeEach(() => {
   localStorage.setItem('chordmaster.selected-setlist-id.v1', 'set');
   localStorage.setItem('chordmaster.active-library.review-user.v1', 'team');
 });
-afterEach(() => localStorage.clear());
+afterEach(() => { localStorage.clear(); vi.restoreAllMocks(); });
 it.each(['owner', 'viewer'] as const)('removes empty team-setlist chrome and permits a personal view for %s', async role => {
   state.role = role;
+  const play = vi.spyOn(AuditionPiano.prototype, 'play').mockResolvedValue({ metronomeUnavailable: false });
   render(<MemoryRouter><ToastProvider><App /></ToastProvider></MemoryRouter>);
   const latest = () => (state.refresh.mock.calls.at(-1) as unknown as [Parameters<typeof import('./hooks/useLibraryWorkspaceRefresh').useLibraryWorkspaceRefresh>[0]])[0];
   await waitFor(() => expect(latest().enabled && latest().libraryId === 'team').toBe(true), { timeout: 5000 });
   expect(document.querySelector('[data-library-live-status]')).toBeNull();
   expect(document.querySelector('[data-main-panel]')?.firstElementChild).toBe(document.querySelector('[data-topbar]'));
   const before = JSON.stringify(latest().workspace.setlists);
-  const toggle = await screen.findByRole('button', { name: '試聽', expanded: false });
+  const listen = await screen.findByRole('button', { name: '播放' });
   expect(screen.queryByRole('combobox', { name: '拍位' })).toBeNull();
-  fireEvent.click(toggle);
-  const start = await screen.findByRole('button', { name: /更換起點.*Verse/ });
-  expect(start).toHaveAttribute('aria-expanded', 'false');
-  expect(screen.queryByRole('combobox', { name: '拍位' })).toBeNull();
-  fireEvent.click(start);
+  fireEvent.click(listen);
+  expect(play).toHaveBeenCalledTimes(1);
+  expect(play.mock.calls[0][0].bars[0].barId).toBe('bar');
+  expect(document.querySelector('[data-preview-bar-editor]')).toBeNull();
+  fireEvent.click(await screen.findByRole('button', { name: '停止播放' }));
+  const settings = screen.getByRole('button', { name: '試聽設定' });
+  vi.spyOn(settings,'getBoundingClientRect').mockReturnValue(new DOMRect(120,60,44,44));
+  fireEvent.click(settings);
   const beat = await screen.findByRole('combobox', { name: '拍位' });
   fireEvent.change(beat, { target: { value: '2' } });
-  expect(beat).toHaveValue('2');
-  expect(screen.getByRole('button', { name: '試聽設定' })).toBeEnabled();
-  expect(document.querySelector('[data-preview-bar-editor]')).toBeNull();
   fireEvent.keyDown(beat, { key: 'Escape' });
-  expect(toggle).toHaveFocus();
-  expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  fireEvent.click(toggle);
-  fireEvent.click(screen.getByRole('button', { name: /更換起點.*第 3 拍/ }));
+  expect(settings).toHaveFocus();
+  fireEvent.click(settings);
   expect(screen.getByRole('combobox', { name: '拍位' })).toHaveValue('2');
+  fireEvent.keyDown(screen.getByRole('combobox', { name: '拍位' }), { key: 'Escape' });
   const controls = screen.getByRole('group', { name: '個人顯示模式' });
   expect(within(controls).getByRole('button', { name: '級數' })).toBeEnabled();
   fireEvent.click(within(controls).getByRole('button', { name: '級數' }));
@@ -63,7 +64,9 @@ it.each(['owner', 'viewer'] as const)('removes empty team-setlist chrome and per
   await waitFor(() => expect(document.querySelector('[data-main-panel]')?.firstElementChild).toBe(document.querySelector('[data-topbar]')));
   expect(document.querySelector('[data-library-live-status]')).toBeNull();
   expect(screen.queryByText('歌曲庫自動同步')).toBeNull();
-  expect(await screen.findByRole('button', { name: '試聽', expanded: false })).toBeEnabled();
+  fireEvent.click(await screen.findByRole('button', { name: '播放' }));
+  expect(play).toHaveBeenCalledTimes(2);
+  fireEvent.click(await screen.findByRole('button', { name: '停止播放' }));
   expect(screen.queryByRole('combobox', { name: '起始小節' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: /同步狀態: .*歌曲庫自動同步/ }));
   expect(screen.getByText(/歌曲庫自動同步/)).toBeInTheDocument();
@@ -240,3 +243,37 @@ it('lets a team administrator without shared memberships create a source song an
   expect(fixture.joinedProjects).toEqual([]);
   expect(fixture.joinedSetlists).toEqual([]);
 }, 15000);
+
+
+it.each(['songs','setlists'] as const)('starts at a selected blank measure and stops on the first chord edit in %s', async mode => {
+  state.role = 'owner';
+  const song = fixture.songs[0];
+  song.sections[0].bars.push({ id:'blank-bar', chords:[] }, { id:'following-bar', chords:['G'] });
+  if (mode === 'songs') {
+    localStorage.setItem('chordmaster.workspace-mode.v1','songs');
+    saveNavigationLocation(getNavigationStorageKey('review-user','team'), {
+      version:1, workspaceMode:'songs', filter:{kind:'all'}, parentFilter:{kind:'all'}, view:'list', setlistId:null, songId:null,
+    });
+  }
+  const play = vi.spyOn(AuditionPiano.prototype,'play').mockResolvedValue({metronomeUnavailable:false});
+  const stop = vi.spyOn(AuditionPiano.prototype,'stop');
+  const { container } = render(<MemoryRouter><ToastProvider><App /></ToastProvider></MemoryRouter>);
+  const chartBar = (id: string) => container.querySelector<HTMLElement>(`[data-audition-bar="${id}"]`);
+  await waitFor(() => expect(chartBar('blank-bar')).not.toBeNull());
+  fireEvent.click(chartBar('blank-bar')!);
+  expect(play).not.toHaveBeenCalled();
+  expect(container.querySelector('[data-preview-bar-editor]')).toBeNull();
+  fireEvent.click(await screen.findByRole('button',{name:'播放'}));
+  await screen.findByRole('button',{name:'停止播放'});
+  expect(play.mock.calls[0][0].bars[0].barId).toBe('blank-bar');
+  const stopsBeforeEdit = stop.mock.calls.length;
+  const chord = chartBar('following-bar')!.querySelector<HTMLElement>('[data-chord-root]')!;
+  expect(chord).toHaveTextContent('G');
+  fireEvent.click(chord);
+  await waitFor(() => expect(document.querySelector('[data-preview-bar-editor]')).toBeInTheDocument());
+  expect(screen.queryByRole('button',{name:'停止播放'})).toBeNull();
+  expect(stop.mock.calls.length).toBeGreaterThan(stopsBeforeEdit);
+  expect(play).toHaveBeenCalledTimes(1);
+  expect(state.saveSong).not.toHaveBeenCalled();
+  expect(state.saveSetlist).not.toHaveBeenCalled();
+},15000);

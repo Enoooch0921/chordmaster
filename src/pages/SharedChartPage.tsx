@@ -46,7 +46,7 @@ function SharedSongPreview({ song, language, identity, triggerHost, userId, lyri
   const [auditionOpen, setAuditionOpen] = useState(false);
   const playbackTuning = usePlaybackTuning(identity);
   const { tuning } = playbackTuning;
-  const chartTuning = auditionOpen && (tuning.semitones !== 0 || tuning.tempoRatio !== 1) ? tuning : null;
+  const chartTuning = (auditionOpen || chordPlayback) && (tuning.semitones !== 0 || tuning.tempoRatio !== 1) ? tuning : null;
   const [mode, setMode] = useState<SetlistLyricsMode>('reading');
   const [printSettings, setPrintSettings] = useState(DEFAULT_LYRICS_BOOK_SETTINGS);
   return <>

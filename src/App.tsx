@@ -200,6 +200,7 @@ import { ShareContactPicker } from './components/ShareContactPicker';
 import TeamSongImportDialog from './components/TeamSongImportDialog';
 import TeamManagementDialog from './components/TeamManagementDialog';
 import TeamOwnerSettings from './components/TeamOwnerSettings';
+import TeamObserverAccess from './components/TeamObserverAccess';
 import type { TeamPermissionDashboardData } from './components/TeamPermissionDashboard';
 import WorkspaceOptions from './components/WorkspaceOptions';
 import ShareDialog from './components/ShareDialog';
@@ -1825,6 +1826,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   const [pendingTeamInvites, setPendingTeamInvites] = useState<PendingTeamInvite[]>([]);
   const [pendingTeamInviteActionId, setPendingTeamInviteActionId] = useState<string | null>(null);
   const [isTeamManagementOpen, setIsTeamManagementOpen] = useState(false);
+  const [observerRequest, setObserverRequest] = useState<{ userId: string; libraryId: string } | null>(null);
   const [ownerActionBusy, setOwnerActionBusy] = useState(false);
   const [isLoadingTeamManagement, setIsLoadingTeamManagement] = useState(false);
   const [isWorkspacePanelOpen, setIsWorkspacePanelOpen] = useState(false);
@@ -1889,6 +1891,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   const [chordPlayback, setChordPlayback] = useState<ChordPlayback | null>(null);
   const [practicePlaying, setPracticePlaying] = useState(false);
   const [readerAuditionOpen, setReaderAuditionOpen] = useState(false);
+  const lastReaderEdit = useRef<{ identity: string; sectionIndex: number; barIndex: number; barId: string } | null>(null);
   const [readerAuditionHost, setReaderAuditionHost] = useState<HTMLSpanElement | null>(null);
   const mobileMetadataRef = React.useRef<HTMLDivElement>(null);
   const previewCanvasRef = useRef<HTMLDivElement>(null);
@@ -2576,7 +2579,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   const canShowReaderAudition = isSheetView && !practicePlaying && !activePreviewEditSession && (!isLyricsMode || chordPlayback)
     && !isPerformanceMode && !isExportingPdf && !isHandwriting && !(isPhoneViewport && isMobileNavOpen) && !setlistOpening.opening;
   const { tuning } = playbackTuning;
-  const chartTuning = practiceOnChart || (canShowReaderAudition && readerAuditionOpen && !isLyricsMode
+  const chartTuning = practiceOnChart || (canShowReaderAudition && (readerAuditionOpen || chordPlayback) && !isLyricsMode
     && (tuning.semitones !== 0 || tuning.tempoRatio !== 1)) ? tuning : null;
   const activePreviewSelectedBars = React.useMemo(() => (
     activePreviewIdentity
@@ -6352,6 +6355,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   useEffect(() => {
     teamManagementRequestRef.current += 1;
     setTeamManagement(null);
+    setObserverRequest(null);
     setIsLoadingTeamManagement(false);
     setUpdatingTeamMemberUserId(null);
   }, [activeLibraryId, authenticatedUser?.id]);
@@ -9836,7 +9840,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     return undo ? { label: language === 'zh' ? '撤銷' : 'Undo', run: undo } : undefined;
   };
   const editChartTiming: ChartTimingControls['onEdit'] = useStableEvent((target, edit) => {
-    if (!activeDraftEditorSong || readerAuditionOpen || isPerformanceMode || isHandwriting || practiceOnChart
+    if (!activeDraftEditorSong || isPerformanceMode || isHandwriting || practiceOnChart
         || !(isSetlistMode ? canEditSelectedSetlistContent : canEditTeamSongs)) return;
     const current = activeDraftEditorSong;
     const next = edit.kind === 'review'
@@ -9884,10 +9888,10 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     }
   });
   const chartTiming = React.useMemo<ChartTimingControls | undefined>(() => {
-    if (!activeDraftEditorSong || readerAuditionOpen || !canOpenEditor || isPerformanceMode || isHandwriting || practiceOnChart
+    if (!activeDraftEditorSong || !canOpenEditor || isPerformanceMode || isHandwriting || practiceOnChart
         || !(isSetlistMode ? canEditSelectedSetlistContent : canEditTeamSongs)) return undefined;
     return { reviews: indexTimingReviews(activeDraftEditorSong), onEdit: editChartTiming };
-  }, [activeDraftEditorSong, readerAuditionOpen, canOpenEditor, isPerformanceMode, isHandwriting, practiceOnChart, isSetlistMode,
+  }, [activeDraftEditorSong, canOpenEditor, isPerformanceMode, isHandwriting, practiceOnChart, isSetlistMode,
     canEditSelectedSetlistContent, canEditTeamSongs, editChartTiming]);
 
   const editSheetReview = useStableEvent((identity: string, edit: SheetReviewEdit) => {
@@ -11565,6 +11569,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     : (song?.id ?? null);
 
   useEffect(() => {
+    lastReaderEdit.current = null;
     setHighlightedSectionIds([]);
     previewSelectionAnchorRef.current = null;
     setActiveBar(null);
@@ -11591,6 +11596,10 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     }
     const located = findSongBar(activePreviewEditSession.draftSong, activePreviewEditSession.target);
     if (!located) return;
+    lastReaderEdit.current = {
+      identity: activePreviewEditSession.previewIdentity, sectionIndex: located.sectionIndex,
+      barIndex: located.barIndex, barId: activePreviewEditSession.target.barId,
+    };
     setActiveSectionId(located.section.id ?? null);
     setActiveBar({ sIdx: located.sectionIndex, bIdx: located.barIndex });
   }, [activePreviewEditSession?.target.barId, activePreviewEditSession?.target.kind, activePreviewEditSession?.target.sectionId]);
@@ -12708,6 +12717,11 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
             activeId={activeCloudLibrary?.id ?? workspaceLibraryButtons[0]?.id}
             loadMyScope={cloudRepositoryRef.current?.getMyTeamManagementScope}
             loadTestWorkspace={cloudRepositoryRef.current?.teamOwnership?.testerWorkspace}
+            onObserve={!usingStartupCache && authenticatedUser && cloudRepositoryRef.current?.teamOwnership ? libraryId => {
+              if (activeLibraryIdRef.current !== libraryId || workspaceAccount.current !== authenticatedUser.id) return;
+              setIsWorkspacePanelOpen(false);
+              setObserverRequest({userId: authenticatedUser.id, libraryId});
+            } : undefined}
             activeScope={isTeamWorkspace && !isSwitchingLibrary && !isLoadingCloudWorkspace
               ? { projects, setlists } : undefined}
             disabled={cloudLibraries.length === 0 || isSwitchingLibrary || activeCloudMutationCount > 0}
@@ -15464,6 +15478,10 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
             {canShowReaderAudition && activeNavigationPreviewSong && activePreviewIdentity &&
               <ReaderAudition key={activePreviewIdentity} song={activeNavigationPreviewSong} identity={activePreviewIdentity}
                 userId={authenticatedUser?.id} language={language} chartRef={previewRef} onOpenChange={setReaderAuditionOpen} triggerHost={readerAuditionHost}
+                canEditChart={canOpenEditor}
+                selectedBar={lastReaderEdit.current?.identity === activePreviewIdentity
+                  && activeNavigationPreviewSong.sections[lastReaderEdit.current.sectionIndex]?.bars[lastReaderEdit.current.barIndex]?.id === lastReaderEdit.current.barId
+                  ? lastReaderEdit.current : null}
                 chartVisible={!isLyricsMode} hidePanel={isLyricsWorkspace && isLyricsReading && isLyricsContinuous}
                 playbackTuning={playbackTuning} onPlaybackChange={setChordPlayback} />}
             <div className="relative min-h-0 flex-1">
@@ -16682,6 +16700,12 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       </AnimatePresence>
 
       <AnimatePresence initial={false} custom={uiMotion}>
+      {observerRequest && !usingStartupCache && authenticatedUser?.id === observerRequest.userId
+        && activeCloudLibrary?.id === observerRequest.libraryId && activeCloudLibrary.kind === 'team'
+        && activeLibraryRole === 'viewer' && cloudRepositoryRef.current?.teamOwnership &&
+        <TeamObserverAccess key={observerRequest.userId + '/' + observerRequest.libraryId}
+          language={language} teamName={activeCloudLibrary.name} libraryId={activeCloudLibrary.id}
+          load={cloudRepositoryRef.current.teamOwnership.observerSnapshot} onClose={() => setObserverRequest(null)} />}
       {isTeamManagementOpen && canManageActiveTeam ? (
         <TeamManagementDialog
           key={activeCloudLibrary?.id}
@@ -16697,6 +16721,10 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
             previewDeletion={() => { const {operations, team} = requireCurrentOwner(); return operations.previewDeletion(team.id); }}
             loadAccess={() => { const {operations, team} = requireCurrentOwner(); return operations.testingAccess(team.id); }}
             revokeAccess={async userId => { const {operations, team} = requireCurrentOwner(); await operations.revokeTestingAccess(team.id,userId); }}
+            setObserverVisibility={async (userId, enabled, grantedAt) => {
+              const {operations, team} = requireCurrentOwner();
+              await operations.setObserverVisibility(team.id, userId, enabled, grantedAt);
+            }}
             onBusyChange={setOwnerActionBusy} />}
           snapshot={teamManagement}
           loading={isLoadingTeamManagement}

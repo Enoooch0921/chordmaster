@@ -491,6 +491,21 @@ export interface TeamInvite {
   notificationSent?: boolean;
 }
 
+export interface TeamObserverParticipant {
+  id: string;
+  name: string;
+  role: 'viewer' | 'manager';
+  source: 'project' | 'setlist';
+}
+
+export interface TeamObserverSnapshot {
+  access: 'basic' | 'management';
+  members: { id: string; name: string; role: LibraryRole }[];
+  projects: { id: string; name: string; archived: boolean; members: TeamObserverParticipant[] }[];
+  setlists: { id: string; name: string; archived: boolean; projectId: string | null; members: TeamObserverParticipant[] }[];
+  invites: { id: string; name: string; role: LibraryRole; status: 'pending' }[];
+}
+
 export interface TeamManagementSnapshot {
   members: TeamMember[];
   invites: TeamInvite[];

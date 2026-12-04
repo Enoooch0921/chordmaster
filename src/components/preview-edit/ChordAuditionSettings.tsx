@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, ChevronDown } from 'lucide-react';
+import { Check, ChevronDown, SlidersHorizontal, X } from 'lucide-react';
 import type { AuditionScope } from '../../lib/chordAudition';
 import { useAnchoredPortalPanel } from '../useAnchoredPortalPanel';
 import { AnimatedPopover } from '../ui/InteractionMotion';
@@ -8,6 +8,7 @@ import { AnimatedPopover } from '../ui/InteractionMotion';
 interface Props {
   open?: boolean;
   hidden?: boolean;
+  toolbarButton?: boolean;
   onOpenChange?: (open: boolean) => void;
   children?: React.ReactNode;
   zh: boolean;
@@ -24,11 +25,14 @@ interface Props {
 
 const firstControl = 'button:enabled, select:enabled, input:enabled:not([type=radio]), input[type=radio]:enabled:checked';
 
-export default function ChordAuditionSettings({ children, open: controlled, hidden, onOpenChange, zh, labels, scope, setScope, metronome, setMetronome, melody, setMelody, visualDelayMs, setVisualDelayMs }: Props) {
+export default function ChordAuditionSettings({ children, open: controlled, hidden, toolbarButton, onOpenChange, zh, labels, scope, setScope, metronome, setMetronome, melody, setMelody, visualDelayMs, setVisualDelayMs }: Props) {
   const [localOpen, setLocalOpen] = useState(false);
   const open = !hidden && (controlled ?? localOpen);
   useLayoutEffect(() => { if (hidden) setLocalOpen(false); }, [hidden]);
-  const setOpen = onOpenChange ?? setLocalOpen;
+  const setOpen = useCallback((next: boolean) => {
+    if (controlled === undefined) setLocalOpen(next);
+    onOpenChange?.(next);
+  }, [controlled, onOpenChange]);
   const [hasOpened, setHasOpened] = useState(open);
   if (open && !hasOpened) setHasOpened(true);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -61,7 +65,8 @@ export default function ChordAuditionSettings({ children, open: controlled, hidd
     <button ref={trigger} type="button" className="chord-audition-scope" title={title} aria-label={title}
       aria-controls={open ? id : undefined} aria-haspopup="dialog" aria-expanded={open}
       onClick={() => setOpen(!open)}>
-      <ChevronDown size={15} aria-hidden="true" className={`ui-motion-chevron ${open ? 'rotate-180' : ''}`} />
+      {toolbarButton ? <SlidersHorizontal size={16} aria-hidden="true" />
+        : <ChevronDown size={15} aria-hidden="true" className={`ui-motion-chevron ${open ? 'rotate-180' : ''}`} />}
     </button>
     {hasOpened && createPortal(<AnimatedPopover animateOnMount open={open} ready={isPositioned} origin={transformOrigin}
       id={id} panelRef={panel} role="dialog" aria-label={title} data-preview-edit-ui data-keyboard-refined
@@ -77,6 +82,12 @@ export default function ChordAuditionSettings({ children, open: controlled, hidd
           returnFocus();
         }
       }}>
+      {toolbarButton && <div className="reader-settings-heading">
+        <span>{title}</span>
+        <button type="button" aria-label={zh ? '關閉試聽設定' : 'Close audition settings'} onClick={returnFocus}>
+          <X size={18} aria-hidden="true" />
+        </button>
+      </div>}
       {children}
       {scope !== 'practice' && <fieldset>
         <legend>{zh ? '試聽範圍' : 'Audition range'}</legend>

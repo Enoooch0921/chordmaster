@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import WorkspaceOptions from './WorkspaceOptions';
@@ -106,11 +106,27 @@ it('uses a generic boundary when scope has not loaded and hides team scope in pe
 it('opens the signed-in viewer’s own test workspace', async () => {
   const user = userEvent.setup();
   const loadTestWorkspace = vi.fn().mockResolvedValue('private-sandbox');
+  const onObserve = vi.fn();
   const onSelect = vi.fn();
-  render(<WorkspaceOptions {...scopeProps} libraries={[...scopeLibraries('viewer'), {id:'private-sandbox', name:'測試區', kind:'team', role:'owner', ownerUserId:'me',createdAt:'',updatedAt:''}]} canManage={false} onSelect={onSelect} loadTestWorkspace={loadTestWorkspace}/>);
+  render(<WorkspaceOptions {...scopeProps} libraries={[...scopeLibraries('viewer'), {id:'private-sandbox', name:'測試區', kind:'team', role:'owner', ownerUserId:'me',createdAt:'',updatedAt:''}]} canManage={false} onSelect={onSelect} onObserve={onObserve} loadTestWorkspace={loadTestWorkspace}/>);
   expect(await screen.findByText('開發測試人員')).toBeVisible();
+  await user.click(screen.getByRole('button',{name:'查看權限儀表板（唯讀）'}));
+  expect(onObserve).toHaveBeenCalledWith('team');
   await user.click(screen.getByRole('button',{name:'開啟測試區'}));
   expect(loadTestWorkspace).toHaveBeenCalledWith('team');
   expect(onSelect).toHaveBeenCalledWith('private-sandbox');
   expect(screen.queryByRole('button',{name:'權限儀表板'})).toBeNull();
+});
+
+it('ignores a previous team’s tester lookup after switching workspaces', async () => {
+  let finishFirstLookup!: (id: string) => void;
+  const firstLookup = new Promise<string>(resolve => { finishFirstLookup = resolve; });
+  const loadTestWorkspace = vi.fn((id: string) => id === 'team' ? firstLookup : Promise.resolve(null));
+  const viewer = scopeLibraries('viewer')[0];
+  const props = { ...scopeProps, libraries: [viewer, { ...viewer, id: 'another' }], onObserve: vi.fn(), loadTestWorkspace };
+  const { rerender } = render(<WorkspaceOptions {...props} />);
+  rerender(<WorkspaceOptions {...props} activeId="another" />);
+  await act(async () => { finishFirstLookup('private-sandbox'); });
+  expect(loadTestWorkspace).toHaveBeenCalledWith('another');
+  expect(screen.queryByRole('button', {name:'查看權限儀表板（唯讀）'})).toBeNull();
 });
