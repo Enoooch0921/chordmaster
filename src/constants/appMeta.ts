@@ -95,6 +95,15 @@ const localizedMeta: Record<AppLanguage, {
       {
         version: APP_VERSION,
         date: '2026-12-05',
+        title: 'Voice labels and rhythm alignment',
+        bullets: [
+          'The default main voice label appears at its first multivoice measure. Clear the label to hide it on the chart.',
+          'Rhythm notes line up with the chord or rest on the same beat.'
+        ]
+      },
+      {
+        version: '26.12.8',
+        date: '2026-12-05',
         title: 'Play directly from the chart',
         bullets: [
           'Press Play to start at the beginning or at the measure you select. On an editable chart, selecting a chord opens its editor and stops playback.',
@@ -1770,6 +1779,15 @@ const localizedMeta: Record<AppLanguage, {
     changelogEntries: [
       {
         version: APP_VERSION,
+        date: '2026-12-05',
+        title: '聲部名稱與節奏對齊',
+        bullets: [
+          '多聲部的第一個小節顯示「主聲部」。可在記譜鍵盤清空名稱並儲存。',
+          '同一拍的節奏音符會對齊上方的和弦與休止符。'
+        ]
+      },
+      {
+        version: '26.12.8',
         date: '2026-12-05',
         title: '點選小節直接播放',
         bullets: [

@@ -56,6 +56,7 @@ export interface CompactRhythmGeometry {
 }
 
 interface CompactRhythmGeometryOptions {
+  scoreOnsetCenter?: (unit: number) => number;
   beamGroups?: boolean;
   width: number;
   height: number;
@@ -161,7 +162,7 @@ export const buildCompactRhythmGeometry = (
   const safeWidth = Math.max(1, width);
   const safeBarUnits = Math.max(1, barUnits);
   const unitToX = (unit: number) => (unit / safeBarUnits) * safeWidth;
-  const centerX = (event: RhythmEvent) => unitToX(getCompactRhythmCenterUnit(event));
+  const centerX = (event: RhythmEvent) => unitToX(options.scoreOnsetCenter?.(event.startUnit) ?? getCompactRhythmCenterUnit(event));
   const headRadiusX = 2.05 * scale;
   const headRadiusY = 1.42 * scale;
   const hasCrossHeads = visibleEvents.some((event) => event.crossHead);

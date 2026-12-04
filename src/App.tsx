@@ -858,6 +858,7 @@ const normalizeSongBars = <T extends Song>(song: T): T => {
         timeSignature: normalizePickupTimeSignature(rawPickup.timeSignature),
         id: typeof rawPickup.id === 'string' && rawPickup.id.trim() ? rawPickup.id : undefined,
         riff: normalizeOptionalText(rawPickup.riff),
+        riffLabel: normalizeOptionalText(rawPickup.riffLabel),
         riffVoices: normalizeJianpuVoices(rawPickup.riffVoices),
         rhythm: normalizeOptionalText(rawPickup.rhythm)
       }

@@ -43,6 +43,52 @@ describe('independent jianpu voices', () => {
     cleanup();
   });
 
+  it.each([['zh', '主聲部'], ['en', 'Main']] as const)('labels the first printed primary lane per notation in %s across rows and sections', (language, automatic) => {
+    const multi = {
+      chords: ['C'], riff: '1', rhythm: 'q', riffVoices: [{ id: 'v', label: '', riff: '3' }],
+      rhythmVoices: [{ id: 'dr', label: 'Kick', rhythm: 'e' }]
+    };
+    const score: Song = { ...song, sections: [
+      { id: 'verse', title: 'Verse', bars: [
+        { id: 'solo', chords: [], riff: '1', rhythm: 'q' },
+        { ...multi, id: 'harmony', riff: '', rhythm: '' },
+        ...Array.from({ length: 4 }, (_, i) => ({ ...multi, id: 'bar-' + i }))
+      ] },
+      { id: 'chorus', title: 'Chorus', bars: [{ ...multi, id: 'cue', riffLabel: 'Flute', rhythmLabel: 'Snare' }] }
+    ] };
+    const { container, rerender } = render(<ChordSheet song={score} language={language} currentKey="C" readerAudition />);
+    const expectStableJianpuColumns = () => {
+      const lanes = container.querySelectorAll('[data-jianpu-voice]');
+      expect(lanes.length).toBeGreaterThan(0);
+      for (const lane of lanes) expect(lane.querySelector(':scope > span[title]')).toHaveClass('w-7');
+    };
+    expectStableJianpuColumns();
+    const labels = (mode: string) => [...container.querySelectorAll(`[data-print-page] [data-${mode}-voice="primary"]`)]
+      .map(lane => lane.querySelector(':scope > span[title]')?.textContent ?? '');
+    expect(labels('rhythm')).toEqual([automatic, '', '', '', 'Snare']);
+    expect(labels('jianpu')).toEqual([automatic, '', '', '', 'Flute']);
+
+    score.sections[0].bars[2] = { ...score.sections[0].bars[2], riffLabel: '', rhythmLabel: '', label: 'Cue' };
+    const saved = normalizeSongBars(JSON.parse(JSON.stringify(score)));
+    rerender(<ChordSheet song={saved} language={language} currentKey="C" readerAudition />);
+    expect(labels('rhythm')).toEqual(['', '', '', '', 'Snare']);
+    expect(labels('jianpu')).toEqual(['', '', '', '', 'Flute']);
+    expectStableJianpuColumns();
+    expect(saved.sections[0].bars[2]).toMatchObject({ ...multi, label: 'Cue', riffLabel: '', rhythmLabel: '' });
+  });
+
+  it('counts the pickup as the first jianpu stack and keeps its cleared label after a reload', () => {
+    const pickup = { id: 'up', timeSignature: '1/4', riff: '1', riffVoices: [{ id: 'p', label: 'Bass', riff: '3' }] };
+    const picked = { ...song, pickup, sections: [{ ...song.sections[0], bars: [{ ...song.sections[0].bars[0], riffLabel: undefined }] }] };
+    const { container, rerender } = render(<ChordSheet song={picked} language="en" currentKey="C" />);
+    const printed = () => [...container.querySelectorAll('[data-jianpu-voice="primary"] > span[title]')].map(label => label.textContent);
+    expect(printed()).toEqual(['Main', '']);
+    const saved = normalizeSongBars(JSON.parse(JSON.stringify({ ...picked, pickup: { ...pickup, riffLabel: '' } })));
+    rerender(<ChordSheet song={saved} language="en" currentKey="C" readerAudition />);
+    expect(printed()).toEqual(['', '']);
+    expect(saved.pickup).toMatchObject({ ...pickup, riffLabel: '' });
+  });
+
   it('shows the lower line without a blank primary line when the primary riff is empty', () => {
     const { container } = render(<ChordSheet song={{ ...song, sections: [{ ...song.sections[0], bars: [{ chords: [], riffVoices: voices }] }] }} language="zh" currentKey="C" />);
     expect(container.querySelectorAll('[data-jianpu-voice="bass"]')).toHaveLength(1);

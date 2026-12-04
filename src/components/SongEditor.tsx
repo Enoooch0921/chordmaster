@@ -6323,7 +6323,7 @@ const SongEditor: React.FC<Props> = ({
                       onChange={e => {
                         const newBars = [...section.bars];
                         const val = cleanInput(e.target.value);
-                        newBars[bIdx] = { ...bar, label: val || undefined, riffLabel: undefined, rhythmLabel: undefined };
+                        newBars[bIdx] = { ...bar, label: val || undefined, riffLabel: bar.riffLabel === '' ? '' : undefined, rhythmLabel: bar.rhythmLabel === '' ? '' : undefined };
                         updateSection(sIdx, { ...section, bars: newBars });
                       }}
                       placeholder="e.g. Pno / Dr"
@@ -8102,7 +8102,7 @@ const SongEditor: React.FC<Props> = ({
                               onChange={e => {
                                 const newBars = [...section.bars];
                                 let val = cleanInput(e.target.value);
-                                newBars[bIdx] = { ...bar, label: val || undefined, riffLabel: undefined, rhythmLabel: undefined };
+                                newBars[bIdx] = { ...bar, label: val || undefined, riffLabel: bar.riffLabel === '' ? '' : undefined, rhythmLabel: bar.rhythmLabel === '' ? '' : undefined };
                                 updateSection(sIdx, { ...section, bars: newBars });
                               }}
                               placeholder="e.g. Pno / Dr"

@@ -47,6 +47,7 @@ import KeyboardPopover, { KeyboardNotice } from './KeyboardPopover';
 import { KeyboardKeyPreview, type KeyboardKeyPreviewHandle } from './useKeyboardKeyPreview';
 import { useKeyboardTouchPress } from './useKeyboardTouchPress';
 import { projectJianpuVoiceRun } from '../../lib/jianpuVoiceCommand';
+import { primaryVoiceLabels } from '../../utils/primaryVoiceLabels';
 import { projectNotationVoice, applyNotationVoiceDraft, isolateNotationVoiceCommand, type NotationVoice } from '../../lib/notationVoiceEditing';
 import React from 'react';
 import { createPortal } from 'react-dom';
@@ -381,6 +382,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
   onCancel,
   onPanelHeightChange
 }) => {
+  const primaryLabel = React.useMemo(() => primaryVoiceLabels(sourceSession.draftSong, language), [sourceSession.draftSong, language]);
   const isPickup = sourceSession.target.sectionId === PICKUP_EDITOR_SECTION_ID;
   const baseEditorSong = React.useMemo(() => isPickup ? toPickupEditorSong(sourceSession.draftSong) : sourceSession.draftSong,
     [isPickup, sourceSession.draftSong]);
@@ -2135,8 +2137,8 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
   const voiceControls = notationMode !== 'chords' && <NotationVoiceSelector
         key={`${session.previewIdentity}|${session.target.barId}|${notationMode}`}
         language={language}
-        primaryName={(notationMode === 'jianpu' ? sourceBar?.riffLabel : sourceBar?.rhythmLabel) || sourceBar?.label || (language === 'zh' ? '主聲部' : 'Main')}
-        voices={sourceVoices ?? []} selectedId={selectedVoice?.id} canRenamePrimary={!isPickup} canAdd={!isPickup || notationMode === 'jianpu'}
+        primaryName={primaryLabel(notationMode, isPickup ? -1 : sectionIndex, isPickup ? 0 : barIndex)}
+        voices={sourceVoices ?? []} selectedId={selectedVoice?.id} canRenamePrimary={!isPickup || notationMode === 'jianpu'} canAdd={!isPickup || notationMode === 'jianpu'}
         context={`${section.title} · ${language === 'zh' ? `第 ${isPickup ? 0 : barIndex + 1} 小節` : `Bar ${isPickup ? 0 : barIndex + 1}`}`}
         onSelect={id => {
           setGraceDraft(null); setNotationActionError(null);
@@ -2151,7 +2153,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
           if (selectedVoice) updateFields(notationMode === 'jianpu'
             ? { riffVoices: sourceBar?.riffVoices?.map(voice => voice.id === selectedVoice.id ? { ...voice, label: name } : voice) }
             : { rhythmVoices: sourceBar?.rhythmVoices?.map(voice => voice.id === selectedVoice.id ? { ...voice, label: name } : voice) });
-          else applyBaseDraft(updateBarById(baseEditorSong, session.target, original => ({ ...original, [notationMode === 'jianpu' ? 'riffLabel' : 'rhythmLabel']: name || undefined })), { mergeKey: `voice-name:${sourceBar?.id}:${notationMode}` });
+          else applyBaseDraft(updateBarById(baseEditorSong, session.target, original => ({ ...original, [notationMode === 'jianpu' ? 'riffLabel' : 'rhythmLabel']: name })), { mergeKey: `voice-name:${sourceBar?.id}:${notationMode}` });
         }}
         onAdd={() => {
           const id = crypto.randomUUID();

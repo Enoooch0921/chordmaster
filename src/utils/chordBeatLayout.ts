@@ -1,5 +1,8 @@
 import { chordPairSpacing, type OpticalChord } from './chordOpticalSpacing';
-import { chordEventLabel } from './chordSubdivisions';
+import { chordEventLabel, getChordEvents } from './chordSubdivisions';
+import { parseRhythmNotation, parseTimeSignature, rhythmUnitsEqual } from './rhythmUtils';
+import type { Bar } from '../types';
+import { getChordRestBase } from './chordSlots';
 
 type ChordAttack = { beat: number; offset: number; chord: string };
 
@@ -32,6 +35,46 @@ export function chordAttackSpan(events: readonly ChordAttack[], index: number) {
  */
 export function chordBeatAnchors(events: readonly ChordAttack[], beats: number): number[] {
   return events.map((event, index) => (event.beat + event.offset + chordAttackSpan(events, index) / 2) / beats);
+}
+
+/** Map written onsets (sixteenth-note units) to the same printed positions in every rhythm voice. */
+export function createScoreRhythmGrid(bar: Bar, meter: string) {
+  const notations = [bar.rhythm, ...(bar.rhythmVoices ?? []).map(voice => voice.rhythm)].filter((value): value is string => !!value?.trim());
+  if (!notations.length) return undefined;
+  const { barUnits, beatValue } = parseTimeSignature(meter);
+  // Harmony addresses written beats, including all six eighths of a 6/8 bar.
+  const writtenBeat = 16 / beatValue;
+  const beats = barUnits / writtenBeat;
+  const attacks = getChordEvents(bar, beats);
+  if (!attacks.length || attacks.some(({ beat, chord }) =>
+    beat < 0 || beat >= beats || /^(?:%|\|)/.test(chord.trim()) || getChordRestBase(chord) === 'w'
+  )) return undefined;
+
+  const rhythms = notations.map(notation => parseRhythmNotation(notation, meter));
+  if (rhythms.some(rhythm => rhythm.overflow)) return undefined;
+  const onsets = attacks.map(event => (event.beat + event.offset) * writtenBeat);
+  const boundaries = [
+    ...Array.from({ length: beats + 1 }, (_, i) => i * writtenBeat),
+    ...onsets,
+    ...rhythms.flatMap(rhythm => rhythm.events.filter(event => !event.isHidden).flatMap(event => [event.startUnit, event.endUnit]))
+  ].sort((a, b) => a - b).filter((unit, i, all) => !i || !rhythmUnitsEqual(unit, all[i - 1]));
+  // The attack occupies its first written cell, even if a dot or tie holds it into later beats.
+  const centers = boundaries.map((start, i) => (start + (boundaries[i + 1] ?? start)) / 2);
+  // Hold the existing chord columns fixed. Space the intervening rhythm attacks proportionally
+  // between them, preserving their order even in dense sixteenths and tuplets.
+  const harmony = chordBeatAnchors(attacks, beats);
+  const pins = [{ from: 0, to: 0 }, ...onsets.map((start, i) => ({
+    from: centers[boundaries.findIndex(unit => rhythmUnitsEqual(unit, start))], to: harmony[i] * barUnits
+  })), { from: barUnits, to: barUnits }];
+  const project = (value: number, points: { from: number; to: number }[]) => {
+    const next = points.findIndex(point => point.from > value);
+    if (next < 0) return points[points.length - 1].to + value - points[points.length - 1].from;
+    if (!next) return points[0].to;
+    const left = points[next - 1], right = points[next];
+    return left.to + (value - left.from) / (right.from - left.from) * (right.to - left.to);
+  };
+  const points = boundaries.map((unit, i) => ({ from: unit, to: project(centers[i], pins) }));
+  return (startUnit: number) => project(startUnit, points);
 }
 
 /** Center the complete chord on its attack; borrow nearby whitespace before shrinking.

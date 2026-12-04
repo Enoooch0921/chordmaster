@@ -1,5 +1,16 @@
 import { normalizeBarChords } from './barUtils';
 
+/** Rest spellings used by the keyboard, older charts and notation imports. */
+export const getChordRestBase = (chord = '') => {
+  switch (chord.trim().toLowerCase()) {
+    case '0w': case 'rw': case 'restw': case 'whole_rest': return 'w';
+    case '0h': case 'rh': case 'resth': case 'half_rest': return 'h';
+    case '0': case 'r': case 'rest': case 'quarter_rest': return 'q';
+    case '0_': case 'r_': case 'rest_': case 'eighth_rest': case '8th_rest': return 'e';
+    default: return undefined;
+  }
+};
+
 const FULL_BAR_CHORD_TOKEN = /^(?:%|0w|\|\d{1,3}\|)$/i;
 const HALF_REST_CHORD_TOKEN = /^0h$/i;
 

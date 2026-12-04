@@ -89,7 +89,7 @@ export default function PickupPreview({ pickup, readerAudition, meter, language,
       onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.currentTarget.click(); } }}>
       <div className="relative w-full min-w-0">
       {/* The pickup gutter and the wider first bar each draw their half of a continuing arc. */}
-      <JianpuVoiceStack voices={voices} primaryLabel={zh ? '主聲部' : 'Main'} showPrimary={hasPrimary || Boolean(jianpuCursor && !jianpuCursor.voiceId)}
+      <JianpuVoiceStack voices={voices} primaryLabel={pickup.riffLabel ?? (zh ? '主聲部' : 'Main')} showPrimary={hasPrimary || Boolean(jianpuCursor && !jianpuCursor.voiceId)}
         activeVoiceId={jianpuCursor?.voiceId}
         notation={convert(display.riff)} timeSignature={display.timeSignature} pickupParentTimeSignature={nextTimeSignature ?? meter}
         literalDurations compact scale={scale}

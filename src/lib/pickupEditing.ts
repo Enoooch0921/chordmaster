@@ -31,6 +31,6 @@ export function applyPickupEditorSong(song: Song, edited: Song): Song {
   const bar = edited.sections[0]?.bars[0];
   if (!bar) return song;
   return { ...song, pickup: { ...song.pickup,
-    riff: bar.riff, riffVoices: bar.riffVoices, rhythm: bar.rhythm
+    riff: bar.riff, riffLabel: bar.riffLabel, riffVoices: bar.riffVoices, rhythm: bar.rhythm
   } };
 }

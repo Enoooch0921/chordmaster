@@ -101,8 +101,8 @@ export interface Bar {
   rhythmVoices?: RhythmVoice[]; // Additional simultaneous voices; omitted beats stay unspecified
   label?: string; // Shared lane label, e.g. "Pno", "Dr", "EG"
   labelLane?: BarLabelLane; // Three-line preview placement: rhythm = row 2, riff = row 3
-  riffLabel?: string; // e.g., "Riff", "Pno", "EG"
-  rhythmLabel?: string; // e.g., "Dr", "Rhythm", "Clap"
+  riffLabel?: string; // An empty name suppresses the automatic primary voice label.
+  rhythmLabel?: string; // An empty name suppresses the automatic primary voice label.
   annotation?: string; // e.g., "Kick In", "8 beat build"
   chordMarks?: Record<number, ChordMark>;
   chordSubdivisions?: ChordSubdivision[];
@@ -133,6 +133,7 @@ export interface Section {
 }
 
 export interface PickupMeasure {
+  riffLabel?: string;
   id?: string;
   timeSignature?: string; // Pickup duration/grouping only; does not change the continuing song meter.
   riff?: string;

@@ -33,6 +33,7 @@ export default function RhythmVoiceStack({ voices, primaryLabel, previousVoices,
       const nextLine = matchingNotationVoice(nextLineVoices, voice, voices);
       return lane(voice.label, <RhythmNotation
       notation={voice.rhythm}
+      scoreOnsetCenter={primary.scoreOnsetCenter}
       selectionMode={primary.selectionMode}
       selectedInsertIndex={voice.id === activeVoiceId ? primary.selectedInsertIndex : null}
       showInsertCursor={voice.id === activeVoiceId && primary.showInsertCursor}

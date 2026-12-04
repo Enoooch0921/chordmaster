@@ -4,10 +4,11 @@ import { fitAnchoredChords } from '../utils/chordBeatLayout';
 type Fit = { left: number; anchor: number; scale: number; labelCenter: number };
 
 /** Keep harmony on a stable beat grid, with room for labels and collision fitting. */
-export default function NotationAlignedChordRow({ anchors, spans, labels, continuations, balanceSpacing = false, measurementKey, children, className = '' }: {
+export default function NotationAlignedChordRow({ anchors, spans, labels, continuations, balanceSpacing = false, alignToRhythm = false, measurementKey, children, className = '' }: {
   anchors: number[];
   spans: number[];
   balanceSpacing?: boolean;
+  alignToRhythm?: boolean;
   continuations?: boolean[];
   /** The visible glyphs and their typography. Interaction callbacks can update independently. */
   measurementKey?: string;
@@ -17,23 +18,26 @@ export default function NotationAlignedChordRow({ anchors, spans, labels, contin
 }) {
   const rowRef = React.useRef<HTMLDivElement>(null);
   const [fits, setFits] = React.useState<Fit[]>([]);
-  const geometry = JSON.stringify([anchors, spans, continuations, balanceSpacing, className]);
+  const geometry = JSON.stringify([anchors, spans, continuations, balanceSpacing, alignToRhythm, className]);
   const contentGeometry = measurementKey ?? children;
   React.useLayoutEffect(() => {
     const row = rowRef.current;
     if (!row) return;
     const contents = Array.from(row.querySelectorAll<HTMLElement>('[data-aligned-chord-content]'));
+    // The notation strip has its own insets and can reserve an instrument-label column.
+    const rhythmGrid = alignToRhythm ? row.closest('.sheet-bar')?.querySelector<HTMLElement>('[data-score-rhythm-grid]') : null;
     let cancelled = false;
     const measure = () => {
       if (cancelled || !row.offsetWidth) return;
       const rowBox = row.getBoundingClientRect();
       const style = window.getComputedStyle(row);
       const rowWidth = parseFloat(style.width) || row.offsetWidth;
-      const insetLeft = parseFloat(style.paddingLeft) || 0;
-      const insetRight = parseFloat(style.paddingRight) || 0;
-      const contentWidth = rowWidth - insetLeft - insetRight;
       const zoom = rowBox.width / rowWidth;
-      if (!zoom || contentWidth <= 0) return;
+      if (!zoom) return;
+      const rhythmBox = rhythmGrid?.getBoundingClientRect();
+      const insetLeft = rhythmBox?.width ? (rhythmBox.left - rowBox.left) / zoom : parseFloat(style.paddingLeft) || 0;
+      const contentWidth = rhythmBox?.width ? rhythmBox.width / zoom : rowWidth - insetLeft - (parseFloat(style.paddingRight) || 0);
+      if (contentWidth <= 0) return;
       const metrics = contents.map((content, index) => {
         const box = content.getBoundingClientRect();
         const currentScale = Number(content.dataset.fitScale) || 1;
@@ -68,6 +72,7 @@ export default function NotationAlignedChordRow({ anchors, spans, labels, contin
     };
     measure();
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    if (rhythmGrid) observer?.observe(rhythmGrid);
     [row, ...contents].forEach(element => observer?.observe(element));
     // The synchronous pass already used loaded fonts. Only repeat it when
     // pending fonts can still change the glyph metrics.

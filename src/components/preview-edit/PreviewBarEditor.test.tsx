@@ -1287,8 +1287,28 @@ describe('PreviewBarEditor', () => {
     bar = latest.draftSong.sections[0].bars[0];
     expect((mode === 'rhythm' ? bar.rhythmVoices : bar.riffVoices)?.[0].label).toBe('合唱');
     await user.click(screen.getByRole('button', { name: '主聲部' }));
-    await user.click(screen.getByRole('button', { name: '重新命名目前聲部' }));
+    const beforeNameChange = structuredClone(latest.draftSong.sections[0].bars);
+    const rename = screen.getByRole('button', { name: '重新命名目前聲部' });
+    await user.click(rename);
+    expect(rename).toHaveAttribute('aria-expanded', 'true');
     await user.clear(screen.getByRole('textbox', { name: '聲部名稱' }));
+    await user.keyboard('{Escape}');
+    expect(latest.draftSong.sections[0].bars).toEqual(beforeNameChange);
+    expect(rename).toHaveFocus();
+    expect(rename).toHaveAttribute('aria-expanded', 'false');
+    await user.click(screen.getByRole('button', { name: '重新命名目前聲部' }));
+    if (mode === 'rhythm') {
+      await user.clear(screen.getByRole('textbox', { name: '聲部名稱' }));
+      await user.click(screen.getByRole('button', { name: '儲存' }));
+    } else {
+      await user.click(screen.getByRole('button', { name: '清除主聲部名稱' }));
+    }
+    expect(latest.draftSong.sections[0].bars).toEqual([
+      { ...beforeNameChange[0], [mode === 'rhythm' ? 'rhythmLabel' : 'riffLabel']: '' },
+      beforeNameChange[1]
+    ]);
+    await user.click(screen.getByRole('button', { name: '重新命名目前聲部' }));
+    expect(screen.getByRole('textbox', { name: '聲部名稱' })).toHaveValue('');
     await user.type(screen.getByRole('textbox', { name: '聲部名稱' }), '旋律');
     await user.click(screen.getByRole('button', { name: '儲存' }));
     expect(latest.draftSong.sections[0].bars[0][mode === 'rhythm' ? 'rhythmLabel' : 'riffLabel']).toBe('旋律');

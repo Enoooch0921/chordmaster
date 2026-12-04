@@ -10,6 +10,7 @@ import BeatSlashGlyph from './BeatSlashGlyph';
 
 interface RhythmNotationProps {
   notation: string;
+  scoreOnsetCenter?: (unit: number) => number;
   timeSignature: string;
   compact?: boolean;
   scale?: number;
@@ -42,6 +43,7 @@ interface RhythmNotationProps {
 
 const RhythmNotation: React.FC<RhythmNotationProps> = ({
   notation,
+  scoreOnsetCenter,
   timeSignature,
   compact = false,
   scale = 1,
@@ -146,6 +148,7 @@ const RhythmNotation: React.FC<RhythmNotationProps> = ({
     event: typeof visibleEvents[number],
     _options?: { beamed?: boolean }
   ) => {
+    if (scoreOnsetCenter) return scoreOnsetCenter(event.startUnit);
     if (event.isSlash) {
       return event.startUnit + (event.durationUnits / 2);
     }
@@ -153,7 +156,7 @@ const RhythmNotation: React.FC<RhythmNotationProps> = ({
       return getCompactRhythmCenterUnit(event);
     }
     return event.isRest ? event.startUnit + (event.durationUnits / 2) : getHeadCenterUnit(event);
-  }, [useGeometryRenderer]);
+  }, [scoreOnsetCenter, useGeometryRenderer]);
   const tripletGroups = React.useMemo(() => {
     const groups: Array<{
       key: string;
@@ -212,10 +215,11 @@ const RhythmNotation: React.FC<RhythmNotationProps> = ({
           barUnits,
           beatUnits,
           beamGroups,
+          scoreOnsetCenter,
           scale: geometryScale
         })
       : null
-  ), [barUnits, beatUnits, beamGroups, useGeometryRenderer, layoutWidth, minHeight, geometryScale, visibleEvents]);
+  ), [barUnits, beatUnits, beamGroups, useGeometryRenderer, layoutWidth, minHeight, geometryScale, scoreOnsetCenter, visibleEvents]);
   const cursorUnits = React.useMemo(() => {
     if (visibleEvents.length === 0) {
       return [0];
@@ -237,6 +241,16 @@ const RhythmNotation: React.FC<RhythmNotationProps> = ({
     units.push(Math.min(cursor, barUnits));
     return Array.from(new Set(units)).sort((a, b) => a - b);
   }, [barUnits, visibleEvents]);
+  // A short attack can move outside its original duration box when it shares a chord column.
+  // Split the selectable strip between the printed heads; selection still returns musical time.
+  const scoreHitRegions = React.useMemo(() => {
+    if (!scoreOnsetCenter) return undefined;
+    const centers = cursorUnits.map(scoreOnsetCenter);
+    return new Map(cursorUnits.map((unit, index) => [unit, {
+      start: index ? (centers[index - 1] + centers[index]) / 2 : 0,
+      end: index + 1 < centers.length ? (centers[index] + centers[index + 1]) / 2 : barUnits
+    }]));
+  }, [barUnits, cursorUnits, scoreOnsetCenter]);
   const selectedCursorUnit = selectedInsertIndex;
   const selectedSlotVisual = React.useMemo(() => {
     if (selectedCursorUnit === null || selectedCursorUnit < 0) {
@@ -592,7 +606,7 @@ const RhythmNotation: React.FC<RhythmNotationProps> = ({
     let nearestDistance = Number.POSITIVE_INFINITY;
 
     cursorUnits.forEach((unit, index) => {
-      const distance = Math.abs(unit - targetUnit);
+      const distance = Math.abs((scoreOnsetCenter?.(unit) ?? unit) - targetUnit);
       if (distance < nearestDistance) {
         nearestDistance = distance;
         nearestIndex = index;
@@ -615,7 +629,7 @@ const RhythmNotation: React.FC<RhythmNotationProps> = ({
     let nearestDistance = Number.POSITIVE_INFINITY;
 
     visibleSelectableEvents.forEach((event) => {
-      const centerUnit = event.startUnit + (event.durationUnits / 2);
+      const centerUnit = scoreOnsetCenter?.(event.startUnit) ?? event.startUnit + (event.durationUnits / 2);
       const distance = Math.abs(centerUnit - targetUnit);
       if (distance < nearestDistance) {
         nearestDistance = distance;
@@ -638,6 +652,7 @@ const RhythmNotation: React.FC<RhythmNotationProps> = ({
     <div
       ref={rootRef}
       data-rhythm-notation
+      data-score-rhythm-grid={scoreOnsetCenter ? true : undefined}
       className={`relative w-full ${className}`}
       style={{ minHeight: `${minHeight}px` }}
       onMouseDown={(e) => {
@@ -1060,8 +1075,9 @@ const RhythmNotation: React.FC<RhythmNotationProps> = ({
             const nextUnit = insertIndex === cursorUnits.length - 1 ? barUnits : cursorUnits[insertIndex + 1];
             // Leave a touch target between the last notehead and the barline.
             const atBarline = insertIndex > 0 && rhythmUnitsEqual(unit, barUnits);
-            const regionStart = atBarline ? unit - (unit - previousUnit) / 4 : (previousUnit + unit) / 2;
-            const regionEnd = insertIndex === cursorUnits.length - 1 ? barUnits : (unit + nextUnit) / 2;
+            const region = scoreHitRegions?.get(unit);
+            const regionStart = region?.start ?? (atBarline ? unit - (unit - previousUnit) / 4 : (previousUnit + unit) / 2);
+            const regionEnd = region?.end ?? (insertIndex === cursorUnits.length - 1 ? barUnits : (unit + nextUnit) / 2);
             return (
               <button
                 key={`insert-slot-${insertIndex}`}
@@ -1092,6 +1108,7 @@ const RhythmNotation: React.FC<RhythmNotationProps> = ({
           ? rhythmUnitsEqual(event.startUnit, selectedCursorUnit ?? -1)
           : selectedEventIndex === event.index;
         const isSixteenth = event.base === 's';
+        const region = scoreHitRegions?.get(event.startUnit);
         return (
           <button
             key={`event-hit-${event.index}`}
@@ -1099,8 +1116,8 @@ const RhythmNotation: React.FC<RhythmNotationProps> = ({
             type="button"
             className="pointer-events-auto absolute top-0 bottom-0 z-[3] rounded-[6px] transition-colors"
             style={{
-              left: unitToPercent(event.startUnit),
-              width: unitToPercent(event.durationUnits),
+              left: unitToPercent(region?.start ?? event.startUnit),
+              width: unitToPercent(region ? region.end - region.start : event.durationUnits),
               backgroundColor: isSelected && !isSixteenth ? 'rgba(99, 102, 241, 0.18)' : 'transparent',
               boxShadow: isSelected && !isSixteenth ? 'inset 0 0 0 1px rgba(99, 102, 241, 0.22)' : 'none'
             }}
