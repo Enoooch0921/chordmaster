@@ -119,6 +119,7 @@ describe('SharedChartPage song imports', () => {
     renderPage();
     await act(async () => { await Promise.resolve(); });
     const title = screen.getByRole('heading', { name: 'Live Sunday' });
+    expect(screen.getByText('自動更新中 · 儲存後約 5 秒可看到變更')).toBeInTheDocument();
     expect(screen.getByText('C · 96 BPM')).toBeInTheDocument();
     mocks.resolveShareLink.mockResolvedValue({ ...source, setlist: { ...source.setlist!, songs: [
       { ...source.setlist!.songs[0], overrideKey: 'D' },

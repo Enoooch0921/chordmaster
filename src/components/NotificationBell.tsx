@@ -15,8 +15,8 @@ interface NotificationBellProps {
     open: string;
     sharedSetlist: string;
     sharedProject: string;
-    promoted: string;
-    demoted: string;
+    promoted: Record<'setlist' | 'project' | 'fallback', string>;
+    demoted: Record<'setlist' | 'project' | 'fallback', string>;
     removedSetlist: string;
     removedProject: string;
     teamInvite: string;
@@ -102,12 +102,13 @@ export const NotificationBell = ({ notifications, labels, onOpen, onMarkAllRead,
                   const isSetlist = item.resourceType === 'setlist';
                   const isTeam = item.resourceType === 'team';
                   const isRemoval = item.type === 'access_removed';
+                  const grantScope = isSetlist || item.resourceType === 'project' ? item.resourceType : 'fallback';
                   const message = item.type === 'team_invite'
                     ? labels.teamInvite
                     : item.type === 'member_promoted'
-                    ? labels.promoted
+                    ? labels.promoted[grantScope]
                     : item.type === 'member_demoted'
-                      ? labels.demoted
+                      ? labels.demoted[grantScope]
                       : isRemoval
                         ? (isSetlist ? labels.removedSetlist : labels.removedProject)
                         : (isSetlist ? labels.sharedSetlist : labels.sharedProject);

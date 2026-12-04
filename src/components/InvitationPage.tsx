@@ -78,9 +78,9 @@ export default function InvitationPage(props: Props) {
           </details>) : <p className="invitation-empty">{zh ? '這個專案目前沒有歌單。' : 'This project has no setlists yet.'}</p>)}
         </section>
         <details className="invitation-details"><summary>{zh ? '加入後，哪些內容會同步？' : 'What stays in sync?'}<ChevronDown size={16} aria-hidden="true" /></summary>
-          <p>{zh ? '歌序、調性與譜面會跟隨管理員儲存的更新。Capo 可自行設定，不會影響其他人。' : 'Song order, keys and charts follow saved updates. Your Capo setting is personal and does not affect others.'}</p>
+          <p>{zh ? '你會看到最新儲存的歌序、調性與譜面。Capo 可自行設定，不會影響其他人。' : 'Song order, keys and charts follow saved updates. Your Capo setting is personal and does not affect others.'}</p>
         </details>
-        <p className={`invitation-sync${props.refreshFailed ? ' invitation-sync--failed' : ''}`} role="status"><RefreshCw size={13} aria-hidden="true" />{props.refreshFailed ? (zh ? '更新暫時中斷，連線恢復後會自動更新。' : 'Updates paused. They will resume when connected.') : (zh ? '自動更新中 · 管理員儲存後約 5 秒更新' : 'Auto-updating · About 5 seconds after changes are saved')}</p>
+        <p className={`invitation-sync${props.refreshFailed ? ' invitation-sync--failed' : ''}`} role="status"><RefreshCw size={13} aria-hidden="true" />{props.refreshFailed ? (zh ? '更新暫時中斷，連線恢復後會自動更新。' : 'Updates paused. They will resume when connected.') : (zh ? '自動更新中 · 儲存後約 5 秒可看到變更' : 'Auto-updating · About 5 seconds after changes are saved')}</p>
       </div>
       <footer className="invitation-footer">ChordMaster · {zh ? '一起準備每一次敬拜' : 'Prepare for worship, together'}</footer>
     </div>

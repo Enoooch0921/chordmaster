@@ -124,11 +124,11 @@ it('removes a member through an explicit action without changing their role', as
   state.cloud = true; state.members = true; state.role = 'owner';state.load.mockResolvedValue(fixture);
   saveNavigationLocation(getNavigationStorageKey('user', 'team'), { ...remembered, view: 'list' });mount();
   await openMembers();
-  fireEvent.click(screen.getByRole('button',{name:'測試成員的成員操作'}));
+  fireEvent.click(screen.getByRole('button',{name:'測試成員的專案分享操作'}));
   expect(state.changeRole).not.toHaveBeenCalled();expect(state.removeMember).not.toHaveBeenCalled();
-  fireEvent.click(await screen.findByRole('menuitem',{name:'移除成員'}));
-  const removeDialog=await screen.findByRole('alertdialog');
-  fireEvent.click(within(removeDialog).getByRole('button',{name:'移除成員'}));
+  fireEvent.click(await screen.findByRole('menuitem',{name:'移除專案分享權限'}));
+  const removeDialog=await screen.findByRole('alertdialog', { name:'移除專案分享權限' });
+  fireEvent.click(within(removeDialog).getByRole('button',{name:'移除專案分享權限'}));
   await waitFor(()=>expect(state.removeMember).toHaveBeenCalledWith('project','la','member'));
   expect(state.changeRole).not.toHaveBeenCalled();
 });
@@ -207,7 +207,7 @@ it('centralizes project members and permissions behind the folder entry and retu
   saveNavigationLocation(getNavigationStorageKey('user','team'),{...remembered,view:'list'});mount();await openMembers();
   const detail=document.querySelector('[data-project-management-detail="la"]')!;
   await within(detail as HTMLElement).findByText('測試成員');
-  fireEvent.change(within(detail as HTMLElement).getByRole('combobox',{name:'測試成員的權限'}),{target:{value:'manager'}});
+  fireEvent.change(within(detail as HTMLElement).getByRole('combobox',{name:'測試成員的專案分享權限'}),{target:{value:'manager'}});
   await waitFor(()=>expect(state.changeRole).toHaveBeenCalledWith('la','member','manager'));
   fireEvent.click(screen.getByRole('button',{name:'專案歌單'}));
   await within(document.querySelector('[data-setlist-panel-layer][data-ui-presence="visible"] [data-setlist-scroll]')!).findByRole('button',{name:/^聚會一(?: |$)/});

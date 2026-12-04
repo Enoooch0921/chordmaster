@@ -103,7 +103,7 @@ it.each([390, 834, 1440])('opens the member page and keeps its rows during refre
   const panel = await mount(width);
   const update = deferred<SetlistShareStatus>(); state.share.mockReturnValueOnce(update.promise);
   fireEvent.click(panel);
-  const detail = (await screen.findByRole('combobox', { name: '測試團員的權限' })).closest('[data-members-detail]') as HTMLElement;
+  const detail = (await screen.findByRole('combobox', { name: '測試團員的歌單分享權限' })).closest('[data-members-detail]') as HTMLElement;
   fireEvent.click(within(detail).getByRole('button', { name: '重新整理成員' }));
   expect(within(detail).getByRole('combobox')).toBeDisabled();
   expect(detail).toHaveTextContent('測試團員');

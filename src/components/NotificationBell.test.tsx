@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppNotification } from '../types';
+import { getUiCopy } from '../constants/i18n';
 import { NotificationBell } from './NotificationBell';
 
 const labels = {
@@ -11,10 +12,10 @@ const labels = {
   open: '開啟',
   sharedSetlist: '分享歌單給你',
   sharedProject: '分享專案給你',
-  promoted: '提升了你的權限',
-  demoted: '調整了你的權限',
-  removedSetlist: '已移除歌單權限',
-  removedProject: '已移除專案權限',
+  promoted: getUiCopy('zh').notificationPromoted,
+  demoted: getUiCopy('zh').notificationDemoted,
+  removedSetlist: getUiCopy('zh').notificationRemovedSetlist,
+  removedProject: getUiCopy('zh').notificationRemovedProject,
   teamInvite: '邀請你加入團隊',
   reviewInvite: '確認邀請'
 };
@@ -78,5 +79,23 @@ describe('NotificationBell', () => {
     fireEvent.click(await screen.findByRole('button', { name: /小美/ }));
     expect(onOpen).toHaveBeenCalledWith(notification);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['member_promoted', 'setlist', '將你設為歌單管理員'],
+    ['member_promoted', 'project', '將你設為專案管理員'],
+    ['member_demoted', 'setlist', '將你的歌單直接分享權限改為唯讀'],
+    ['member_demoted', 'project', '將你的專案分享權限改為唯讀'],
+    ['access_removed', 'setlist', '已移除你的歌單分享權限'],
+    ['access_removed', 'project', '已移除你的專案分享權限'],
+    ['member_promoted', 'team', '已調整你的角色']
+  ] as const)('identifies the grant for %s on %s', (type, resourceType, text) => {
+    const notification: AppNotification = {
+      id: 'n', type, resourceType, resourceId: 'r', resourceName: '主日',
+      actorName: '小美', actorEmail: '', createdAt: '2026-12-04T00:00:00Z', readAt: null
+    };
+    render(<NotificationBell notifications={[notification]} labels={labels} onOpen={vi.fn()} onMarkAllRead={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: '通知' }));
+    expect(screen.getByText(text)).toBeInTheDocument();
   });
 });

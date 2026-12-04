@@ -156,9 +156,11 @@ it('changes a direct member’s role from a standalone setlist and restores the 
   mount();
   const members = await screen.findByRole('button', { name: '成員與權限：小安' });
   expect(members).toHaveTextContent('成員1');
-  expect(screen.queryByRole('combobox', { name: '小安的權限' })).toBeNull();
+  expect(screen.queryByRole('combobox', { name: '小安的歌單分享權限' })).toBeNull();
   fireEvent.click(members);
-  const select = await screen.findByRole('combobox', { name: '小安的權限' });
+  const select = await screen.findByRole('combobox', { name: '小安的歌單分享權限' });
+  expect(within(select).getByRole('option', { name: '歌單管理員' })).toHaveValue('manager');
+  expect(within(select).getByRole('option', { name: '歌單唯讀' })).toHaveValue('viewer');
   fireEvent.change(select, { target: { value: 'manager' } });
   await waitFor(() => expect(state.setRole).toHaveBeenCalledWith('first', 'guest', 'manager'));
   await waitFor(() => expect(select).toBeEnabled());
@@ -168,7 +170,7 @@ it('changes a direct member’s role from a standalone setlist and restores the 
   await screen.findByText('更新成員權限失敗，請重試。');
   expect(select).toHaveValue('manager');
   fireEvent.click(screen.getByRole('button', { name: '歌單內容' }));
-  await waitFor(() => expect(screen.queryByRole('combobox', { name: '小安的權限' })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole('combobox', { name: '小安的歌單分享權限' })).toBeNull());
   expect(await screen.findByRole('button', { name: '成員與權限：小安' })).toHaveFocus();
   expect(loadNavigationLocation(navigationKey())).toMatchObject({ view: 'detail', setlistId: 'first', songId: 'first-entry' });
 });
@@ -507,11 +509,10 @@ it('edits the direct setlist grant independently of an inherited manager role', 
   const sidebar = document.querySelector<HTMLButtonElement>('[data-sidebar-workspace="setlists"]');
   if (sidebar?.getAttribute('aria-expanded') === 'false') fireEvent.click(sidebar);
   fireEvent.click(members);
-  const role = await screen.findByRole('combobox', { name:'團員的權限' });
+  const role = await screen.findByRole('combobox', { name:'團員的歌單分享權限' });
   expect(role).toHaveValue('viewer');
-  expect(role).toHaveAccessibleDescription('這份歌單');
-  await waitFor(() => expect(screen.getByText('這份歌單的共享權限 · 管理員')).toBeVisible());
-  expect(screen.getByText('繼承自專案 · 聚會專案').parentElement).toHaveTextContent('管理員');
+  expect(role).toHaveAccessibleDescription('直接加入歌單');
+  expect(screen.getByText('繼承自專案 · 聚會專案').parentElement).toHaveTextContent('專案管理員');
   fireEvent.change(role, {target:{value:'manager'}});
   await waitFor(() => expect(state.setRole).toHaveBeenCalledWith('first', 'guest', 'manager'));
   await waitFor(() => expect(role).toBeEnabled());
@@ -529,8 +530,8 @@ it('lets joined project viewers read the roster of their project and its setlist
   saveNavigationLocation(navigationKey(), {...loadNavigationLocation(navigationKey())!, filter, parentFilter:filter, view:'list'});
   mount();
   fireEvent.click(await screen.findByRole('button', { name:'成員與權限：團員' }));
-  await screen.findByText('整個專案');
-  expect(screen.queryByRole('combobox', {name:'團員的權限'})).toBeNull();
+  expect((await screen.findByText('直接加入專案')).parentElement).toHaveTextContent('專案管理員');
+  expect(screen.queryByRole('combobox')).toBeNull();
   expect(screen.queryByRole('button', {name:'邀請'})).toBeNull();
   fireEvent.click(screen.getByRole('button', {name:'專案歌單'}));
   fireEvent.click(await screen.findByRole('button', {name:/^歌單1/}));
@@ -538,15 +539,16 @@ it('lets joined project viewers read the roster of their project and its setlist
   fireEvent.click(document.querySelector('[data-members-trigger="setlist"]')!);
   await waitFor(() => expect(screen.getByText('繼承自專案 · 聚會專案')).toBeVisible());
   expect(state.status).toHaveBeenCalledWith(list.id);
-  expect(screen.queryByRole('combobox', {name:'團員的權限'})).toBeNull();
-  expect(screen.queryByRole('button', {name:'團員的成員操作'})).toBeNull();
+  expect(screen.queryByRole('combobox', {name:'團員的歌單分享權限'})).toBeNull();
+  expect(screen.queryByRole('button', {name:'團員的歌單分享操作'})).toBeNull();
   expect(state.setRole).not.toHaveBeenCalled();
 });
 
 it('reloads the remaining team roster after revoking direct setlist sharing, including when the first read fails', async () => {
   const admin = {userId:'admin',name:'總管理測試',email:'',teamRole:'admin',role:'manager',sources:[]};
   const direct = {userId:'direct',name:'直接成員',email:'',sources:[{kind:'setlist',id:'first',name:'歌單1',role:'viewer'}]};
-  const status = {activeToken:'old-token',activeCreatedAt:null,canManageMembers:true,participants:[admin,direct],participantCount:2};
+  const directViewerAdmin = {...admin, sources:direct.sources};
+  const status = {activeToken:'old-token',activeCreatedAt:null,canManageMembers:true,participants:[directViewerAdmin,direct],participantCount:2};
   state.status.mockResolvedValue(status);
   state.revoke.mockImplementationOnce(async () => {
     state.status.mockRejectedValueOnce(new Error('temporary network failure'))
@@ -554,7 +556,16 @@ it('reloads the remaining team roster after revoking direct setlist sharing, inc
   });
   saveNavigationLocation(navigationKey(), {...loadNavigationLocation(navigationKey())!, view:'detail'});
   mount();
-  fireEvent.click(await screen.findByRole('button', {name:/^成員與權限：總管理測試/}));
+  const members = await screen.findByRole('button', { name:/^成員與權限：總管理測試/ });
+  const sidebar = document.querySelector<HTMLButtonElement>('[data-sidebar-workspace="setlists"]');
+  if (sidebar?.getAttribute('aria-expanded') === 'false') fireEvent.click(sidebar);
+  fireEvent.click(members);
+  const adminRow = (await screen.findByText('總管理測試')).closest('li')!;
+  expect(within(adminRow).getByText('全團隊').parentElement).toHaveTextContent('總管理員');
+  await waitFor(() => expect(screen.getByText(/團隊工作區採用全團隊角色，個人區的共享專案與歌單採用分享權限/)).toBeVisible());
+  const directSelect = within(adminRow).getByRole('combobox', { name: '總管理測試的歌單分享權限' });
+  expect(directSelect).toHaveDisplayValue('歌單唯讀');
+  expect(directSelect).toHaveAccessibleDescription('直接加入歌單');
   fireEvent.click(await screen.findByRole('button', {name:'更多歌單操作'}));
   fireEvent.click(await screen.findByRole('menuitem', {name:'取消共享'}));
   const confirm = await screen.findByRole('alertdialog');

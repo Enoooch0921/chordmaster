@@ -131,10 +131,18 @@ const uiCopy = {
     notificationsLoadError: 'Unable to load notifications.',
     notificationSharedSetlist: 'shared a setlist with you',
     notificationSharedProject: 'shared a project with you',
-    notificationPromoted: 'made you a manager',
-    notificationDemoted: 'changed your access to view-only',
-    notificationRemovedSetlist: 'removed you from this setlist',
-    notificationRemovedProject: 'removed you from this project',
+    notificationPromoted: {
+      setlist: 'made you a setlist manager',
+      project: 'made you a project manager',
+      fallback: 'updated your role'
+    },
+    notificationDemoted: {
+      setlist: 'changed your direct setlist sharing role to viewer',
+      project: 'changed your project sharing role to viewer',
+      fallback: 'updated your role'
+    },
+    notificationRemovedSetlist: 'removed your direct setlist sharing access',
+    notificationRemovedProject: 'removed your project sharing access',
     notificationOpen: 'Open',
     shareCopied: 'Share link copied to clipboard.',
     shareCopyFailed: 'Unable to copy share link. Please allow clipboard access and try again.',
@@ -515,10 +523,18 @@ const uiCopy = {
     notificationsLoadError: '無法載入通知。',
     notificationSharedSetlist: '分享了一個歌單給你',
     notificationSharedProject: '分享了一個專案給你',
-    notificationPromoted: '將你設為管理員',
-    notificationDemoted: '將你的權限改為唯讀',
-    notificationRemovedSetlist: '已將你移出這個歌單',
-    notificationRemovedProject: '已將你移出這個專案',
+    notificationPromoted: {
+      setlist: '將你設為歌單管理員',
+      project: '將你設為專案管理員',
+      fallback: '已調整你的角色'
+    },
+    notificationDemoted: {
+      setlist: '將你的歌單直接分享權限改為唯讀',
+      project: '將你的專案分享權限改為唯讀',
+      fallback: '已調整你的角色'
+    },
+    notificationRemovedSetlist: '已移除你的歌單分享權限',
+    notificationRemovedProject: '已移除你的專案分享權限',
     notificationOpen: '開啟',
     shareCopied: '分享連結已複製。',
     shareCopyFailed: '無法自動複製分享連結，請允許剪貼簿權限後再試一次。',

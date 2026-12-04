@@ -351,7 +351,7 @@ export default function SharedChartPage() {
             <p role="status" className={`mb-3 text-xs ${refreshFailed ? 'text-amber-700' : 'text-stone-400'}`}>
               {refreshFailed
                 ? (language === 'zh' ? '更新暫時中斷，顯示上次載入的內容；連線恢復後會自動更新。' : 'Updates interrupted. Showing the last loaded version; updates will resume automatically.')
-                : (language === 'zh' ? '自動更新中・管理員儲存後約 5 秒更新' : 'Auto-updating · Updates about 5 seconds after changes are saved')}
+                : (language === 'zh' ? '自動更新中 · 儲存後約 5 秒可看到變更' : 'Auto-updating · Updates about 5 seconds after changes are saved')}
             </p>
           )}
 

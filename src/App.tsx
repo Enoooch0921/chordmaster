@@ -5713,12 +5713,15 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   ) => {
     const repository = cloudRepositoryRef.current;
     if (!repository || removingMemberKey || !editableShareRole(resourceType, resourceId, participant)) return;
+    const removeAccessLabel = resourceType === 'project'
+      ? (language === 'zh' ? '移除專案分享權限' : 'Remove project sharing access')
+      : (language === 'zh' ? '移除歌單分享權限' : 'Remove setlist sharing access');
     const confirmed = await appDialog.confirm({
-      title: language === 'zh' ? '移除共享成員' : 'Remove member',
+      title: removeAccessLabel,
       message: resourceType === 'project'
         ? (language === 'zh' ? '移除這位成員的專案權限？透過團隊及個別歌單取得的權限會保留。' : 'Remove this member’s project access? Their team and individual setlist access will remain.')
         : (language === 'zh' ? '移除這位成員在這份歌單的直接權限？透過團隊及專案取得的權限會保留。' : 'Remove direct access to this setlist? Their team and project access will remain.'),
-      confirmLabel: language === 'zh' ? '移除成員' : 'Remove',
+      confirmLabel: removeAccessLabel,
       cancelLabel: copy.cancel,
       tone: 'danger',
     });

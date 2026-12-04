@@ -49,6 +49,17 @@ export function ManagementActions({ label, actions, disabled = false, triggerCon
   </>;
 }
 
+const sharingRoleLabels = {
+  zh: {
+    project: { viewer: '專案唯讀', manager: '專案管理員' },
+    setlist: { viewer: '歌單唯讀', manager: '歌單管理員' },
+  },
+  en: {
+    project: { viewer: 'Project viewer', manager: 'Project manager' },
+    setlist: { viewer: 'Setlist viewer', manager: 'Setlist manager' },
+  },
+};
+
 function SharedMemberRow({ language, kind, id, member, canManage, busy, onRoleChange, onRemove }: {
   language: AppLanguage;
   kind: 'project' | 'setlist';
@@ -63,12 +74,13 @@ function SharedMemberRow({ language, kind, id, member, canManage, busy, onRoleCh
   const name = member.name || member.email || (zh ? '共享成員' : 'Shared member');
   const [pendingRole, setPendingRole] = useState<SharedMemberRole | null>(null);
   const disabled = busy || pendingRole !== null;
-  const roleLabel = (role: SharedMemberRole) => role === 'manager' ? (zh ? '管理員' : 'Manager') : (zh ? '唯讀' : 'Viewer');
+  const roles = sharingRoleLabels[language];
   const directRole = directShareRole(member, kind, id);
   const otherSources = member.sources?.filter(source => source.kind !== kind || source.id !== id) ?? [];
   const canEdit = directRole !== null && canManage;
   const wholeTeam = member.teamRole === 'owner' || member.teamRole === 'admin';
-  const directScope = kind === 'project' ? (zh ? '整個專案' : 'Entire project') : (zh ? '這份歌單' : 'This setlist');
+  const scope = kind === 'project' ? (zh ? '專案' : 'project') : (zh ? '歌單' : 'setlist');
+  const directScope = kind === 'project' ? (zh ? '直接加入專案' : 'Joined project directly') : (zh ? '直接加入歌單' : 'Joined setlist directly');
   const scopeLabelId = useId();
   const changeRole = async (role: SharedMemberRole) => {
     if (!canEdit || role === directRole) return;
@@ -87,29 +99,27 @@ function SharedMemberRow({ language, kind, id, member, canManage, busy, onRoleCh
       {member.teamRole && <div className={wholeTeam ? 'pm-member-source pm-team-authority' : 'pm-member-source'}>
         <span>{wholeTeam ? (zh ? '全團隊' : 'Entire team') : (zh ? '團隊曲庫' : 'Team library')}</span><span>{getTeamRoleLabel(member.teamRole, language)}</span>
       </div>}
-      {kind === 'setlist' && directRole && otherSources.length > 0 &&
-        <span className="pm-effective-role">{zh ? '這份歌單的共享權限' : 'Combined sharing role'} · {roleLabel(otherSources.some(source => source.role === 'manager') ? 'manager' : directRole)}</span>}
       {directRole && <div className="pm-member-grant">
         <span id={scopeLabelId}>{directScope}</span>
         {canEdit ? <span className="pm-role-control" lang={zh ? 'zh-Hant' : 'en'} data-swipe-ignore>
-          <select aria-label={zh ? name + '的權限' : 'Role for ' + name} aria-describedby={scopeLabelId}
+          <select aria-label={zh ? name + '的' + scope + '分享權限' : 'Direct ' + scope + ' sharing role for ' + name} aria-describedby={scopeLabelId}
             value={pendingRole ?? directRole} disabled={disabled}
             onChange={event => void changeRole(event.target.value as SharedMemberRole)}>
-            <option value="viewer">{roleLabel('viewer')}</option>
-            <option value="manager">{roleLabel('manager')}</option>
+            <option value="viewer">{roles[kind].viewer}</option>
+            <option value="manager">{roles[kind].manager}</option>
           </select>
           <ChevronDown size={12} aria-hidden="true"/>
-        </span> : <span>{roleLabel(directRole)}</span>}
+        </span> : <span>{roles[kind][directRole]}</span>}
       </div>}
       {otherSources.map(source => <div key={source.kind + ':' + source.id} className="pm-member-source">
         <span>{source.kind === 'project' ? (zh ? '繼承自專案' : 'From project') : (zh ? '個別歌單' : 'Setlist access')} · {source.name || (source.kind === 'project' ? (zh ? '未命名專案' : 'Untitled project') : (zh ? '未命名歌單' : 'Untitled setlist'))}</span>
-        <span>{roleLabel(source.role)}</span>
+        <span>{roles[source.kind][source.role]}</span>
       </div>)}
       {!member.sources && member.inheritsProjectManager && <small className="pm-permission-note">{zh ? '此成員也有專案管理員權限。' : 'Also a project manager.'}</small>}
     </div>
     {canEdit && <span data-swipe-ignore>
-      <ManagementActions label={zh ? name + '的成員操作' : 'Actions for ' + name} disabled={disabled}
-        actions={[{ label: zh ? '移除成員' : 'Remove member', icon: <Trash2 size={16}/>, danger: true, run: onRemove }]}/>
+      <ManagementActions label={zh ? name + '的' + scope + '分享操作' : 'Direct ' + scope + ' sharing actions for ' + name} disabled={disabled}
+        actions={[{ label: zh ? '移除' + scope + '分享權限' : 'Remove direct ' + scope + ' sharing access', icon: <Trash2 size={16}/>, danger: true, run: onRemove }]}/>
     </span>}
   </div>;
 }
@@ -168,7 +178,7 @@ export function MembersPanel({ language, kind, id, name, meta, actions, backLabe
           {canViewMembers && <p className="pm-roster-note">{kind === 'project'
             ? (zh ? '專案分享涵蓋所有歌單，個別分享適用於列出的歌單。' : 'Project sharing covers every setlist. Individual grants apply to the listed setlists.')
             : (zh ? '共享權限來自這份歌單或所屬專案。' : 'Shared access comes from this setlist or its parent project.')}
-            {includesTeamManagers && (zh ? ' 全團隊角色請至團隊成員管理變更。' : ' Change team-wide roles in team member settings.')}</p>}
+            {includesTeamManagers && (zh ? ' 團隊工作區採用全團隊角色，個人區的共享專案與歌單採用分享權限。' : ' Team-wide roles apply in the team workspace. In the personal workspace, shared projects and setlists use sharing permissions.')}</p>}
           {!canViewMembers ? <p className='pm-message'>{zh ? '目前無法查看共享成員。' : 'Shared members are unavailable.'}</p>
             : membersError ? <p role='alert' className='pm-message pm-error'>{zh ? '無法載入成員。請重新整理再試。' : 'Members could not be loaded. Refresh to retry.'}</p>
             : membersLoading && !memberStatus ? <div role='status' className='pm-loading'>{zh ? '正在載入成員…' : 'Loading members…'}</div>
@@ -179,7 +189,9 @@ export function MembersPanel({ language, kind, id, name, meta, actions, backLabe
                     onRoleChange={role => changeRole(member, role)} onRemove={() => onRemove(member)}/>
                 </li>
               )}</ul> : <p className='pm-message'>{zh ? (kind === 'project' ? '尚無共享成員。邀請團員加入，一起使用專案歌單。' : '尚無共享成員。邀請團員加入這份歌單。') : (kind === 'project' ? 'No shared members yet. Invite your team to use this project’s setlists.' : 'No shared members yet. Invite your team to this setlist.')}</p>}
-              {participants.length > 0 && <p className='pm-permission-note'>{zh ? '管理員可改調性與歌曲順序；唯讀僅查看。' : 'Managers can change keys and song order. Viewers can read.'}</p>}
+              {participants.length > 0 && <p className='pm-permission-note'>{kind === 'project'
+                ? (zh ? '專案管理員可調整專案內各份歌單的調性與歌序。' : 'Project managers can change keys and song order across the project’s setlists.')
+                : (zh ? '歌單管理員可調整這份歌單的調性與歌序。專案管理員也能調整專案裡的歌單。' : 'Setlist managers can change keys and song order here. Project managers can do this across the project’s setlists.')}</p>}
             </>}
         </section>
       </div>

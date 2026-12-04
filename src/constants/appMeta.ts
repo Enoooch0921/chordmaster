@@ -95,6 +95,14 @@ const localizedMeta: Record<AppLanguage, {
       {
         version: APP_VERSION,
         date: '2026-12-04',
+        title: 'Setlist and project role names',
+        bullets: [
+          'Member lists, role menus and notifications now name the setlist or project role. The member list also explains which permissions apply in each workspace.'
+        ]
+      },
+      {
+        version: '26.12.3',
+        date: '2026-12-04',
         title: 'Project and setlist members',
         bullets: [
           'In a setlist, see who joined it directly and who has access through the project.',
@@ -1724,6 +1732,14 @@ const localizedMeta: Record<AppLanguage, {
     changelogEntries: [
       {
         version: APP_VERSION,
+        date: '2026-12-04',
+        title: '分辨歌單與專案管理員',
+        bullets: [
+          '成員名單、角色選單和權限通知會寫明「歌單管理員」或「專案管理員」。同時持有團隊和分享權限的人，可查看這兩種身分各自適用的地方。'
+        ]
+      },
+      {
+        version: '26.12.3',
         date: '2026-12-04',
         title: '查看專案與歌單的成員權限',
         bullets: [

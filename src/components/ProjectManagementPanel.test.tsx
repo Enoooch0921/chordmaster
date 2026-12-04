@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeAll, expect, it, vi } from 'vitest';
 vi.mock('./useAnchoredPortalPanel',()=>({useAnchoredPortalPanel:()=>({panelStyle:{position:'fixed',top:0,left:0},placement:'bottom',isPositioned:true,transformOrigin:'top right'})}));
 import ProjectManagementPanel from './ProjectManagementPanel';
@@ -17,7 +17,7 @@ it('shows either the project index or one detail and returns focus to the opened
  view.rerender(<ProjectManagementPanel {...options} project={project}/>);
  expect(screen.queryByRole('button',{name:/洛杉磯烈火/})).toBeNull();
  expect(screen.queryByRole('button',{name:'新增'})).toBeNull();
- expect(screen.getByText('安娜')).toBeVisible();expect(screen.getByRole('combobox',{name:'安娜的權限'})).toHaveValue('viewer');
+ expect(screen.getByText('安娜')).toBeVisible();expect(screen.getByRole('combobox',{name:'安娜的專案分享權限'})).toHaveValue('viewer');
  fireEvent.click(screen.getByRole('button',{name:'所有專案'}));expect(options.onInspect).toHaveBeenLastCalledWith(null);
  view.rerender(<ProjectManagementPanel {...options}/>);
  expect(screen.getByRole('button',{name:/洛杉磯烈火/})).toHaveFocus();
@@ -27,9 +27,9 @@ it('shows explicit role choices without duplicating the project setlist list',as
  const headings=screen.getAllByRole('heading',{level:3}).map(node=>node.textContent);
  expect(headings).toEqual(['成員與權限1']);
  expect(screen.queryByRole('button',{name:/聚會一/})).toBeNull();
- fireEvent.change(screen.getByRole('combobox',{name:'安娜的權限'}),{target:{value:'manager'}});
+ fireEvent.change(screen.getByRole('combobox',{name:'安娜的專案分享權限'}),{target:{value:'manager'}});
  await waitFor(()=>expect(options.onRoleChange).toHaveBeenCalledWith(project,member,'manager'));
- expect(screen.getByText('管理員可改調性與歌曲順序；唯讀僅查看。')).toBeVisible();
+ expect(screen.getByText('專案管理員可調整專案內各份歌單的調性與歌序。')).toBeVisible();
 });
 it('keeps project destruction in a menu and honors management permissions',async()=>{
  const options=props({project});const view=render(<ProjectManagementPanel {...options}/>);
@@ -43,7 +43,7 @@ it('keeps project destruction in a menu and honors management permissions',async
 });
 it('keeps existing members mounted while refreshing and provides error recovery',()=>{
  const options=props({project,membersLoading:true});const view=render(<ProjectManagementPanel {...options}/>);
- expect(screen.getByText('安娜')).toBeVisible();expect(screen.getByRole('combobox',{name:'安娜的權限'})).toBeDisabled();
+ expect(screen.getByText('安娜')).toBeVisible();expect(screen.getByRole('combobox',{name:'安娜的專案分享權限'})).toBeDisabled();
  view.rerender(<ProjectManagementPanel {...options} membersLoading={false} membersError/>);
  expect(screen.getByRole('alert')).toHaveTextContent('無法載入成員');
  fireEvent.click(screen.getByRole('button',{name:'重新整理成員'}));expect(options.onRefreshMembers).toHaveBeenCalledWith('la');
@@ -61,12 +61,12 @@ it('lists only the individually shared setlists for a child-only member and keep
   const options = props({ project, memberStatus: { activeToken:null, activeCreatedAt:null, canManageMembers:true, participantCount:1, participants:[setlistMember] } });
   render(<ProjectManagementPanel {...options}/>);
   expect(screen.getAllByText(member.name)).toHaveLength(1);
-  expect(screen.getByText('個別歌單 · 上午聚會').parentElement).toHaveTextContent('管理員');
-  expect(screen.getByText('個別歌單 · 晚禱').parentElement).toHaveTextContent('唯讀');
-  expect(screen.queryByText('整個專案')).toBeNull();
+  expect(screen.getByText('個別歌單 · 上午聚會').parentElement).toHaveTextContent('歌單管理員');
+  expect(screen.getByText('個別歌單 · 晚禱').parentElement).toHaveTextContent('歌單唯讀');
+  expect(screen.queryByText('直接加入專案')).toBeNull();
   expect(screen.getByText('團隊曲庫').parentElement).toHaveTextContent('歌曲管理員');
   expect(screen.queryByRole('combobox')).toBeNull();
-  expect(screen.queryByRole('button', { name:'安娜的成員操作' })).toBeNull();
+  expect(screen.queryByRole('button', { name:'安娜的專案分享操作' })).toBeNull();
 });
 
 it('keeps direct and scoped memberships on one row and shows only confirmed mutation permissions', () => {
@@ -78,12 +78,12 @@ it('keeps direct and scoped memberships on one row and shows only confirmed muta
   const view = render(<ProjectManagementPanel {...options}/>);
   expect(screen.getAllByText(member.name)).toHaveLength(1);
   expect(screen.getByRole('combobox')).toHaveValue('viewer');
-  expect(screen.getByRole('combobox')).toHaveAccessibleDescription('整個專案');
-  expect(screen.getByText('個別歌單 · 聚會一').parentElement).toHaveTextContent('管理員');
+  expect(screen.getByRole('combobox')).toHaveAccessibleDescription('直接加入專案');
+  expect(screen.getByText('個別歌單 · 聚會一').parentElement).toHaveTextContent('歌單管理員');
   view.rerender(<ProjectManagementPanel {...options} memberStatus={{ ...options.memberStatus!, canManageMembers:false }}/>);
   expect(screen.queryByRole('combobox')).toBeNull();
-  expect(screen.queryByRole('button', { name:'安娜的成員操作' })).toBeNull();
-  expect(screen.getByText('整個專案').parentElement).toHaveTextContent('唯讀');
+  expect(screen.queryByRole('button', { name:'安娜的專案分享操作' })).toBeNull();
+  expect(screen.getByText('直接加入專案').parentElement).toHaveTextContent('專案唯讀');
 });
 
 it.each(['owner','admin'] as const)('shows team-wide %s access without granting a share role or offering a member action', teamRole => {
@@ -93,7 +93,7 @@ it.each(['owner','admin'] as const)('shows team-wide %s access without granting 
   const label = teamRole === 'owner' ? '團隊擁有者' : '總管理員';
   expect(screen.getByText('全團隊').parentElement).toHaveTextContent(label);
   expect(screen.queryByRole('combobox')).toBeNull();
-  expect(screen.queryByRole('button', {name:'安娜的成員操作'})).toBeNull();
+  expect(screen.queryByRole('button', {name:'安娜的專案分享操作'})).toBeNull();
   const direct = {...manager, sources:[{kind:'project' as const, id:project.id, name:project.name, role:'viewer' as const}]};
   const status = {...options.memberStatus!, participants:[direct]};
   view.rerender(<ProjectManagementPanel {...options} memberStatus={status}/>);
@@ -101,6 +101,25 @@ it.each(['owner','admin'] as const)('shows team-wide %s access without granting 
   expect(screen.getByText('全團隊').parentElement).toHaveTextContent(label);
   view.rerender(<ProjectManagementPanel {...options} memberStatus={{...status, canManageMembers:false}}/>);
   expect(screen.queryByRole('combobox')).toBeNull();
-  expect(screen.getByText('整個專案').parentElement).toHaveTextContent('唯讀');
+  expect(screen.getByText('直接加入專案').parentElement).toHaveTextContent('專案唯讀');
   expect(screen.getByText('全團隊').parentElement).toHaveTextContent(label);
+});
+
+it('shows project role names in English and saves their unchanged sharing values', async () => {
+  const guest = { ...member, sources: [
+    { kind: 'project' as const, id: project.id, name: project.name, role: 'viewer' as const },
+    { kind: 'setlist' as const, id: list.id, name: list.name, role: 'manager' as const },
+  ] };
+  const options = props({ project, language: 'en', memberStatus: {
+    canManageMembers: true, participants: [guest], participantCount: 1, activeToken: null, activeCreatedAt: null,
+  } });
+  render(<ProjectManagementPanel {...options}/>);
+  expect(screen.getByText('Setlist manager')).toBeVisible();
+  const select = screen.getByRole('combobox');
+  expect(select).toHaveAccessibleDescription('Joined project directly');
+  expect(within(select).getByRole('option', { name: 'Project viewer' })).toHaveValue('viewer');
+  const manager = within(select).getByRole('option', { name: 'Project manager' });
+  expect(manager).toHaveValue('manager');
+  fireEvent.change(select, { target: { value: 'manager' } });
+  await waitFor(() => expect(options.onRoleChange).toHaveBeenCalledWith(project, guest, 'manager'));
 });
