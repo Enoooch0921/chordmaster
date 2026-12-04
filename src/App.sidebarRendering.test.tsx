@@ -51,7 +51,7 @@ it('switches both mobile tabs with feedback while retaining the covered chart, t
     content.animate = fade;
     const chart = screen.getByTestId('chart-entry-first');
     state.renders.length = 0;
-    for (const label of ['歌曲', '歌單', '歌曲']) {
+    for (const label of ['歌曲', '專案與歌單', '歌曲']) {
       const button = within(nav).getByRole('button', { name: label });
       fireEvent.pointerDown(button, { pointerType: 'touch' }); fireEvent.click(button);
       await settle();
