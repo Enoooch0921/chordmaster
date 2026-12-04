@@ -1,0 +1,6 @@
+/* A row only needs a name column when one of its visible voices is named.
+   Keep the notation nodes mounted so rhythm/chord alignment observes their resized grid. */
+[data-rhythm-measure-row]:not(:has([data-jianpu-voice-name]:not(:empty))) [data-jianpu-voice-name],
+[data-rhythm-measure-row]:not(:has([data-rhythm-voice-name]:not(:empty))) [data-rhythm-voice-name] {
+  display: none;
+}

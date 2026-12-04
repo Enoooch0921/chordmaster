@@ -1,3 +1,4 @@
+import './ScoreVoiceNames.css';
 import ChordBeatDragLane, { beatHandle } from './ChordBeatDragLane';
 import { barWithReviewedTiming, movableHarmony, moveChordToBeat, transferChartChord, timingBarKey, type BeatMove, type ChartTimingControls } from '../lib/chordTimingReview';
 import ChartSongMap, { type SongMapEditorOptions } from './ChartSongMap';

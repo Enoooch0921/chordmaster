@@ -74,6 +74,7 @@ const RhythmNotation: React.FC<RhythmNotationProps> = ({
   onInsertSelect
 }) => {
   const rootRef = React.useRef<HTMLDivElement>(null);
+  const touchHit = React.useRef<HTMLButtonElement | null>(null);
   const [layoutWidth, setLayoutWidth] = React.useState(0);
   const [compactGlyphAnchors, setCompactGlyphAnchors] = React.useState<Record<number, CompactRhythmGlyphAnchor>>({});
   const [measuredNextCrossBarEndPercent, setMeasuredNextCrossBarEndPercent] = React.useState<number | null>(null);
@@ -243,14 +244,19 @@ const RhythmNotation: React.FC<RhythmNotationProps> = ({
   }, [barUnits, visibleEvents]);
   // A short attack can move outside its original duration box when it shares a chord column.
   // Split the selectable strip between the printed heads; selection still returns musical time.
+  const hasEventTargets = Boolean(onEventSelect || (selectionMode === 'insert' && onInsertSelect));
   const scoreHitRegions = React.useMemo(() => {
-    if (!scoreOnsetCenter) return undefined;
+    if (!scoreOnsetCenter || !hasEventTargets) return undefined;
     const centers = cursorUnits.map(scoreOnsetCenter);
-    return new Map(cursorUnits.map((unit, index) => [unit, {
-      start: index ? (centers[index - 1] + centers[index]) / 2 : 0,
-      end: index + 1 < centers.length ? (centers[index] + centers[index + 1]) / 2 : barUnits
-    }]));
-  }, [barUnits, cursorUnits, scoreOnsetCenter]);
+    // Keep each written event clickable throughout its duration. Shift a boundary only when a
+    // printed head would otherwise land on the wrong side; keep a small target at the barline.
+    const edges = cursorUnits.map((unit, index) => {
+      if (!index) return 0;
+      const edge = rhythmUnitsEqual(unit, barUnits) ? unit - (unit - cursorUnits[index - 1]) / 4 : unit;
+      return edge > centers[index - 1] && edge < centers[index] ? edge : (centers[index - 1] + centers[index]) / 2;
+    });
+    return new Map(cursorUnits.map((unit, index) => [unit, { start: edges[index], end: edges[index + 1] ?? barUnits }]));
+  }, [barUnits, cursorUnits, hasEventTargets, scoreOnsetCenter]);
   const selectedCursorUnit = selectedInsertIndex;
   const selectedSlotVisual = React.useMemo(() => {
     if (selectedCursorUnit === null || selectedCursorUnit < 0) {
@@ -653,6 +659,22 @@ const RhythmNotation: React.FC<RhythmNotationProps> = ({
       ref={rootRef}
       data-rhythm-notation
       data-score-rhythm-grid={scoreOnsetCenter ? true : undefined}
+      onPointerUpCapture={scoreHitRegions ? (event) => {
+        // On scaled scores Chrome may snap the click to a neighboring button; the release
+        // coordinates still identify the ink the player actually tapped.
+        touchHit.current = event.pointerType === 'touch'
+          ? document.elementFromPoint?.(event.clientX, event.clientY)?.closest<HTMLButtonElement>('button[data-preview-edit-ui]') ?? null
+          : null;
+      } : undefined}
+      onClickCapture={scoreHitRegions ? (event) => {
+        const hit = touchHit.current;
+        touchHit.current = null;
+        if (event.detail && hit && event.currentTarget.contains(hit) && (event.target as Element).closest('button') !== hit) {
+          event.preventDefault();
+          event.stopPropagation();
+          hit.click();
+        }
+      } : undefined}
       className={`relative w-full ${className}`}
       style={{ minHeight: `${minHeight}px` }}
       onMouseDown={(e) => {
@@ -1103,7 +1125,7 @@ const RhythmNotation: React.FC<RhythmNotationProps> = ({
         </>
       )}
 
-      {(onEventSelect || (selectionMode === 'insert' && onInsertSelect)) && parsed.events.filter((event) => !event.isHidden).map((event) => {
+      {hasEventTargets && parsed.events.filter((event) => !event.isHidden).map((event) => {
         const isSelected = selectionMode === 'insert'
           ? rhythmUnitsEqual(event.startUnit, selectedCursorUnit ?? -1)
           : selectedEventIndex === event.index;
@@ -1114,10 +1136,10 @@ const RhythmNotation: React.FC<RhythmNotationProps> = ({
             key={`event-hit-${event.index}`}
             data-preview-edit-ui
             type="button"
-            className="pointer-events-auto absolute top-0 bottom-0 z-[3] rounded-[6px] transition-colors"
+            className={`absolute top-0 bottom-0 z-[3] rounded-[6px] transition-colors ${region ? 'pointer-events-none' : 'pointer-events-auto'}`}
             style={{
-              left: unitToPercent(region?.start ?? event.startUnit),
-              width: unitToPercent(region ? region.end - region.start : event.durationUnits),
+              left: unitToPercent(event.startUnit),
+              width: unitToPercent(event.durationUnits),
               backgroundColor: isSelected && !isSixteenth ? 'rgba(99, 102, 241, 0.18)' : 'transparent',
               boxShadow: isSelected && !isSixteenth ? 'inset 0 0 0 1px rgba(99, 102, 241, 0.22)' : 'none'
             }}
@@ -1133,11 +1155,14 @@ const RhythmNotation: React.FC<RhythmNotationProps> = ({
             aria-label={`Select rhythm note ${event.index + 1}`}
             aria-pressed={selectionMode === 'insert' ? rhythmUnitsEqual(event.startUnit, selectedCursorUnit ?? -1) : isSelected}
           >
+            {region && <span data-rhythm-hit-region aria-hidden="true" className="pointer-events-auto absolute inset-y-0"
+              style={{ left: `${(region.start - event.startUnit) / event.durationUnits * 100}%`,
+                width: `${(region.end - region.start) / event.durationUnits * 100}%` }} />}
             {isSelected && isSixteenth && (
               <span
-                className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-indigo-400/18 ring-1 ring-indigo-400/45"
+                className="pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-indigo-400/18 ring-1 ring-indigo-400/45"
                 style={{
-                  left: '50%',
+                  left: scoreOnsetCenter ? `${(scoreOnsetCenter(event.startUnit) - event.startUnit) / event.durationUnits * 100}%` : '50%',
                   width: '72%',
                   maxWidth: compact ? '14px' : '18px',
                   height: compact ? '26px' : '34px'

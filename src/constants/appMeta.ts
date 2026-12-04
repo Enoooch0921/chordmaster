@@ -95,6 +95,12 @@ const localizedMeta: Record<AppLanguage, {
       {
         version: APP_VERSION,
         date: '2026-12-05',
+        title: 'Remove blank voice-label space',
+        bullets: ['A system without voice names uses the full measure width for notation.']
+      },
+      {
+        version: '26.12.9',
+        date: '2026-12-05',
         title: 'Voice labels and rhythm alignment',
         bullets: [
           'The default main voice label appears at its first multivoice measure. Clear the label to hide it on the chart.',
@@ -1779,6 +1785,12 @@ const localizedMeta: Record<AppLanguage, {
     changelogEntries: [
       {
         version: APP_VERSION,
+        date: '2026-12-05',
+        title: '收起空白聲部欄',
+        bullets: ['整排沒有聲部名稱時，自動收起名稱欄，讓簡譜和節奏使用小節寬度。']
+      },
+      {
+        version: '26.12.9',
         date: '2026-12-05',
         title: '聲部名稱與節奏對齊',
         bullets: [

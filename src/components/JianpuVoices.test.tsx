@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
 import type { JianpuVoice, Song } from '../types';
 import { duplicateBar, isBarCompletelyEmpty } from '../lib/songEditing';
 import { normalizeSongBars } from '../lib/workspace';
@@ -43,38 +44,65 @@ describe('independent jianpu voices', () => {
     cleanup();
   });
 
-  it.each([['zh', '主聲部'], ['en', 'Main']] as const)('labels the first printed primary lane per notation in %s across rows and sections', (language, automatic) => {
-    const multi = {
-      chords: ['C'], riff: '1', rhythm: 'q', riffVoices: [{ id: 'v', label: '', riff: '3' }],
-      rhythmVoices: [{ id: 'dr', label: 'Kick', rhythm: 'e' }]
-    };
-    const score: Song = { ...song, sections: [
-      { id: 'verse', title: 'Verse', bars: [
-        { id: 'solo', chords: [], riff: '1', rhythm: 'q' },
-        { ...multi, id: 'harmony', riff: '', rhythm: '' },
-        ...Array.from({ length: 4 }, (_, i) => ({ ...multi, id: 'bar-' + i }))
-      ] },
-      { id: 'chorus', title: 'Chorus', bars: [{ ...multi, id: 'cue', riffLabel: 'Flute', rhythmLabel: 'Snare' }] }
-    ] };
-    const { container, rerender } = render(<ChordSheet song={score} language={language} currentKey="C" readerAudition />);
-    const expectStableJianpuColumns = () => {
-      const lanes = container.querySelectorAll('[data-jianpu-voice]');
-      expect(lanes.length).toBeGreaterThan(0);
-      for (const lane of lanes) expect(lane.querySelector(':scope > span[title]')).toHaveClass('w-7');
-    };
-    expectStableJianpuColumns();
-    const labels = (mode: string) => [...container.querySelectorAll(`[data-print-page] [data-${mode}-voice="primary"]`)]
-      .map(lane => lane.querySelector(':scope > span[title]')?.textContent ?? '');
-    expect(labels('rhythm')).toEqual([automatic, '', '', '', 'Snare']);
-    expect(labels('jianpu')).toEqual([automatic, '', '', '', 'Flute']);
+  describe('printed voice-name columns', () => {
+    const style = document.createElement('style');
+    beforeAll(() => {
+      // Vitest stubs CSS imports; exercise the production selectors in the test DOM.
+      style.textContent = readFileSync('src/components/ScoreVoiceNames.css', 'utf8');
+      document.head.append(style);
+    });
+    afterAll(() => style.remove());
 
-    score.sections[0].bars[2] = { ...score.sections[0].bars[2], riffLabel: '', rhythmLabel: '', label: 'Cue' };
-    const saved = normalizeSongBars(JSON.parse(JSON.stringify(score)));
-    rerender(<ChordSheet song={saved} language={language} currentKey="C" readerAudition />);
-    expect(labels('rhythm')).toEqual(['', '', '', '', 'Snare']);
-    expect(labels('jianpu')).toEqual(['', '', '', '', 'Flute']);
-    expectStableJianpuColumns();
-    expect(saved.sections[0].bars[2]).toMatchObject({ ...multi, label: 'Cue', riffLabel: '', rhythmLabel: '' });
+    it.each([
+      ['zh', '主聲部', 1], ['en', 'Main', 2], ['zh', '主聲部', 3]
+    ] as const)('shares named columns and releases unnamed ones per printed row (%s, %s, %i lines)', (language, automatic, barRowCount) => {
+      const multi = {
+        chords: ['C'], riff: '1', rhythm: 'q', riffVoices: [{ id: 'v', label: '', riff: '3' }],
+        rhythmVoices: [{ id: 'dr', label: '  ', rhythm: 'e' }]
+      };
+      const regularBars = Array.from({ length: 4 }, (_, i) => ({ ...multi, id: 'bar-' + i }));
+      regularBars[1] = { ...regularBars[1], rhythmVoices: [{ ...multi.rhythmVoices[0], label: 'Kick' }] };
+      const score: Song = { ...song, barRowCount, sections: [
+        { id: 'verse', title: 'Verse', bars: [
+          { id: 'solo', chords: [], riff: '1', rhythm: 'q' },
+          { ...multi, id: 'harmony', riff: '', rhythm: '' },
+          ...regularBars
+        ] },
+        { id: 'chorus', title: 'Chorus', bars: [{ ...multi, id: 'cue', riffLabel: 'Flute', rhythmLabel: 'Snare' }] }
+      ] };
+      const chart = (value: Song, excerpt?: { sectionIndex: number; barIndex: number }) =>
+        <ChordSheet song={value} language={language} currentKey="C" readerAudition excerpt={excerpt} />;
+      const { container, rerender } = render(chart(score));
+      const labels = (mode: string) => [...container.querySelectorAll(`[data-print-page] [data-${mode}-voice="primary"]`)]
+        .map(lane => lane.querySelector(':scope > span[title]')?.textContent ?? '');
+      const columns = (mode: string) => [...container.querySelectorAll('[data-rhythm-measure-row]')].flatMap(row => {
+        const cells = [...row.querySelectorAll(`[data-${mode}-voice-name]`)];
+        if (!cells.length) return [];
+        const visible = cells.map(cell => getComputedStyle(cell).display !== 'none');
+        expect(new Set(visible).size).toBe(1);
+        return visible[0];
+      });
+      expect(labels('rhythm')).toEqual([automatic, '', '', '', 'Snare']);
+      expect(labels('jianpu')).toEqual([automatic, '', '', '', 'Flute']);
+      expect(columns('jianpu')).toEqual([true, false, true]);
+      expect(columns('rhythm')).toEqual([true, false, true]);
+
+      const edited = structuredClone(score);
+      edited.sections[0].bars[2] = { ...edited.sections[0].bars[2], riffLabel: '', rhythmLabel: '', label: 'Cue' };
+      const saved = normalizeSongBars(JSON.parse(JSON.stringify(edited)));
+      rerender(chart(saved));
+      expect(labels('rhythm')).toEqual(['', '', '', '', 'Snare']);
+      expect(labels('jianpu')).toEqual(['', '', '', '', 'Flute']);
+      expect(columns('jianpu')).toEqual([false, false, true]);
+      expect(columns('rhythm')).toEqual([true, false, true]);
+      expect(saved.sections[0].bars[2]).toMatchObject({ ...multi, label: 'Cue', riffLabel: '', rhythmLabel: '' });
+
+      rerender(chart(saved, { sectionIndex: 0, barIndex: 2 }));
+      expect(columns('jianpu')).toEqual([false]);
+      expect(columns('rhythm')).toEqual([false]);
+      rerender(chart(score));
+      expect(columns('jianpu')).toEqual([true, false, true]);
+    });
   });
 
   it('counts the pickup as the first jianpu stack and keeps its cleared label after a reload', () => {

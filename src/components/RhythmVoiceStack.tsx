@@ -21,7 +21,7 @@ export default function RhythmVoiceStack({ voices, primaryLabel, previousVoices,
   const lane = (label: string, notation: React.ReactNode, id: string) => (
     <div key={id} data-rhythm-voice={id} data-preview-active-voice={id === activeVoiceId ? true : undefined} className="relative flex w-full items-center gap-1" style={{ height: 18 }}>
       {id === activeVoiceId ? <span data-preview-edit-ui aria-hidden="true" className="pointer-events-none absolute -inset-0.5 rounded-sm ring-1 ring-indigo-400" /> : null}
-      <span className="w-7 shrink-0 truncate text-[7px] font-semibold leading-none" title={label}>{label}</span>
+      <span data-rhythm-voice-name className="w-7 shrink-0 truncate text-[7px] font-semibold leading-none" title={label}>{label?.trim()}</span>
       <div className="min-w-0 flex-1">{notation}</div>
     </div>
   );

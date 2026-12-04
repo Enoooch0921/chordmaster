@@ -62,10 +62,17 @@ it.each([
     previous = x;
     const chordIndex = events.findIndex(chord => (chord.beat + chord.offset) * 16 / parsed.beatValue === event.startUnit);
     if (chordIndex >= 0) expect(x).toBeCloseTo(anchors[chordIndex], 8);
-    const hit = rhythm.querySelector<HTMLButtonElement>(`[aria-label="Select rhythm note ${index + 1}"]`)!;
-    const left = Number.parseFloat(hit.style.left) / 100;
-    expect(x).toBeGreaterThanOrEqual(left);
-    expect(x).toBeLessThan(left + Number.parseFloat(hit.style.width) / 100);
+    // The selection frame spans musical time. Its transparent pointer layer follows the ink.
+    const note = rhythm.querySelector<HTMLButtonElement>(`[aria-label="Select rhythm note ${index + 1}"]`)!;
+    const start = Number.parseFloat(note.style.left) / 100;
+    const duration = Number.parseFloat(note.style.width) / 100;
+    expect(start).toBeCloseTo(event.startUnit / parsed.barUnits, 8);
+    expect(duration).toBeCloseTo(event.durationUnits / parsed.barUnits, 8);
+    const target = note.querySelector<HTMLElement>('[data-rhythm-hit-region]')!;
+    const hitStart = start + duration * Number.parseFloat(target.style.left) / 100;
+    const hitEnd = hitStart + duration * Number.parseFloat(target.style.width) / 100;
+    expect(x).toBeGreaterThanOrEqual(hitStart);
+    expect(x).toBeLessThan(hitEnd);
   });
 });
 
@@ -80,5 +87,23 @@ it('preserves the half-rest edit span and the centered whole-measure engraving',
     rerender(sheet([symbol, '', '', '']));
     expect(container.querySelector('[data-score-rhythm-grid]')).toBeNull();
     expect(container.querySelector('[data-notation-aligned-chords]')).toBeNull();
+  }
+});
+
+it('selects the tapped head when the browser snaps a touch click to its neighbor', () => {
+  const select = vi.fn();
+  const song = makeSong({ id: 'last', chords: ['C', 'F', 'G', 'C'], rhythm: 's s s s q e e q' });
+  const { container } = render(<ChordSheet song={song} language="zh" currentKey="C" onElementClick={select} />);
+  const note = (index: number) => container.querySelector(`[aria-label="Select rhythm note ${index}"] [data-rhythm-hit-region]`)!;
+  Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => note(7) });
+  try {
+    fireEvent.pointerUp(note(8), { pointerType: 'touch', pointerId: 1, clientX: 187, clientY: 89 });
+    fireEvent.click(note(8), { detail: 1 });
+    expect(select).toHaveBeenCalledTimes(1);
+    expect(select.mock.lastCall?.[3].cursor).toMatchObject({ kind: 'rhythm', cursorUnit: 10 });
+    fireEvent.click(note(8).closest('button')!, { detail: 0 }); // Keyboard activation uses its own button.
+    expect(select.mock.lastCall?.[3].cursor).toMatchObject({ kind: 'rhythm', cursorUnit: 12 });
+  } finally {
+    Reflect.deleteProperty(document, 'elementFromPoint');
   }
 });

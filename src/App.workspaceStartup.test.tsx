@@ -451,11 +451,18 @@ it('reports server reachability before cached discovery completes without switch
 
 it('reopens the requested team on foreground after a temporary startup failure without a cache', async () => {
   state.list.mockRejectedValueOnce({ code: 'request_timeout', message: 'Gateway timeout' });
-  render(view());
-  await screen.findByRole('button', { name: '重試' });
-  expectPersonalHidden();
-  fireEvent.focus(window);
-  expect(await screen.findByRole('button', { name: '開啟歌曲：點燃（官方版）' })).toBeInTheDocument();
+  const schedule = vi.spyOn(window, 'setTimeout');
+  try {
+    render(view());
+    await screen.findByRole('button', { name: '重試' });
+    expectPersonalHidden();
+    // The recovery effect attaches its focus listener before scheduling the retry.
+    await waitFor(() => expect(schedule.mock.calls.some(([, delay]) => delay === 15_000)).toBe(true));
+    fireEvent.focus(window);
+    expect(await screen.findByRole('button', { name: '開啟歌曲：點燃（官方版）' })).toBeInTheDocument();
+  } finally {
+    schedule.mockRestore();
+  }
 });
 
 it('retries a queued personal save when the NAS recovers on the same network', async () => {

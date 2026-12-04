@@ -26,8 +26,9 @@ type Props = React.ComponentProps<typeof Jianpu> & {
 export default function JianpuVoiceStack({ voices, primaryLabel, reserveLabelColumn = false, showPrimary, activeVoiceId, onVoiceTokenClick, onVoiceNoteClick, ...primary }: Props) {
   const main = activeVoiceId ? { ...primary, activeNote: null, activeInsertPosition: null, showPlaceholders: false } : primary;
   if (!voices.length) return <Jianpu {...main} />;
+  // Regular bars share their column across the printed row. A pickup sizes its own stack.
   const showLabelColumn = reserveLabelColumn || (showPrimary && primaryLabel.trim().length > 0)
-    || voices.some(voice => voice.label.trim().length > 0);
+    || voices.some(voice => voice.label?.trim());
   const cursorLane = primary.activeNote || primary.activeInsertPosition ? activeVoiceId ?? 'primary' : undefined;
   const nextLane = cursorLane ? voices[voices.findIndex(voice => voice.id === cursorLane) + 1] : undefined;
   // Additional upper octave dots extend into the space above the following voice.
@@ -38,7 +39,7 @@ export default function JianpuVoiceStack({ voices, primaryLabel, reserveLabelCol
       style={id === cursorLane && nextLane ? { marginBottom: pointerClearance } : undefined}>
       {id === activeVoiceId ? <span data-preview-edit-ui aria-hidden="true" className="pointer-events-none absolute -inset-0.5 rounded-sm ring-1 ring-indigo-400" /> : null}
       {showLabelColumn && (
-        <span className="w-7 shrink-0 truncate text-[7px] font-semibold leading-none" title={label}>{label}</span>
+        <span data-jianpu-voice-name className="w-7 shrink-0 truncate text-[7px] font-semibold leading-none" title={label}>{label?.trim()}</span>
       )}
       <div className="min-w-0 flex-1">{notation}</div>
     </div>
