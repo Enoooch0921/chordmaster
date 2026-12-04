@@ -2,23 +2,11 @@ import { LibraryRole, Project, Setlist, StoredSong } from '../types';
 import { PendingSyncPayload, savePendingSync, serializeProjects, serializeSetlists, serializeSongLibrary } from './workspace';
 import type { WorkspaceRepository } from './repository';
 import { isLocalOnlySymbolTestSong } from './symbolTestSongs';
+import { markTeamSaveOperation, type TeamSaveOperation } from './teamSaveDiagnostics';
 
 export { mergeWorkspaceByUpdatedAt } from './workspaceMerge';
 
-export const isWorkspaceAccessDenied = (error: unknown): boolean => {
-  if (!error || typeof error !== 'object') return false;
-  const { status, code } = error as { status?: number; code?: string };
-  return status === 401 || status === 403 || code === '42501' || code === 'PGRST301' || code === 'PGRST303';
-};
-
-export const isTemporaryWorkspaceFailure = (error: unknown): boolean => {
-  if (!error || typeof error !== 'object' || isWorkspaceAccessDenied(error)) return false;
-  const { code, status, message } = error as { code?: string; status?: number; message?: string };
-  return code === '53100' || code === 'ENOSPC' || /no space left on device|disk (?:is )?full/i.test(message ?? '')
-    || status === 408 || status === 429 || (typeof status === 'number' && status >= 500)
-    || code === 'request_timeout' || code === 'PGRST003' || code === '57014'
-    || /timed?\s*out|timeout|failed to fetch|fetch failed|load failed|network(error| request failed)|bad gateway|service unavailable/i.test(message ?? '');
-};
+export { isTemporaryWorkspaceFailure, isWorkspaceAccessDenied } from './workspaceSaveError';
 
 const diffSongs = (currentSongs: StoredSong[], savedSongs: StoredSong[]) => {
   const savedById = new Map(savedSongs.map((song) => [song.id, song] as const));
@@ -111,9 +99,13 @@ export const syncWorkspaceDiff = async (params: {
   beforeWrite?: () => void;
 }) => {
   const { beforeWrite, repository } = params;
-  const write = async <T,>(operation: () => Promise<T>) => {
+  const write = async <T,>(stage: TeamSaveOperation, operation: () => Promise<T>) => {
     beforeWrite?.();
-    return operation();
+    try {
+      return await operation();
+    } catch (error) {
+      throw markTeamSaveOperation(error, stage);
+    }
   };
   const cloudSongs = params.songs.filter((song) => !isLocalOnlySymbolTestSong(song));
   const cloudSavedSongs = params.savedSongs.filter((song) => !isLocalOnlySymbolTestSong(song));
@@ -138,8 +130,8 @@ export const syncWorkspaceDiff = async (params: {
 
   // Phase 1: deletes (parallel; songs and setlists deletes are independent).
   await Promise.all([
-    ...songDiff.deleted.map((songId) => write(() => beforeWrite ? repository.deleteSong(songId, beforeWrite) : repository.deleteSong(songId))),
-    ...setlistDiff.deleted.map((setlistId) => write(() => {
+    ...songDiff.deleted.map((songId) => write('delete-song', () => beforeWrite ? repository.deleteSong(songId, beforeWrite) : repository.deleteSong(songId))),
+    ...setlistDiff.deleted.map((setlistId) => write('delete-setlist', () => {
       const revision = savedSetlistById.get(setlistId)?.aiRevision;
       return revision === undefined && !beforeWrite
         ? repository.deleteSetlist(setlistId)
@@ -150,7 +142,7 @@ export const syncWorkspaceDiff = async (params: {
   // Phase 2: project upserts must complete before setlist upserts so the
   // setlist.project_id FK target exists.
   if (projectDiff.changed.length > 0) {
-    await Promise.all(projectDiff.changed.map((project) => write(() => beforeWrite ? repository.saveProject(project, beforeWrite) : repository.saveProject(project))));
+    await Promise.all(projectDiff.changed.map((project) => write('save-project', () => beforeWrite ? repository.saveProject(project, beforeWrite) : repository.saveProject(project))));
   }
 
   // Phase 3: song upserts must complete before setlist upserts so each
@@ -159,7 +151,7 @@ export const syncWorkspaceDiff = async (params: {
     .filter((song) => !isLocalOnlySymbolTestSong(song));
   await Promise.all([
     ...[...songDiff.changed, ...embeddedSongs].map(song =>
-      write(() => beforeWrite ? repository.saveSong(song, { beforeWrite }) : repository.saveSong(song)))
+      write('save-song', () => beforeWrite ? repository.saveSong(song, { beforeWrite }) : repository.saveSong(song)))
   ]);
 
   // Phase 4: setlist upserts (parallel). Pass the saved previous setlist so
@@ -172,8 +164,8 @@ export const syncWorkspaceDiff = async (params: {
         const source = cloudSongs.find(song => song.id === entry.songId);
         return entry.songData && !before?.songData && !entry.copySourceId && source ? [[entry.id, source]] : [];
       }));
-      if (!params.teamRole && !params.beforeWrite && !Object.keys(sourceEditBases).length) return write(() => params.repository.saveSetlist(setlist, previous));
-      return write(() => params.repository.saveSetlist(setlist, previous, { ...(params.teamRole ? { teamRole: params.teamRole } : {}),
+      if (!params.teamRole && !params.beforeWrite && !Object.keys(sourceEditBases).length) return write('save-setlist', () => params.repository.saveSetlist(setlist, previous));
+      return write('save-setlist', () => params.repository.saveSetlist(setlist, previous, { ...(params.teamRole ? { teamRole: params.teamRole } : {}),
         ...(params.beforeWrite ? { beforeWrite: params.beforeWrite } : {}),
         ...(Object.keys(sourceEditBases).length ? { sourceEditBases } : {}) }));
     }));
@@ -183,7 +175,7 @@ export const syncWorkspaceDiff = async (params: {
   // have been saved with their new project_id, so the FK on-delete behavior
   // doesn't surprise us).
   if (projectDiff.deleted.length > 0) {
-    await Promise.all(projectDiff.deleted.map((projectId) => write(() => beforeWrite ? repository.deleteProject(projectId, beforeWrite) : repository.deleteProject(projectId))));
+    await Promise.all(projectDiff.deleted.map((projectId) => write('delete-project', () => beforeWrite ? repository.deleteProject(projectId, beforeWrite) : repository.deleteProject(projectId))));
   }
 
   return {

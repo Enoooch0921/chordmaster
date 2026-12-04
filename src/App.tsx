@@ -85,7 +85,7 @@ import { useInvitationTransition } from './components/InvitationTransition';
 import { invitationTarget } from './lib/invitationJourney';
 import TeamDraftRecovery from './components/TeamDraftRecovery';
 import { TeamSaveStatus, teamSaveLabels, type TeamCloudStatus } from './components/TeamSaveStatus';
-import { workspaceSaveError } from './lib/workspaceSaveError';
+import { workspaceFailureReason, workspaceSaveError } from './lib/workspaceSaveError';
 import { useTeamWorkspaceDraft } from './hooks/useTeamWorkspaceDraft';
 import { useJoinedWorkspaceRefresh } from './hooks/useJoinedWorkspaceRefresh';
 import { getJoinedSetlistAccess, isSetlistWritePermissionError, type JoinedWorkspace } from './lib/joinedWorkspaceRefresh';
@@ -96,7 +96,9 @@ import { useGuitaristMode } from './hooks/useGuitaristMode';
 import { useSetlistBarNumberPreference, useSetlistBarRowPreference, useSetlistDisplayModePreference } from './hooks/useSetlistDisplayModePreference';
 import { useSongEditingPresence } from './hooks/useSongEditingPresence';
 import { SongEditingNotice } from './components/SongEditingNotice';
-import { removeTeamDraft, restoreTeamDraft } from './lib/teamDrafts';
+import { compactTeamDraft, setTeamDraftRetry, removeTeamDraft, restoreTeamDraft, type TeamDraft } from './lib/teamDrafts';
+import { isTeamDraftApplied, planTeamSaveRetry, TeamSaveConflict } from './lib/teamSaveRetry';
+import { recordTeamSaveDiagnostic } from './lib/teamSaveDiagnostics';
 import { downloadRecoveryData, setRecoverySnapshot } from './lib/recovery';
 import { aiReviewUrl } from './lib/aiNavigation';
 /**
@@ -2059,14 +2061,56 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   const teamDraftsAwaitingReview = useRef(new Set<string>());
   const teamSaveScope = isTeamWorkspace && authenticatedUser && activeLibraryId
     ? JSON.stringify([authenticatedUser.id, activeLibraryId]) : null;
+  const [teamRetry, setTeamRetry] = useState<TeamDraft | null>(null);
+  const [teamRetryWake, setTeamRetryWake] = useState(0);
+  const retrySession = useRef(0);
+  useLayoutEffect(() => {
+    retrySession.current++;
+    return () => { retrySession.current++; };
+  }, [teamSaveScope]);
+  const teamRetryAttempt = useRef(0);
+  const retrySnapshot = useRef({ scope: teamSaveScope, songs, setlists, projects, savedSongs, savedSetlists, savedProjects, pending: teamDraft.pending });
+  retrySnapshot.current = { scope: teamSaveScope, songs, setlists, projects, savedSongs, savedSetlists, savedProjects, pending: teamDraft.pending };
+  const retryDraft = teamRetry && teamSaveScope === JSON.stringify([teamRetry.userId, teamRetry.libraryId]) ? teamRetry : null;
+  const heldRetry = useRef<string | null>(null);
+  const conflictScope = useRef<string | null>(null);
+  const reviewedSave = useRef<TeamDraft | null>(null);
+  useEffect(() => {
+    setTeamRetry(draft => draft && teamSaveScope === JSON.stringify([draft.userId, draft.libraryId]) ? draft : null);
+    teamRetryAttempt.current = 0;
+  }, [teamSaveScope]);
+  const recoveredRetry = teamDraft.pending?.retryOnReconnect && heldRetry.current !== teamSaveScope ? teamDraft.pending : null;
+  const activeRetry = recoveredRetry ?? retryDraft;
+  const queueTeamRetry = (draft: TeamDraft) => {
+    if (retrySnapshot.current.scope !== JSON.stringify([draft.userId, draft.libraryId])) return;
+    heldRetry.current = null;
+    teamDraftsAwaitingReview.current.add(retrySnapshot.current.scope);
+    setTeamRetry(existing => existing?.userId === draft.userId && existing.libraryId === draft.libraryId ? existing : draft);
+    void setTeamDraftRetry(draft.userId, draft.libraryId, draft.workspace, true, draft).catch(() => undefined);
+  };
+  const reportedOfflineScope = useRef<string | null>(null);
+  const recordTeamOffline = () => {
+    if (!teamSaveScope || !authenticatedUser || !activeLibraryId || reportedOfflineScope.current === teamSaveScope) return;
+    reportedOfflineScope.current = teamSaveScope;
+    recordTeamSaveDiagnostic(authenticatedUser.id, activeLibraryId, { name: 'OfflineError' });
+  };
   const rememberOfflineTeamDraft = useStableEvent(() => {
     if (teamSaveScope && (workspaceIsDirtyRef.current || previewEditSessionRef.current?.dirty
       || previewMetaEditTarget || workspacePersistenceInFlightRef.current)) {
+      recordTeamOffline();
+      const firstOfflineEdit = !teamDraftsAwaitingReview.current.has(teamSaveScope);
       teamDraftsAwaitingReview.current.add(teamSaveScope);
+      if (isAutoSaveEnabled && firstOfflineEdit && workspaceIsDirty && authenticatedUser && activeLibraryId && !teamDraft.pending) {
+        const backup = teamDraft.checkpoint(authenticatedUser.id, activeLibraryId);
+        if (backup) void backup.then(queueTeamRetry, () => queueTeamRetry(compactTeamDraft({ version: 2,
+          userId: authenticatedUser.id, libraryId: activeLibraryId, savedAt: Date.now(),
+          workspace: { songs, setlists, projects }, baseline: { songs: savedSongs, setlists: savedSetlists, projects: savedProjects } })));
+      }
     }
   });
   useLayoutEffect(() => {
     if (!networkOnline) rememberOfflineTeamDraft();
+    else reportedOfflineScope.current = null;
     window.addEventListener('offline', rememberOfflineTeamDraft);
     return () => window.removeEventListener('offline', rememberOfflineTeamDraft);
   }, [networkOnline, teamSaveScope, workspaceIsDirty, previewEditSession?.dirty, previewMetaEditTarget, rememberOfflineTeamDraft]);
@@ -2608,6 +2652,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   let teamCloudStatus: TeamCloudStatus = syncStatus === 'offline' ? 'pending' : syncStatus;
   if (isOfflineMode) teamCloudStatus = teamEditsPending ? 'offline' : 'disconnected';
   else if (usingStartupCache || isLoadingCloudWorkspace || isSwitchingLibrary || connectionMode === 'checking') teamCloudStatus = 'checking';
+  else if (activeRetry) teamCloudStatus = 'retrying';
   else if (teamEditsPending && (syncStatus === 'saved' || syncStatus === 'offline')) {
     teamCloudStatus = !isAutoSaveEnabled || Boolean(teamDraft.pending) || (teamSaveScope && teamDraftsAwaitingReview.current.has(teamSaveScope))
       ? 'manual' : 'pending';
@@ -2619,7 +2664,8 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       onClick: () => { void handleSaveLibrary(); } }
     : undefined;
   const teamSaveRows = <TeamSaveStatus labels={teamLabels} draftStatus={localDraftStatus} cloudStatus={teamCloudStatus}
-    error={cloudFailureDetail} action={cloudSaveAction} />;
+    diagnosticScope={authenticatedUser && activeLibraryId ? { userId: authenticatedUser.id, libraryId: activeLibraryId } : undefined}
+    language={language} error={cloudFailureDetail} action={cloudSaveAction} />;
   const syncStatusLabel = showTeamSaveStatus ? teamLabels.cloudValue : isOfflineMode ? offlineModeLabel : syncStatus === 'offline'
     ? (language === 'zh' ? '等待同步' : 'Waiting to sync')
     : syncStatus === 'saved' ? copy.cloudSyncSaved
@@ -3515,13 +3561,20 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       setSongs(current => adoptChartEditTimes({ songs: current, setlists: [] }, { songs: input.songs, setlists: [] }, { songs: nextSongs, setlists: [] }).songs);
       setSetlists(current => adoptChartEditTimes({ songs: [], setlists: current }, { songs: [], setlists: input.setlists }, { songs: [], setlists: nextSetlists }).setlists);
     };
+    let backup: TeamDraft | null = null;
+    const rememberFailedSave = () => {
+      if (!authenticatedUser || !activeLibraryId || !teamSaveScope) return;
+      queueTeamRetry(backup ?? compactTeamDraft({ version: 2, userId: authenticatedUser.id, libraryId: activeLibraryId, savedAt: Date.now(),
+        workspace: { songs: nextSongs, setlists: nextSetlists, projects: nextProjects },
+        baseline: { songs: savedSongs, setlists: savedSetlists, projects: savedProjects } }));
+    };
     let localSavedAt: number | null = null;
     let localStorageError: unknown = null;
     if (isTeamWorkspace && authenticatedUser && activeLibraryId) {
       if (!teamDraft.ready) throw new Error('正在讀取本機團隊草稿，請稍候。');
       if (teamDraft.pending) throw new Error('請先處理本機團隊草稿。');
       try {
-        await teamDraft.backupForCloudSave(authenticatedUser.id, activeLibraryId,
+        backup = await teamDraft.backupForCloudSave(authenticatedUser.id, activeLibraryId,
           { ...input, projects: nextProjects }, { songs: nextSongs, setlists: nextSetlists, projects: nextProjects }, request.queued);
       } catch (error) {
         // A full local disk must not prevent an available cloud save.
@@ -3558,14 +3611,16 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
 
     if (!navigator.onLine || (teamSaveScope && !connectionUnchanged())) {
       if (teamSaveScope) {
+        recordTeamOffline();
         teamDraftsAwaitingReview.current.add(teamSaveScope);
+        rememberFailedSave();
         setSyncStatus(localStorageError ? 'failed' : 'offline');
         if (localStorageError) throw new Error(language === 'zh' ? '目前沒有連線，而且本機草稿寫入失敗。請保留頁面並下載目前修改。' : 'Offline and unable to save a local draft. Keep this page open and download your changes.');
         if (leavingLibrary) {
           toast.info(language === 'zh' ? '原團隊的修改已存成這台裝置的草稿。' : 'Edits are saved as a draft for the previous team on this device.');
           return;
         }
-        throw new Error(language === 'zh' ? '修改已保留為本機團隊草稿，恢復連線後請再次儲存。' : 'Changes are saved as a local team draft. Save again when online.');
+        throw new Error(language === 'zh' ? '修改已保留為本機團隊草稿，恢復連線後會重試。' : 'The local team draft will retry when online.');
       }
       try {
         savePendingSync({
@@ -3651,13 +3706,24 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       if (teamSaveScope) {
         assertTeamSaveConnection();
         teamDraftsAwaitingReview.current.delete(teamSaveScope);
+        setTeamRetry(null);
       }
     } catch (error) {
       const belongsToCurrentWorkspace = isCurrentSaveWorkspace(repository);
       if (teamSaveScope && belongsToCurrentWorkspace) {
         setTeamSaveFailure({ scope: teamSaveScope, detail: workspaceSaveError(error, language) });
       }
-      if (teamSaveScope && isTemporaryWorkspaceFailure(error)) teamDraftsAwaitingReview.current.add(teamSaveScope);
+      if (teamSaveScope && belongsToCurrentWorkspace && authenticatedUser && activeLibraryId) {
+        if (workspaceFailureReason(error) === 'revision') {
+          conflictScope.current = teamSaveScope;
+          void teamDraft.review();
+        }
+        teamDraftsAwaitingReview.current.add(teamSaveScope);
+        if (!(error instanceof Error && error.message === reviewRequiredMessage)) {
+          recordTeamSaveDiagnostic(authenticatedUser.id, activeLibraryId, error);
+        }
+        if (isTemporaryWorkspaceFailure(error) || !connectionUnchanged()) rememberFailedSave();
+      }
       let pendingSyncError: unknown = null;
       if (!isTeamWorkspace) {
         try {
@@ -3734,6 +3800,23 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         : 'The library is switching. Please save again when it finishes.'));
     }
 
+    if (teamSaveScope && conflictScope.current === teamSaveScope) {
+      return Promise.reject(new Error(language === 'zh' ? '雲端版本已變更，請先比對並確認本機草稿。' : 'The cloud version changed. Review your local draft first.'));
+    }
+    if (activeRetry && options.allowDuringLibraryTransition && authenticatedUser && activeLibraryId) {
+      if (teamDraft.pending) return Promise.resolve();
+      const backup = teamDraft.checkpoint(authenticatedUser.id, activeLibraryId);
+      if (!backup) return Promise.reject(new Error(language === 'zh' ? '請等待本機草稿備份完成後再切換。' : 'Wait for the local draft backup before switching.'));
+      return backup.then(async draft => {
+        await setTeamDraftRetry(draft.userId, draft.libraryId, draft.workspace, true, activeRetry);
+        toast.info(language === 'zh' ? '修改已備份至此裝置，返回團隊後會重試同步。' : 'Changes are backed up here. Sync will retry when you return to the team.');
+      });
+    }
+    if (options.manual && !options.allowDuringLibraryTransition && teamSaveScope) {
+      const reviewed = reviewedSave.current;
+      const pending = activeRetry ?? (reviewed && JSON.stringify([reviewed.userId, reviewed.libraryId]) === teamSaveScope ? reviewed : null);
+      if (pending) return retryTeamSave(pending, () => false, true);
+    }
     const previousPersistence = workspacePersistenceInFlightRef.current;
     const request = { queued: Boolean(previousPersistence), epoch: connectionEpoch.current, startedOnline: navigator.onLine !== false,
       repository: cloudRepositoryRef.current, manual: options.manual === true,
@@ -7279,7 +7362,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       void reconcileActiveMembership();
     };
     const handleReconnect = () => {
-      if (teamSaveScope && teamDraftsAwaitingReview.current.has(teamSaveScope)) {
+      if (teamSaveScope && teamDraftsAwaitingReview.current.has(teamSaveScope) && !workspaceIsDirtyRef.current) {
         toast.info(language === 'zh'
           ? '離線修改已保留在本機。請確認權限後按「儲存修改」。'
           : 'Offline edits remain on this device. Use Save Changes after verifying access.',
@@ -8516,6 +8599,173 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, [usingStartupCache, authenticatedUser, activeLibraryId, isTeamWorkspace, isLoadingCloudWorkspace, language, toast]);
+
+  // A failed write can have committed on the server. Always reload and compare
+  // the intended values before sending another mutation.
+  const retryTeamSave = useStableEvent(async (draft: TeamDraft, cancelled: () => boolean, manual = false) => {
+    const repository = cloudRepositoryRef.current;
+    const scope = JSON.stringify([draft.userId, draft.libraryId]);
+    const epoch = connectionEpoch.current;
+    const session = retrySession.current;
+    const isCurrent = () => !cancelled() && retrySession.current === session && retrySnapshot.current.scope === scope && cloudRepositoryRef.current === repository;
+    const interrupted = new Error('Retry interrupted');
+    const assertCurrent = () => {
+      if (!isCurrent() || libraryTransitionOwnerRef.current || navigator.onLine === false || connectionEpoch.current !== epoch) throw interrupted;
+    };
+    if (!repository || !isCurrent() || navigator.onLine === false) {
+      if (manual) throw new Error(language === 'zh' ? '等待連線後重試同步。' : 'Reconnect to retry sync.');
+      return;
+    }
+    if (workspacePersistenceInFlightRef.current || cloudMutationCountRef.current || libraryTransitionOwnerRef.current) {
+      if (manual) throw new Error(language === 'zh' ? '正在儲存或切換曲庫，請稍候。' : 'A save or library switch is in progress.');
+      return;
+    }
+    let operationStage: 'workspace' | 'retry-setlist' = 'workspace';
+    const previous = draft.previousAttempt ? { ...draft, ...draft.previousAttempt } : draft;
+    let target = draft;
+    let requested = retrySnapshot.current;
+    const latestTarget = () => {
+      requested = retrySnapshot.current;
+      if (requested.pending) return requested.pending;
+      return compactTeamDraft({ ...draft, workspace: { songs: requested.songs, setlists: requested.setlists, projects: requested.projects },
+        baseline: { songs: requested.savedSongs, setlists: requested.savedSetlists, projects: requested.savedProjects } });
+    };
+    const attempt = async () => {
+      try {
+        const libraries = await repository.listLibraries();
+        assertCurrent();
+        const team = libraries.find(item => item.kind === 'team' && item.id === draft.libraryId);
+        if (!team) throw new TeamWorkspacePermissionError('team-setlist-read-only', draft.libraryId);
+        target = latestTarget();
+        const ids = [...new Set([...target.baseline.setlists, ...draft.baseline.setlists].map(item => item.id))];
+        const versions = ids.length ? await repository.getSetlistRetryVersions(draft.libraryId, ids) : {};
+        assertCurrent();
+        const remote = await repository.loadLibraryWorkspace(draft.libraryId);
+        assertCurrent();
+        target = latestTarget();
+        const { workspace, changes } = planTeamSaveRetry(target, remote, previous);
+        assertTeamWorkspaceSaveAllowed(team.role, draft.userId, workspace, remote);
+        const lists = changes.filter(change => change.resource === 'setlist');
+        // An entry added while the read was in flight needs its own fresh token.
+        if (lists.some(change => !ids.includes(change.id))) throw interrupted;
+        if (lists.some(change => !versions[change.id])) throw new TeamSaveConflict();
+        const records = changes.filter(change => change.resource !== 'setlist');
+        const entry = createWorkspaceHistoryEntry({ zh: '重試同步', en: 'Retry sync' }, records);
+        const beforeWrite = () => {
+          assertCurrent();
+          const current = retrySnapshot.current;
+          if (current.songs !== requested.songs || current.setlists !== requested.setlists || current.projects !== requested.projects) throw interrupted;
+        };
+        if (changes.length) {
+          void setTeamDraftRetry(draft.userId, draft.libraryId, target.workspace, true).catch(() => undefined);
+          if (entry) {
+            beforeWrite();
+            await repository.applyWorkspaceHistory(entry, 'redo', draft.libraryId);
+          }
+          for (const change of lists) {
+            operationStage = 'retry-setlist';
+            beforeWrite();
+            await repository.saveSetlist(change.after as Setlist, change.before as Setlist, {
+              teamRole: team.role, beforeWrite, retryVersion: versions[change.id], sourceEditBases: target.retrySources
+            });
+          }
+        }
+        assertCurrent();
+        const verified = changes.length ? await repository.loadLibraryWorkspace(draft.libraryId) : remote;
+        assertCurrent();
+        if (planTeamSaveRetry(target, verified, previous).changes.length) throw new TeamSaveConflict();
+        try {
+          await removeTeamDraft(draft.userId, draft.libraryId, target.workspace, target);
+          if (target !== draft && isTeamDraftApplied(draft, verified)) {
+            await removeTeamDraft(draft.userId, draft.libraryId, draft.workspace, draft);
+          }
+        } catch {
+          if (isCurrent()) toast.info(language === 'zh' ? '雲端已同步，本機備份尚未清除。' : 'Cloud sync confirmed. The local backup could not be cleared.');
+        }
+        if (!isCurrent()) return;
+        const current = retrySnapshot.current;
+        const newer = current.songs !== requested.songs || current.setlists !== requested.setlists || current.projects !== requested.projects;
+        const latest = newer ? compactTeamDraft({ ...target,
+          baseline: { songs: requested.songs, setlists: requested.setlists, projects: requested.projects },
+          workspace: { songs: current.songs, setlists: current.setlists, projects: current.projects } }) : null;
+        const visible = latest ? planTeamSaveRetry(latest, verified).workspace : verified;
+        // Preserve edits made while verification or the conditional draft cleanup was running.
+        setSavedSongs(verified.songs); setSavedSetlists(verified.setlists); setSavedProjects(verified.projects);
+        setSongs(visible.songs); setSetlists(visible.setlists); setProjects(visible.projects);
+        setLastSavedAt(verified.lastSavedAt ?? Date.now());
+        setSyncStatus('saved');
+        setTeamSaveFailure(null);
+        teamDraftsAwaitingReview.current.delete(scope);
+        teamRetryAttempt.current = 0;
+        setTeamRetry(null);
+        if (requested.pending) teamDraft.restored();
+        heldRetry.current = null;
+        conflictScope.current = null;
+        reviewedSave.current = null;
+      } catch (error) {
+        if (!isCurrent()) return;
+        if (error === interrupted || isTemporaryWorkspaceFailure(error)) {
+          if (error !== interrupted) recordTeamSaveDiagnostic(draft.userId, draft.libraryId, error, operationStage);
+          teamRetryAttempt.current++;
+          // The latest ambiguous write is a possible intermediate state during
+          // the next reconciliation (including a partial multi-record save).
+          setTeamRetry(target);
+          setTeamRetryWake(wake => wake + 1);
+          if (manual) throw new Error(workspaceSaveError(error, language));
+          return;
+        }
+        recordTeamSaveDiagnostic(draft.userId, draft.libraryId, error, operationStage);
+        teamDraftsAwaitingReview.current.add(scope);
+        heldRetry.current = scope;
+        setTeamRetry(null);
+        setTeamSaveFailure({ scope, detail: workspaceSaveError(error, language) });
+        setSyncStatus('failed');
+        void setTeamDraftRetry(draft.userId, draft.libraryId, target.workspace, false).catch(() => undefined);
+        if (workspaceFailureReason(error) === 'revision') {
+          conflictScope.current = scope;
+          if (!teamDraft.pending) void teamDraft.review();
+        }
+        if (manual) {
+          if (error instanceof TeamWorkspacePermissionError && language === 'zh' && error.code === 'team-setlist-read-only') {
+            throw new Error('目前權限無法儲存這份歌單，請確認協作指派。');
+          }
+          throw new Error(workspaceSaveError(error, language));
+        }
+      }
+    };
+    const operation = attempt();
+    workspacePersistenceInFlightRef.current = operation;
+    try { await operation; } finally {
+      if (workspacePersistenceInFlightRef.current === operation) workspacePersistenceInFlightRef.current = null;
+    }
+  });
+
+  useEffect(() => {
+    if (!activeRetry || !teamDraft.ready || isApplyingAppUpdate || usingStartupCache || isSwitchingLibrary || isLoadingCloudWorkspace
+        || pendingWorkspaceSwitch || !networkOnline || !authenticatedUser || workspaceOwnerId !== authenticatedUser.id) return;
+    let cancelled = false;
+    const delays = [1500, 5000, 15000, 60000];
+    const run = () => {
+      if (workspacePersistenceInFlightRef.current || cloudMutationCountRef.current || libraryTransitionOwnerRef.current) {
+        timer = window.setTimeout(run, 1500);
+        return;
+      }
+      void retryTeamSave(activeRetry, () => cancelled);
+    };
+    let timer = window.setTimeout(run, delays[Math.min(teamRetryAttempt.current, delays.length - 1)]);
+    const reconnect = () => {
+      if (workspacePersistenceInFlightRef.current) return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(run, 150);
+    };
+    window.addEventListener('online', reconnect);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      window.removeEventListener('online', reconnect);
+    };
+  }, [activeRetry, teamRetryWake, teamDraft.ready, isApplyingAppUpdate, usingStartupCache, isSwitchingLibrary, isLoadingCloudWorkspace,
+    pendingWorkspaceSwitch, networkOnline, authenticatedUser?.id, workspaceOwnerId, retryTeamSave]);
 
   useEffect(() => {
     if (isApplyingAppUpdate || usingStartupCache || historyForwardBusy || pendingWorkspaceSwitch || !isAutoSaveEnabled || !workspaceIsDirty || (isTeamWorkspace && (!teamDraft.ready || teamDraft.pending))) {
@@ -13029,7 +13279,8 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       try {
         // Updating the app is safe once the draft is durable. Team uploads
         // still go through the normal save and permission checks.
-        await checkpoint;
+        const durable = await checkpoint;
+        await setTeamDraftRetry(durable.userId, durable.libraryId, durable.workspace, false);
       } catch {
         throw new Error(language === 'zh'
           ? '無法將團隊修改儲存為本機草稿。請保留此分頁，儲存修改後再更新。'
@@ -13081,10 +13332,25 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     >
       <LegacyDraftRecovery userId={authenticatedUser?.id} libraryId={activeLibraryId} account={authenticatedUser?.email}
         enabled={!isTeamWorkspace && !isLoadingCloudWorkspace && !workspaceIsDirty && workspaceOwnerId === authenticatedUser?.id} />
-      <TeamDraftRecovery draft={teamDraft.pending} error={teamDraft.error} onDiscard={teamDraft.dismiss} onRestore={() => void (async () => {
+      <TeamDraftRecovery draft={activeRetry ? null : teamDraft.pending} error={teamDraft.error} onDiscard={() => void (async () => {
+        if (teamSaveScope && conflictScope.current === teamSaveScope && activeLibraryId && cloudRepositoryRef.current) {
+          const current = await cloudRepositoryRef.current.loadLibraryWorkspace(activeLibraryId);
+          if (retrySnapshot.current.scope !== teamSaveScope) return;
+          setSongs(current.songs); setSavedSongs(current.songs);
+          setSetlists(current.setlists); setSavedSetlists(current.setlists);
+          setProjects(current.projects); setSavedProjects(current.projects);
+          conflictScope.current = null;
+          teamDraftsAwaitingReview.current.delete(teamSaveScope);
+          setSyncStatus('saved');
+        }
+        await teamDraft.dismiss();
+      })().catch(error => toast.error(workspaceSaveError(error, language)))} onRestore={() => void (async () => {
         const draft = teamDraft.pending;
         if (!draft) return;
-        const currentWorkspace = { songs, setlists, projects };
+        const reviewingConflict = teamSaveScope && conflictScope.current === teamSaveScope;
+        const repository = cloudRepositoryRef.current;
+        const currentWorkspace = reviewingConflict && repository && activeLibraryId ? await repository.loadLibraryWorkspace(activeLibraryId) : { songs, setlists, projects };
+        if (retrySnapshot.current.scope !== teamSaveScope || cloudRepositoryRef.current !== repository) return;
         const conflictingSetlist = conflictingAiSetlist({ ...draft.workspace,
           setlistRevisions: editedSetlistRevisions(draft.workspace.setlists, draft.baseline.setlists)
         }, currentWorkspace);
@@ -13108,18 +13374,24 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
           });
           if (!confirmed) return;
         }
+        if (retrySnapshot.current.scope !== teamSaveScope) return;
+        if (reviewingConflict) {
+          setSavedSongs(currentWorkspace.songs); setSavedSetlists(currentWorkspace.setlists); setSavedProjects(currentWorkspace.projects);
+          reviewedSave.current = compactTeamDraft({ ...draft, workspace: restored.workspace, baseline: currentWorkspace });
+          conflictScope.current = null;
+        }
         const now = Date.now();
         const renew = <T extends { id: string; updatedAt: number }>(items: T[], saved: T[]) => items.map((item) =>
           saved.some((other) => other.id === item.id && JSON.stringify(other) === JSON.stringify(item)) ? item : { ...item, updatedAt: now });
         if (teamSaveScope) teamDraftsAwaitingReview.current.add(teamSaveScope);
-        const liveAssignments = new Map(setlists.map(item => [item.id, item.assignedToCurrentUser]));
+        const liveAssignments = new Map(currentWorkspace.setlists.map(item => [item.id, item.assignedToCurrentUser]));
         setSongs(renew(restored.workspace.songs, savedSongs));
         setSetlists(renew(restored.workspace.setlists.map(item => ({
           ...item, assignedToCurrentUser: liveAssignments.get(item.id) === true
         })), savedSetlists));
         setProjects(renew(restored.workspace.projects, savedProjects));
         teamDraft.restored();
-      })()} />
+      })().catch(error => toast.error(workspaceSaveError(error, language)))} />
 
       <AnimatePresence initial={false} custom={uiMotion}>
         {isSwitchingLibrary && (

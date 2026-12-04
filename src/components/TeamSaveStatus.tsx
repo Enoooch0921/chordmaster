@@ -1,6 +1,9 @@
-import { Cloud, HardDrive, LoaderCircle } from 'lucide-react';
+import { useEffect, useId, useState } from 'react';
+import { ChevronDown, Cloud, HardDrive, LoaderCircle } from 'lucide-react';
 import type { TeamDraftStatus } from '../hooks/useTeamWorkspaceDraft';
+import { formatTeamSaveDiagnostic, readTeamSaveDiagnostics, subscribeTeamSaveDiagnostics } from '../lib/teamSaveDiagnostics';
 import type { AppLanguage } from '../types';
+import { AnimatedDisclosure } from './ui/InteractionMotion';
 
 type Label = { zh: string; en: string };
 const draftLabels = {
@@ -18,6 +21,7 @@ const cloudLabels = {
   saved: { zh: '已同步', en: 'Synced' },
   syncing: { zh: '同步中…', en: 'Syncing…' },
   pending: { zh: '待同步', en: 'Pending' },
+  retrying: { zh: '等待自動重試', en: 'Waiting to retry' },
   manual: { zh: '等待手動儲存', en: 'Save changes to sync' },
   failed: { zh: '同步失敗', en: 'Sync failed' },
   offline: { zh: '離線，待同步', en: 'Offline, pending' },
@@ -34,8 +38,45 @@ export function teamSaveLabels(language: AppLanguage, draft: keyof typeof draftL
   };
 }
 
-export function TeamSaveStatus({ labels, draftStatus, cloudStatus, error, action }: {
+type DiagnosticScope = { userId: string; libraryId: string };
+const recentTime = (locale: string) => new Intl.DateTimeFormat(locale, { dateStyle: 'short', timeStyle: 'medium' });
+const historyTime = { zh: recentTime('zh-TW'), en: recentTime('en') };
+
+function TeamSaveHistory({ userId, libraryId, language }: DiagnosticScope & { language: AppLanguage }) {
+  const [records, setRecords] = useState(() => readTeamSaveDiagnostics(userId, libraryId));
+  const [open, setOpen] = useState(false);
+  const panelId = useId();
+  useEffect(() => {
+    const refresh = () => setRecords(readTeamSaveDiagnostics(userId, libraryId));
+    const unsubscribe = subscribeTeamSaveDiagnostics(userId, libraryId, refresh);
+    refresh();
+    return unsubscribe;
+  }, [userId, libraryId]);
+
+  if (records.length === 0) return null;
+  return <div className="min-w-0">
+    <button type="button" aria-expanded={open} aria-controls={panelId} onClick={() => setOpen(value => !value)}
+      className="ui-press flex min-h-10 items-center gap-1 rounded px-1 font-semibold text-gray-600 hover:text-gray-900 focus-visible:outline-2 focus-visible:outline-indigo-600 dark:text-[color:var(--color-text-muted)] dark:hover:text-[color:var(--color-text)]">
+      {language === 'zh' ? '本機同步紀錄' : 'Sync history on this device'}
+      <ChevronDown aria-hidden="true" size={14} className={open ? 'rotate-180' : ''} />
+    </button>
+    <AnimatedDisclosure open={open} id={panelId}>
+      <ol className="max-h-40 space-y-2 overflow-y-auto overscroll-contain pb-1" aria-label={language === 'zh' ? '同步失敗紀錄' : 'Failed sync attempts'}>
+        {records.map((record, index) => <li key={`${record.at}-${record.operation}-${index}`} className="break-words">
+          <time className="block tabular-nums text-gray-600 dark:text-[color:var(--color-text-muted)]" dateTime={new Date(record.at).toISOString()}>
+            {historyTime[language].format(record.at)}
+          </time>
+          {formatTeamSaveDiagnostic(record, language)}
+        </li>)}
+      </ol>
+    </AnimatedDisclosure>
+  </div>;
+}
+
+export function TeamSaveStatus({ labels, draftStatus, cloudStatus, error, action, diagnosticScope, language }: {
   labels: ReturnType<typeof teamSaveLabels>; draftStatus: keyof typeof draftLabels; cloudStatus: TeamCloudStatus; error: string | null;
+  language: AppLanguage;
+  diagnosticScope?: DiagnosticScope;
   action?: { label: string; onClick: () => void };
 }) {
   const progressIcon = <LoaderCircle aria-hidden="true" size={13} className="shrink-0 motion-safe:animate-spin" />;
@@ -57,5 +98,6 @@ export function TeamSaveStatus({ labels, draftStatus, cloudStatus, error, action
       {error && <p className={`mt-1 break-words ${failure}`}>{error}</p>}
     </div>
     {action && <button type="button" className="ui-press min-h-10 rounded px-1 font-semibold text-indigo-700 underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-indigo-600 dark:text-indigo-300" onClick={action.onClick}>{action.label}</button>}
+    {diagnosticScope && <TeamSaveHistory key={JSON.stringify([diagnosticScope.userId, diagnosticScope.libraryId])} {...diagnosticScope} language={language} />}
   </div>;
 }

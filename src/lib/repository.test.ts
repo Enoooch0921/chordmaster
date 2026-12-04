@@ -533,38 +533,8 @@ describe('cloud repository shared setlist updates', () => {
     expect(existing.update).not.toHaveBeenCalled();
   });
 
-  it.each(['same', 'newer', 'busy-again', 'disconnected'] as const)(
-    'retries a team save rejected before reaching the database only when safe (%s)', async scenario => {
-      const previous = { ...makeSetlist(['entry']), aiRevision: 0 };
-      const next = { ...previous, name: 'Updated' };
-      const unavailable = { code: 'PGRST003', message: 'Timed out acquiring database connection' };
-      const read = vi.fn().mockResolvedValue({
-        data: { id: previous.id, library_id: 'team-1', created_by: 'other', ai_revision: 0,
-          updated_at: new Date(previous.updatedAt + (scenario === 'newer' ? 1 : 0)).toISOString() }, error: null
-      });
-      mocks.from.mockReturnValue(makeBuilder({ maybeSingle: read }));
-      mocks.rpc.mockResolvedValueOnce({ data: null, error: unavailable })
-        .mockResolvedValue(scenario === 'busy-again' ? { data: null, error: unavailable } : { data: true, error: null });
-      const repository = createRepository();
-      repository.setActiveLibrary('team-1');
-      const checkConnection = vi.fn().mockImplementationOnce(() => {}).mockImplementation(() => {
-        if (scenario === 'disconnected') throw new Error('Manual review required');
-      });
-      const save = repository.saveSetlist(next, previous, { teamRole: 'admin', beforeWrite: checkConnection });
-      if (scenario === 'same') {
-        await save;
-        expect(mocks.rpc.mock.calls[0]).toEqual(mocks.rpc.mock.calls[1]);
-        expect(checkConnection).toHaveBeenCalledTimes(3);
-      } else if (scenario === 'newer') await expect(save).rejects.toMatchObject({ code: '40001' });
-      else if (scenario === 'busy-again') await expect(save).rejects.toBe(unavailable);
-      else await expect(save).rejects.toThrow('Manual review required');
-      expect(mocks.rpc).toHaveBeenCalledTimes(scenario === 'same' || scenario === 'busy-again' ? 2 : 1);
-      expect(read).toHaveBeenCalledTimes(scenario === 'disconnected' ? 0 : 1);
-    }
-  );
-
-  it.each([{ code: '42501' }, { code: '', message: 'TypeError: Failed to fetch' }])(
-    'does not retry a semantic rejection or ambiguous write (%j)', async error => {
+  it.each([{ code: '42501' }, { code: 'PGRST003' }, { code: '', message: 'TypeError: Failed to fetch' }])(
+    'returns save errors to the draft retry queue without a second unguarded write (%j)', async error => {
       const previous = { ...makeSetlist(['entry']), aiRevision: 0 };
       mocks.rpc.mockResolvedValue({ data: null, error });
       const repository = createRepository();
@@ -576,6 +546,25 @@ describe('cloud repository shared setlist updates', () => {
       expect(mocks.rpc).toHaveBeenCalledOnce();
     }
   );
+
+  it('uses the version captured before reconciliation and never falls back to an unguarded retry', async () => {
+    const version = '1'.repeat(32);
+    const repository = createRepository();
+    repository.setActiveLibrary('team-1');
+    const previous = makeSetlist(['entry']);
+    mocks.rpc.mockResolvedValueOnce({ data: [{ id: previous.id, version }], error: null });
+    const versions = await repository.getSetlistRetryVersions('team-1', [previous.id]);
+    const options = { teamRole: 'admin' as const, retryVersion: versions[previous.id], beforeWrite: vi.fn() };
+    mocks.rpc.mockResolvedValueOnce({ data: true, error: null });
+    await repository.saveSetlist({ ...previous, name: 'Changed' }, previous, options);
+    expect(mocks.rpc).toHaveBeenCalledWith('retry_setlist_save_checked', expect.objectContaining({
+      p_library_id: 'team-1', p_expected_version: version, p_team_role: 'admin', p_changes: []
+    }));
+    mocks.rpc.mockResolvedValueOnce({ data: null, error: { code: 'PGRST202' }, status: 404 });
+    await expect(repository.saveSetlist(previous, previous, options)).rejects.toMatchObject({ code: 'PGRST202' });
+    expect(mocks.from).not.toHaveBeenCalled();
+    expect(mocks.rpc).toHaveBeenCalledTimes(3);
+  });
 
   it('keeps the stale arrangement and its children off the wire when revision validation fails', async () => {
     const queries = makeBuilder();

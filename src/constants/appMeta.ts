@@ -95,6 +95,15 @@ const localizedMeta: Record<AppLanguage, {
       {
         version: APP_VERSION,
         date: '2026-12-04',
+        title: 'Automatic retries for team drafts',
+        bullets: [
+          'After a temporary save failure, ChordMaster keeps your team draft on this device and checks the cloud copy before retrying. Conflicting edits stay available for review.',
+          'Open Sync history on this device to see when a save failed, the reason, and any error code returned by the server.'
+        ]
+      },
+      {
+        version: '26.12.1',
+        date: '2026-12-04',
         title: 'Team setlist saves',
         bullets: [
           'Edits to an existing setlist are sent directly for saving. If the server is busy and the write has not started, ChordMaster rechecks the setlist before one retry.',
@@ -1705,6 +1714,15 @@ const localizedMeta: Record<AppLanguage, {
     changelogEntries: [
       {
         version: APP_VERSION,
+        date: '2026-12-04',
+        title: '團隊歌單草稿自動重試',
+        bullets: [
+          '暫時存不上去時，會保留本機草稿並自動重試。若雲端歌單也有修改，會留下草稿供比對。',
+          '打開「本機同步紀錄」可查看失敗時間、原因，以及伺服器回傳的錯誤碼。'
+        ]
+      },
+      {
+        version: '26.12.1',
         date: '2026-12-04',
         title: '團隊歌單儲存狀態',
         bullets: [

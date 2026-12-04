@@ -3,6 +3,7 @@ import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useTeamWorkspaceDraft } from './useTeamWorkspaceDraft';
 import { readTeamDraft, writeTeamDraft } from '../lib/teamDrafts';
+import { readTeamSaveDiagnostics } from '../lib/teamSaveDiagnostics';
 
 const base = { songs: [], setlists: [], projects: [] };
 const edited = { ...base, projects: [{ id: 'p', name: 'Draft', createdAt: 1, updatedAt: 2 }] };
@@ -56,6 +57,29 @@ describe('team draft lifecycle', () => {
     await waitFor(() => expect(hook.result.current.error).toBeNull());
     expect((await readTeamDraft('u', 't'))?.workspace).toEqual(edited);
     expect(hook.result.current.pending).toBeNull();
+  });
+
+  it('records each device backup failure episode once and distinguishes it from a cloud failure', async () => {
+    const fail = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => { throw new DOMException('private value', 'QuotaExceededError'); });
+    const hook = renderHook((props) => useTeamWorkspaceDraft(props), { initialProps: { ...options, dirty: true, workspace: edited } });
+    await waitFor(() => expect(hook.result.current.status).toBe('failed'));
+    const first = readTeamSaveDiagnostics('u', 't');
+    expect(first).toHaveLength(1);
+    expect(first[0]).toMatchObject({ operation: 'backup-draft', reason: 'device-full' });
+    const next = { ...edited, projects: [{ ...edited.projects[0], name: 'Changed' }] };
+    hook.rerender({ ...options, dirty: true, workspace: next });
+    await waitFor(() => expect(hook.result.current.status).toBe('failed'));
+    expect(readTeamSaveDiagnostics('u', 't')).toEqual(first);
+    fail.mockRestore();
+    act(() => window.dispatchEvent(new Event('online')));
+    await waitFor(() => expect(hook.result.current.status).toBe('saved'));
+    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => { throw new DOMException('private value', 'SecurityError'); });
+    hook.rerender({ ...options, dirty: true, workspace: edited });
+    await waitFor(() => expect(hook.result.current.status).toBe('failed'));
+    const records = readTeamSaveDiagnostics('u', 't');
+    expect(records).toHaveLength(2);
+    expect(records[0]).toMatchObject({ operation: 'backup-draft', reason: 'device-unavailable' });
+    expect(JSON.stringify(records)).not.toContain('private value');
   });
 
   it('automatically retries a failed write without a reconnect or another edit', async () => {

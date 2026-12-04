@@ -33,6 +33,23 @@ describe('team drafts', () => {
     expect(await readTeamDraft('a', 'team-1')).toBeNull();
   });
 
+  it('retains the source of a first private score edit after reopening a compact draft', async () => {
+    const base: WorkspaceData = {
+      songs: [{ id: 'source', title: 'Song', originalKey: 'A', currentKey: 'A', timeSignature: '4/4',
+        sections: [], tempo: 120, updatedAt: 1 }],
+      setlists: [{ id: 'sunday', name: 'Sunday', displayMode: 'chord-fixed-key', updatedAt: 1, createdAt: 1,
+        songs: [{ id: 'entry', setlistId: 'sunday', songId: 'source', order: 0, sectionOrder: [] }] }],
+      projects: [],
+    };
+    const edited = structuredClone(base);
+    edited.setlists[0].songs[0].songData = { ...edited.songs[0], tempo: 125 };
+    await writeTeamDraft('member', 'team', edited, base);
+    const draft = await readTeamDraft('member', 'team');
+    expect(draft?.retrySources?.entry).toEqual(base.songs[0]);
+    expect(draft?.workspace.setlists[0].songs[0].songData?.tempo).toBe(125);
+    expect(draft?.workspace.songs).toEqual([]);
+  });
+
   it('preserves remote-only items and reports conflicting edits', async () => {
     const draft = await writeTeamDraft('a', 't', workspace('local'), workspace('base'));
     const remote = workspace('cloud');

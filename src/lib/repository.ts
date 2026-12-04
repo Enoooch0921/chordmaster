@@ -54,6 +54,7 @@ import {
   resolveShareLink as resolveEdgeShareLink
 } from './sharing';
 import { isTemporaryWorkspaceFailure } from './sync';
+import { withWorkspaceResponseStatus } from './workspaceSaveError';
 import { checkSupabaseConnection, supabase } from './supabase';
 import { parseConditionalSnapshot, type ConditionalSnapshot } from './conditionalSnapshot';
 import type { JoinedWorkspace } from './joinedWorkspaceRefresh';
@@ -312,6 +313,8 @@ const upsertProfile = async (userId: string, email: string, name: string, pictur
 
 export interface SetlistSaveOptions {
   beforeWrite?: () => void;
+  /** Database fingerprint taken before reading the workspace for a retry. */
+  retryVersion?: string;
   // Captured at the caller's permission preflight, not re-read mid-save.
   teamRole?: LibraryRole;
   // Origin of a live reference's first private edit. The server validates it
@@ -330,6 +333,7 @@ export interface WorkspaceRepository {
   loadLibraryCollections(libraryId: string, knownSongs: StoredSong[], signal?: AbortSignal): Promise<Pick<WorkspaceSnapshot, 'songs' | 'setlists' | 'projects' | 'lastSavedAt'>>;
   loadLibrarySongs(libraryId: string): Promise<StoredSong[]>;
   loadLibrarySongVersions(libraryId: string, signal?: AbortSignal): Promise<{ id: string; updatedAt: number }[]>;
+  getSetlistRetryVersions(libraryId: string, ids: string[]): Promise<Record<string, string>>;
   loadPersonalWorkspace(): Promise<WorkspaceSnapshot>;
   loadJoinedWorkspace(): Promise<Pick<WorkspaceSnapshot, 'joinedSetlists' | 'joinedProjects'>>;
   loadJoinedWorkspaceUpdate?(knownVersion: string | null): Promise<ConditionalSnapshot<JoinedWorkspace>>;
@@ -431,14 +435,14 @@ const getWritableLibraryRow = async (table: WritableLibraryTable, id: string, li
     throw new Error('Supabase is not configured.');
   }
 
-  const { data, error } = await supabase
+  const { data, error, status } = await supabase
     .from(table)
     .select(table === 'setlists' ? '*' : 'id, library_id, created_by')
     .eq('id', id)
     .maybeSingle<LibraryRowIdentity>();
 
   if (error) {
-    throw error;
+    throw withWorkspaceResponseStatus(error, status);
   }
 
   if (data && data.library_id !== libraryId) {
@@ -459,14 +463,14 @@ const persistLibraryRow = async (
   // UPDATE existing items without proposing a new item in someone else's name.
   if (existingRow) {
     const { id, library_id, created_by: _creator, ...changes } = payload;
-    const { data, error } = await supabase.from(table)
+    const { data, error, status } = await supabase.from(table)
       .update(changes).eq('id', id).eq('library_id', library_id)
       .select('id').maybeSingle<{ id: string }>();
-    if (error) throw error;
+    if (error) throw withWorkspaceResponseStatus(error, status);
     if (!data) throw new Error('The item could not be saved. Its permissions may have changed, or it may have been removed.');
   } else {
-    const { error } = await supabase.from(table).insert(payload);
-    if (error) throw error;
+    const { error, status } = await supabase.from(table).insert(payload);
+    if (error) throw withWorkspaceResponseStatus(error, status);
   }
 };
 
@@ -899,6 +903,7 @@ export const createLocalRepository = (): WorkspaceRepository => ({
   async loadLibrarySongVersions() {
     return (await loadPersistentWorkspaceSnapshot()).songs.map(({ id, updatedAt }) => ({ id, updatedAt: updatedAt ?? 0 }));
   },
+  async getSetlistRetryVersions() { return {}; },
   async loadPersonalWorkspace() {
     return loadPersistentWorkspaceSnapshot();
   },
@@ -1507,10 +1512,10 @@ const prepareEntryTrashExpected = async (libraryId: string, id: string, expected
   // Loading a legacy score fills defaults such as doubleBar:false. Verify that
   // the displayed score still matches, then let the RPC guard the exact raw JSON.
   // A change after this read is still rejected atomically by the server.
-  const { data: row, error } = await supabase.from('setlist_songs')
+  const { data: row, error, status } = await supabase.from('setlist_songs')
     .select('song_id, setlist_id, override_json, setlists!inner(library_id)')
     .eq('id', id).eq('setlists.library_id', libraryId).maybeSingle();
-  if (error) throw error;
+  if (error) throw withWorkspaceResponseStatus(error, status);
   const score = row?.override_json?.songData;
   if (!row || (expected.songId !== undefined && row.song_id !== expected.songId)
     || (expected.setlistId !== undefined && row.setlist_id !== expected.setlistId)
@@ -1524,9 +1529,9 @@ const readSetlistEntryIds = async (setlistId: string): Promise<string[]> => {
   if (!supabase) {
     throw new Error('Supabase is not configured.');
   }
-  const { data, error } = await supabase.from('setlist_songs')
+  const { data, error, status } = await supabase.from('setlist_songs')
     .select('id').eq('setlist_id', setlistId).returns<Array<{ id: string }>>();
-  if (error) throw error;
+  if (error) throw withWorkspaceResponseStatus(error, status);
   return (data ?? []).map(entry => entry.id);
 };
 
@@ -1565,8 +1570,8 @@ const persistSetlistSongs = async (setlist: Setlist, previousSetlist?: Setlist, 
   const { rows, changedRows } = setlistEntryChanges(setlist, previousSetlist, options);
   if (changedRows.length > 0) {
     options?.beforeWrite?.();
-    const { error } = await supabase.from('setlist_songs').upsert(changedRows, { onConflict: 'id' });
-    if (error) throw error;
+    const { error, status } = await supabase.from('setlist_songs').upsert(changedRows, { onConflict: 'id' });
+    if (error) throw withWorkspaceResponseStatus(error, status);
   }
 
   const retainedIds = new Set(rows.map((row) => row.id));
@@ -1574,23 +1579,23 @@ const persistSetlistSongs = async (setlist: Setlist, previousSetlist?: Setlist, 
   if (removedIds.length > 0) {
     if (options?.teamRole) {
       options.beforeWrite?.();
-      const { error } = await supabase.rpc('delete_setlist_entries_checked', {
+      const { error, status } = await supabase.rpc('delete_setlist_entries_checked', {
         p_setlist_id: setlist.id, p_entry_ids: removedIds, p_expected_role: options.teamRole
       });
       if (!error) return;
-      if (error.code !== 'PGRST202' && error.code !== '42883') throw error;
+      if (error.code !== 'PGRST202' && error.code !== '42883') throw withWorkspaceResponseStatus(error, status);
       // An older NAS has only the original trigger preflight. Preserve that
       // behavior until its migration is deployed, including removal-only saves.
       if (rows.length) {
         options.beforeWrite?.();
-        const { error: guardError } = await supabase.from('setlist_songs').upsert(rows, { onConflict: 'id' });
-        if (guardError) throw guardError;
+        const { error: guardError, status: guardStatus } = await supabase.from('setlist_songs').upsert(rows, { onConflict: 'id' });
+        if (guardError) throw withWorkspaceResponseStatus(guardError, guardStatus);
       }
     }
     options?.beforeWrite?.();
-    const { error } = await supabase.from('setlist_songs')
+    const { error, status } = await supabase.from('setlist_songs')
       .delete().eq('setlist_id', setlist.id).in('id', removedIds);
-    if (error) throw error;
+    if (error) throw withWorkspaceResponseStatus(error, status);
   }
 };
 
@@ -1703,7 +1708,11 @@ export const createCloudRepository = (params: {
     // The RPC locks the parent and checks its library, role and revision.
     const guardedBaseline = previousSetlist?.id === setlist.id && previousSetlist.aiRevision !== undefined
       ? previousSetlist : undefined;
-    const existingSetlist = guardedBaseline ? null : await getWritableLibraryRow('setlists', setlist.id, libraryId);
+    const retrying = options?.retryVersion !== undefined;
+    if (retrying && (previousSetlist?.id !== setlist.id || !options.teamRole || !options.retryVersion)) {
+      throw Object.assign(new Error('Missing setlist retry baseline.'), { code: '40001' });
+    }
+    const existingSetlist = guardedBaseline || retrying ? null : await getWritableLibraryRow('setlists', setlist.id, libraryId);
     const updatedAtIso = new Date(setlist.updatedAt || Date.now()).toISOString();
     const payload = {
       id: setlist.id,
@@ -1737,27 +1746,16 @@ export const createCloudRepository = (params: {
         p_team_role: options?.teamRole ?? null
       };
       options?.beforeWrite?.();
-      let result = await supabase.rpc('save_setlist_checked', args);
-      // PostgREST pool acquisition timed out before a transaction started.
-      // Retry once only after rechecking this team, connection, and setlist.
-      if (result.error?.code === 'PGRST003' && guardedBaseline && options?.teamRole && options.beforeWrite) {
-        await new Promise(resolve => setTimeout(resolve, TRANSIENT_FETCH_RETRY_DELAYS_MS[0]));
-        options.beforeWrite();
-        const current = await getWritableLibraryRow('setlists', setlist.id, libraryId);
-        if (!current?.updated_at || Date.parse(current.updated_at) !== guardedBaseline.updatedAt
-          || (current.ai_revision ?? 0) !== guardedBaseline.aiRevision) {
-          throw Object.assign(new Error('The cloud setlist changed. Review it before saving.'), { code: '40001' });
-        }
-        options.beforeWrite();
-        result = await supabase.rpc('save_setlist_checked', args);
-      }
+      const result = retrying
+        ? await supabase.rpc('retry_setlist_save_checked', { ...args, p_expected_version: options.retryVersion })
+        : await supabase.rpc('save_setlist_checked', args);
       const { data, error } = result;
       if (!error) {
         if (data === true) return;
         throw new Error('The setlist save was not confirmed.');
       }
-      if (existingSetlist?.ai_revision !== undefined || setlist.aiRevision !== undefined || previousSetlist?.aiRevision !== undefined
-        || (error.code !== 'PGRST202' && error.code !== '42883')) throw error;
+      if (retrying || existingSetlist?.ai_revision !== undefined || setlist.aiRevision !== undefined || previousSetlist?.aiRevision !== undefined
+        || (error.code !== 'PGRST202' && error.code !== '42883')) throw withWorkspaceResponseStatus(error, result.status);
     }
 
     options?.beforeWrite?.();
@@ -1903,6 +1901,17 @@ export const createCloudRepository = (params: {
       return getLibrarySongs(libraryId);
     },
 
+    async getSetlistRetryVersions(libraryId, ids) {
+      if (!supabase) throw new Error('Supabase is not configured.');
+      if (!ids.length) return {};
+      const result = await supabase.rpc('get_setlist_retry_versions', { p_library_id: libraryId, p_ids: ids });
+      if (result.error) throw withWorkspaceResponseStatus(result.error, result.status);
+      const rows = result.data as { id: string; version: string }[] | null;
+      if (!Array.isArray(rows) || rows.some(row => !row || typeof row.id !== 'string' || !/^[0-9a-f]{32}$/.test(row.version))) {
+        throw new Error('The cloud setlist version could not be verified.');
+      }
+      return Object.fromEntries(rows.map(row => [row.id, row.version]));
+    },
     async loadLibrarySongVersions(libraryId, signal) {
       if (!supabase) throw new Error('Supabase is not configured.');
       const query = supabase.from('songs').select('id, updated_at').eq('library_id', libraryId).limit(1000);
@@ -2304,8 +2313,8 @@ export const createCloudRepository = (params: {
         const deleting = entry.inverseTrash ? direction === 'undo' : direction === 'redo';
         if (!deleting) {
           if (deletionResources.some(resource => !resource.trashId)) throw new Error('Deletion backup is unavailable.');
-          const { error } = await supabase.rpc('restore_workspace_resources', { p_trash_ids: deletionResources.map(resource => resource.trashId) });
-          if (error) throw error;
+          const { error, status } = await supabase.rpc('restore_workspace_resources', { p_trash_ids: deletionResources.map(resource => resource.trashId) });
+          if (error) throw withWorkspaceResponseStatus(error, status);
           return entry;
         }
         const side = entry.inverseTrash ? 'after' : 'before';
@@ -2318,8 +2327,8 @@ export const createCloudRepository = (params: {
           return {...resource,expected:resource.type==='project'&&expected?{...expected,setlistIds:entry.changes.filter(change=>change.resource==='setlist'&&(change[side] as Setlist|null)?.projectId===resource.id).map(change=>change.id)}:guarded};
         }));
         if (resources.some(resource => !resource.expected)) throw new Error('Deletion backup is unavailable.');
-        const { data, error } = await supabase.rpc('trash_workspace_resources', { p_library_id: libraryId, p_resources: resources });
-        if (error) throw error;
+        const { data, error, status } = await supabase.rpc('trash_workspace_resources', { p_library_id: libraryId, p_resources: resources });
+        if (error) throw withWorkspaceResponseStatus(error, status);
         if (!Array.isArray(data) || data.length !== resources.length) throw new Error('Reversible deletion was not confirmed.');
         return { ...entry, trashResources: data as HistoryTrashResource[] };
       }
@@ -2365,8 +2374,8 @@ export const createCloudRepository = (params: {
         }
       }
       if (patches.length) {
-        const { error } = await supabase.rpc('patch_workspace_history', { p_library_id: libraryId, p_patches: patches });
-        if (error) throw error;
+        const { error, status } = await supabase.rpc('patch_workspace_history', { p_library_id: libraryId, p_patches: patches });
+        if (error) throw withWorkspaceResponseStatus(error, status);
       }
       return entry;
     },
@@ -2390,7 +2399,7 @@ export const createCloudRepository = (params: {
 
       const libraryId = await ensureLibraryId();
       beforeWrite?.();
-      const { data, error } = await supabase
+      const { data, error, status } = await supabase
         .from('projects')
         .delete()
         .eq('id', id)
@@ -2399,7 +2408,7 @@ export const createCloudRepository = (params: {
         .maybeSingle();
 
       if (error) {
-        throw error;
+        throw withWorkspaceResponseStatus(error, status);
       }
       if (!data?.id) {
         throw new Error('Project deletion was not authorized, or the project no longer exists.');
@@ -2413,14 +2422,14 @@ export const createCloudRepository = (params: {
 
       const libraryId = await ensureLibraryId();
       beforeWrite?.();
-      const { error } = await supabase
+      const { error, status } = await supabase
         .from('songs')
         .delete()
         .eq('id', id)
         .eq('library_id', libraryId);
 
       if (error) {
-        throw error;
+        throw withWorkspaceResponseStatus(error, status);
       }
     },
 
@@ -2436,17 +2445,17 @@ export const createCloudRepository = (params: {
         if (checked.data === true) return;
         throw new Error('The setlist deletion was not confirmed.');
       }
-      if (revision !== undefined || (checked.error.code !== 'PGRST202' && checked.error.code !== '42883')) throw checked.error;
+      if (revision !== undefined || (checked.error.code !== 'PGRST202' && checked.error.code !== '42883')) throw withWorkspaceResponseStatus(checked.error, checked.status);
 
       beforeWrite?.();
-      const { error } = await supabase
+      const { error, status } = await supabase
         .from('setlists')
         .delete()
         .eq('id', id)
         .eq('library_id', libraryId);
 
       if (error) {
-        throw error;
+        throw withWorkspaceResponseStatus(error, status);
       }
     },
 

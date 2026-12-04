@@ -46,6 +46,15 @@ $$;
 -- A team admin editing a project's live song reference creates the first
 -- independent score on a BPM change. Only the program copy should change.
 savepoint admin_bpm;
+create function pg_temp.retry_bpm(witness_key text) returns boolean language sql as $$
+  select public.retry_setlist_save_checked('guard','program',0,
+    (select v from witness where key='program-header'),
+    jsonb_build_array(jsonb_build_object('id','reference','song_id','s','order_index',0,
+      'override_json',jsonb_build_object('expectedTeamRole','admin','overrideKey','A',
+        'sectionOrder',jsonb_build_array('v'),'sourceEditBase',source.v,'songData',source.v||'{"tempo":121}'::jsonb))),
+    '{}','admin',(select v#>>'{}' from witness where key=witness_key))
+  from witness source where source.key='source'
+$$;
 insert into auth.users (id,email) values ('83000000-0000-4000-8000-000000000004','admin@guard.invalid');
 insert into public.library_members (library_id,user_id,role) values ('guard','83000000-0000-4000-8000-000000000004','admin');
 set local role authenticated;
@@ -55,12 +64,41 @@ insert into public.setlists (id,library_id,name,display_mode,project_id,created_
 values ('program','guard','Sunday','chord-movable-key','weekly',auth.uid(),auth.uid());
 insert into public.setlist_songs (id,setlist_id,song_id,order_index,override_json)
 values ('reference','program','s',0,'{"overrideKey":"A","sectionOrder":["v"]}');
-select pg_temp.ok(public.save_setlist_checked('guard','program',0,
-  to_jsonb(program),jsonb_build_array(jsonb_build_object('id','reference','song_id','s','order_index',0,
-    'override_json',jsonb_build_object('expectedTeamRole','admin','overrideKey','A','sectionOrder',jsonb_build_array('v'),
-      'sourceEditBase',source.v,'songData',source.v||'{"tempo":121}'::jsonb))), '{}','admin'),
-  'admin can save first tempo edit on their project setlist')
-from public.setlists program, witness source where program.id='program' and source.key='source';
+insert into witness select 'program-header',to_jsonb(s) from public.setlists s where id='program';
+insert into witness select 'read-version',to_jsonb(version) from public.get_setlist_retry_versions('guard',array['program'])
+  where id='program';
+select pg_temp.ok((select length(v#>>'{}')>0 from witness where key='read-version'),'captured program retry version');
+
+-- Simulate an intervening writer changing only an entry: no header edit or AI revision bump.
+savepoint before_other_writer;
+select pg_temp.login('83000000-0000-4000-8000-000000000001','owner-web');
+savepoint second_writer;
+update public.setlist_songs set override_json=jsonb_set(override_json,'{overrideKey}','"D"') where id='reference';
+release savepoint second_writer;
+select pg_temp.login('83000000-0000-4000-8000-000000000004','admin-web');
+select pg_temp.ok((select ai_revision=0 from public.setlists where id='program'),'AI revision unchanged after human edit');
+select pg_temp.fails($q$select pg_temp.retry_bpm('read-version')$q$,'40001');
+select pg_temp.ok((select override_json->>'overrideKey'='D' and not override_json?'songData'
+  from public.setlist_songs where id='reference'),'retry preserves the other editor’s Key and live source');
+rollback to savepoint before_other_writer;
+
+savepoint source_edit;
+select pg_temp.login('83000000-0000-4000-8000-000000000001','owner-web');
+update public.songs set content_json=jsonb_set(content_json,'{title}','"Edited library song"') where id='s';
+select pg_temp.login('83000000-0000-4000-8000-000000000004','admin-web');
+select pg_temp.ok((select version=(select v#>>'{}' from witness where key='read-version')
+  from public.get_setlist_retry_versions('guard',array['program'])),'source-only edit keeps the program version');
+select pg_temp.fails($q$select pg_temp.retry_bpm('read-version')$q$,'40001');
+select pg_temp.ok((select not override_json?'songData' from public.setlist_songs where id='reference'),
+  'conflicting source does not create an arrangement');
+rollback to savepoint source_edit;
+
+select pg_temp.login('83000000-0000-4000-8000-000000000003','guest-web');
+select pg_temp.ok(not exists(select 1 from public.get_setlist_retry_versions('guard',array['program'])),
+  'an unrelated manager cannot read the program version');
+select pg_temp.fails($q$select pg_temp.retry_bpm('read-version')$q$,'42501');
+select pg_temp.login('83000000-0000-4000-8000-000000000004','admin-web');
+select pg_temp.ok(pg_temp.retry_bpm('read-version'),'fresh admin retry saves first tempo edit on their project setlist');
 select pg_temp.ok((select override_json#>>'{songData,tempo}'='121' and override_json->>'overrideKey'='A'
   and source_baseline->'sourceContent'=(select v from witness where key='source')
   from public.setlist_songs where id='reference'),'saved tempo and Key preserve the source baseline');

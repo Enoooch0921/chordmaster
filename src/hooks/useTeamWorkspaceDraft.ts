@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { readTeamDraft, removeTeamDraft, writeTeamDraft, type TeamDraft } from '../lib/teamDrafts';
 import type { WorkspaceData } from '../lib/workspaceMerge';
+import { recordTeamSaveDiagnostic } from '../lib/teamSaveDiagnostics';
 
 type Options = {
   userId?: string; libraryId: string | null; enabled: boolean; loading: boolean;
@@ -27,6 +28,7 @@ export function useTeamWorkspaceDraft(options: Options) {
   const [loadAttempt, setLoadAttempt] = useState(0);
   const generation = useRef(0);
   const writeVersion = useRef(0);
+  const lastBackupFailureScope = useRef<string | null>(null);
   const writableScope = useRef<string | null>(null);
   const latest = useRef(options);
   latest.current = options;
@@ -37,6 +39,7 @@ export function useTeamWorkspaceDraft(options: Options) {
   useEffect(() => {
     const token = ++generation.current;
     writableScope.current = null;
+    lastBackupFailureScope.current = null;
     setReceipt(null);
     setState({ scope, ready: false, pending: null, error: null });
     if (!scope || loading) return;
@@ -61,10 +64,15 @@ export function useTeamWorkspaceDraft(options: Options) {
     const operation = writeTeamDraft(snapshot.userId!, snapshot.libraryId!, contents, snapshot.baseline);
     void operation.then(() => {
       if (!currentWrite()) return;
+      lastBackupFailureScope.current = null;
       setReceipt({ scope: target, workspace: snapshot.workspace, status: 'saved' });
       setState((current) => current.error ? { ...current, error: null } : current);
-    }, () => {
+    }, (error) => {
       if (!currentWrite()) return;
+      if (lastBackupFailureScope.current !== target) {
+        lastBackupFailureScope.current = target;
+        recordTeamSaveDiagnostic(snapshot.userId!, snapshot.libraryId!, error, 'backup-draft');
+      }
       setReceipt({ scope: target, workspace: snapshot.workspace, status: 'failed' });
       setState((current) => ({ ...current, error: '暫時無法備份至此裝置，系統會自動重試；連線時仍可儲存至雲端。' }));
     });
@@ -82,6 +90,7 @@ export function useTeamWorkspaceDraft(options: Options) {
     if (!ready || pending || writableScope.current !== scope) return;
     if (!dirty) {
       // A clean workspace has no edits that still need a recovery copy.
+      lastBackupFailureScope.current = null;
       setReceipt(null);
       setState((current) => current.error ? { ...current, error: null } : current);
       return;
@@ -161,6 +170,16 @@ export function useTeamWorkspaceDraft(options: Options) {
         if (generation.current !== token || scopeOf(latest.current) !== scope) return;
         setState((current) => ({ ...current, error: '暫時無法移除本機草稿，請稍後重試。' }));
       }
+    },
+    review: async () => {
+      if (!userId || !libraryId) return;
+      const token = generation.current;
+      try {
+        const draft = await readTeamDraft(userId, libraryId);
+        if (!draft || generation.current !== token || scopeOf(latest.current) !== scope) return;
+        writableScope.current = null;
+        setState({ scope, ready: true, pending: draft, error: null });
+      } catch { /* The current in-memory edit remains available. */ }
     },
     restored: () => {
       writableScope.current = scope;

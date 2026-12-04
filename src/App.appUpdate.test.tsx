@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
@@ -7,6 +7,7 @@ import { ToastProvider } from './components/Toast';
 import { saveActiveLibraryPreference } from './lib/activeLibraryPreference';
 import { getNavigationStorageKey, saveNavigationLocation } from './lib/setlistNavigationMemory';
 import { readTeamDraft } from './lib/teamDrafts';
+import { applyWorkspaceHistory, type WorkspaceHistoryEntry } from './lib/workspaceHistory';
 import type { WorkspaceSnapshot } from './types';
 
 const updateMocks = vi.hoisted(() => ({
@@ -18,6 +19,8 @@ const updateMocks = vi.hoisted(() => ({
   loadLibraryWorkspace: vi.fn(),
   saveSong: vi.fn(),
   saveSetlist: vi.fn(),
+  applyHistory: vi.fn(),
+  getRetryVersions: vi.fn(),
 }));
 const originalIndexedDB = window.indexedDB;
 const userId = 'update-user';
@@ -47,6 +50,8 @@ vi.mock('./lib/repository', () => ({ createCloudRepository: () => ({
   loadLibraryWorkspace: updateMocks.loadLibraryWorkspace,
   saveSong: updateMocks.saveSong,
   saveSetlist: updateMocks.saveSetlist,
+  applyWorkspaceHistory: updateMocks.applyHistory,
+  getSetlistRetryVersions: updateMocks.getRetryVersions,
   setActiveLibrary: async () => undefined,
   getNotifications: async () => [],
   getShareContacts: async () => [],
@@ -54,6 +59,10 @@ vi.mock('./lib/repository', () => ({ createCloudRepository: () => ({
   getSetlistShareStatus: async () => ({ activeToken: null, activeCreatedAt: null, participantCount: 0, participants: [] }),
   getSetlistEditorAssignments: async () => ({ members: [], assignments: [] }),
   subscribeToLibraryChanges: () => () => {},
+}) }));
+// JSDOM has no layout boxes for the song-row key picker.
+vi.mock('./components/useAnchoredPortalPanel', () => ({ useAnchoredPortalPanel: () => ({
+  panelStyle: { position: 'fixed', top: 0, left: 0 }, placement: 'bottom', isPositioned: true, transformOrigin: 'top right',
 }) }));
 vi.mock('./hooks/useSongEditingPresence', () => ({ useSongEditingPresence: () => ({ editors: [], failed: false }) }));
 beforeAll(() => {
@@ -69,14 +78,25 @@ beforeEach(() => {
   updateMocks.listLibraries.mockReset();
   updateMocks.loadLibraryWorkspace.mockReset();
   updateMocks.saveSong.mockReset().mockResolvedValue(undefined);
-  updateMocks.saveSetlist.mockReset().mockResolvedValue(undefined);
+  updateMocks.getRetryVersions.mockReset().mockImplementation(async (_libraryId: string, ids: string[]) =>
+    Object.fromEntries(ids.map(id => [id, '0123456789abcdef0123456789abcdef'])));
+  updateMocks.saveSetlist.mockReset().mockImplementation(async (changed: WorkspaceSnapshot['setlists'][number]) => {
+    fixture = { ...fixture, setlists: fixture.setlists.map(list => list.id === changed.id ? structuredClone(changed) : list) };
+  });
+  updateMocks.applyHistory.mockReset().mockImplementation(async (entry: WorkspaceHistoryEntry, direction: 'undo' | 'redo') => {
+    fixture = { ...fixture, ...applyWorkspaceHistory(fixture, entry, direction) };
+    return entry;
+  });
   const song = { id: 'update-song', updatedAt: 1, title: '更新前草稿', originalKey: 'C' as const, currentKey: 'C' as const,
     timeSignature: '4/4', sections: [{ id: 'verse', title: 'Verse', bars: [{ id: 'first', chords: ['C'] }] }] };
   fixture = { songs: [song], setlists: [{ id: 'set', name: '測試歌單', displayMode: 'chord-movable-key', createdAt: 1, updatedAt: 1,
     songs: [{ id: 'entry', setlistId: 'set', songId: song.id, order: 0, sectionOrder: ['verse'], songData: song }] }], projects: [], joinedSetlists: [], joinedProjects: [], lastSavedAt: 1 };
   localStorage.setItem('chordmaster.selected-setlist-id.v1', 'set');
 });
-afterEach(() => {
+afterEach(async () => {
+  cleanup();
+  // Let queued writes finish against this test's database before replacing it.
+  if (window.indexedDB instanceof IDBFactory) await readTeamDraft(userId, teamLibraryId);
   vi.stubGlobal('indexedDB', originalIndexedDB);
   localStorage.clear();
 });
@@ -96,12 +116,12 @@ async function start(mode: string) {
   await editChord();
 }
 
-async function startTeam(mode: 'songs' | 'setlists' = 'songs') {
+async function startTeam(mode: 'songs' | 'setlists' = 'songs', role: 'owner' | 'admin' = 'owner') {
   updateMocks.auth = 'authenticated';
   vi.stubGlobal('indexedDB', new IDBFactory());
   const personal = { id: 'update-personal', name: '個人區', kind: 'personal', role: 'owner', ownerUserId: userId, createdAt: '', updatedAt: '' };
-  updateMocks.listLibraries.mockResolvedValue([personal, { ...personal, id: teamLibraryId, name: '更新測試團隊', kind: 'team' }]);
-  updateMocks.loadLibraryWorkspace.mockResolvedValue({ ...fixture, setlists: mode === 'setlists' ? fixture.setlists : [] });
+  updateMocks.listLibraries.mockResolvedValue([personal, { ...personal, id: teamLibraryId, name: '更新測試團隊', kind: 'team', role, ownerUserId: role === 'owner' ? userId : 'team-owner' }]);
+  updateMocks.loadLibraryWorkspace.mockImplementation(async () => structuredClone({ ...fixture, setlists: mode === 'setlists' ? fixture.setlists : [] }));
   saveActiveLibraryPreference(userId, teamLibraryId);
   localStorage.setItem('chordmaster.workspace-mode.v1', mode);
   if (mode === 'setlists') saveNavigationLocation(getNavigationStorageKey(userId, teamLibraryId), {
@@ -109,9 +129,13 @@ async function startTeam(mode: 'songs' | 'setlists' = 'songs') {
     view: 'detail', setlistId: 'set', songId: 'entry',
   });
   const view = renderApp();
-  if (mode === 'setlists') await screen.findByRole('textbox', { name: '歌單名稱' });
-  else await screen.findByRole('button', { name: '開啟歌曲：更新前草稿' });
-  await waitFor(() => expect(screen.getByRole('button', { name: '顯示工作區選項' })).toHaveAttribute('title', expect.stringContaining('更新測試團隊')));
+  if (mode === 'setlists') {
+    await screen.findByRole('textbox', { name: '歌單名稱' }, { timeout: 5000 });
+    await waitFor(() => expect(teamSaveStatus()).toHaveTextContent('本機草稿無待存修改'), { timeout: 5000 });
+  } else {
+    await screen.findByRole('button', { name: '開啟歌曲：更新前草稿' }, { timeout: 5000 });
+  }
+  await waitFor(() => expect(screen.getByRole('button', { name: '顯示工作區選項' })).toHaveAttribute('title', expect.stringContaining('更新測試團隊')), { timeout: 5000 });
   return view;
 }
 it.each(['songs', 'setlists'])('persists the active %s draft before allowing a reload', async mode => {
@@ -272,3 +296,147 @@ it('shows a committed local team draft and the cloud refusal separately, then cl
   expect(status()).not.toHaveTextContent('42501');
   expect(await readTeamDraft(userId, teamLibraryId)).toBeNull();
 }, 15000);
+
+const teamSaveStatus = () => document.querySelector('[data-team-save-status]') as HTMLElement;
+const changeSetlistName = (value: string) => fireEvent.change(screen.getByRole('textbox', { name: '歌單名稱' }), { target: { value } });
+
+it('backs up an ordinary setlist edit before cloud autosave acknowledges it', async () => {
+  let confirmSave!: () => void;
+  updateMocks.saveSetlist.mockImplementationOnce(() => new Promise<void>(resolve => { confirmSave = resolve; }));
+  await startTeam('setlists');
+  changeSetlistName('一般儲存');
+  await waitFor(() => expect(updateMocks.saveSetlist).toHaveBeenCalledOnce(), { timeout: 5000 });
+  expect((await readTeamDraft(userId, teamLibraryId))?.workspace.setlists[0].name).toBe('一般儲存');
+  expect(teamSaveStatus()).toHaveTextContent('本機草稿已備份');
+  expect(teamSaveStatus()).not.toHaveTextContent('雲端同步已同步');
+  await act(async () => confirmSave());
+  await waitFor(() => expect(teamSaveStatus()).toHaveTextContent('雲端同步已同步'));
+  expect(await readTeamDraft(userId, teamLibraryId)).toBeNull();
+  expect(updateMocks.saveSong).not.toHaveBeenCalled();
+}, 15000);
+
+it.each(['online event', 'backoff timer'])('resumes a failed team autosave without another edit or manual save (%s)', async trigger => {
+  updateMocks.saveSetlist.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+  await startTeam('setlists', 'admin');
+  const row = document.querySelector<HTMLElement>('[data-setlist-song-id="entry"]')!;
+  fireEvent.click(within(row).getByRole('button', { name: 'Key C' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'G' }));
+  await waitFor(() => expect(updateMocks.saveSetlist).toHaveBeenCalledOnce(), { timeout: 5000 });
+  await waitFor(async () => expect(await readTeamDraft(userId, teamLibraryId)).toMatchObject({
+    retryOnReconnect: true, workspace: { setlists: [{ songs: [{ overrideKey: 'G' }] }] },
+  }));
+  if (trigger === 'online event') act(() => { window.dispatchEvent(new Event('online')); });
+  await waitFor(() => expect(teamSaveStatus()).toHaveTextContent('雲端同步已同步'), { timeout: 10000 });
+  expect(updateMocks.getRetryVersions).toHaveBeenCalledWith(teamLibraryId, ['set']);
+  expect(updateMocks.saveSetlist).toHaveBeenCalledTimes(2);
+  expect(updateMocks.saveSetlist.mock.lastCall).toMatchObject([
+    { id: 'set', songs: [{ overrideKey: 'G' }] },
+    { id: 'set', name: '測試歌單' },
+    { retryVersion: '0123456789abcdef0123456789abcdef', teamRole: 'admin', beforeWrite: expect.any(Function) },
+  ]);
+  expect(fixture.setlists[0].songs[0].overrideKey).toBe('G');
+  expect(fixture.songs[0].currentKey).toBe('C');
+  expect(await readTeamDraft(userId, teamLibraryId)).toBeNull();
+}, 20000);
+
+it.each(['40001','42501'])('keeps a refused team edit on device without replaying it on reconnect (%s)', async code => {
+  updateMocks.saveSetlist.mockRejectedValue({ code });
+  await startTeam('setlists');
+  changeSetlistName('保留在本機');
+  await waitFor(() => expect(teamSaveStatus()).toHaveTextContent(code), { timeout: 5000 });
+  await act(async () => {
+    window.dispatchEvent(new Event('online'));
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  expect((await readTeamDraft(userId, teamLibraryId))?.workspace.setlists[0].name).toBe('保留在本機');
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 2000)); });
+  expect(updateMocks.saveSetlist).toHaveBeenCalledOnce();
+  expect(updateMocks.applyHistory).not.toHaveBeenCalled();
+  expect(fixture.setlists[0].name).toBe('測試歌單');
+  expect(teamSaveStatus()).not.toHaveTextContent('雲端同步已同步');
+}, 15000);
+
+it('recognizes an already-committed edit after a lost reply and a page reload', async () => {
+  const firstPage = await startTeam('setlists');
+  updateMocks.saveSetlist.mockImplementationOnce(async (setlist: WorkspaceSnapshot['setlists'][number]) => {
+    fixture = { ...fixture, setlists: [structuredClone(setlist)] };
+    throw new TypeError('Failed to fetch');
+  });
+  changeSetlistName('伺服器已收到');
+  await waitFor(() => expect(updateMocks.saveSetlist).toHaveBeenCalledOnce(), { timeout: 5000 });
+  await waitFor(async () => expect(await readTeamDraft(userId, teamLibraryId)).toMatchObject({
+    retryOnReconnect: true, workspace: { setlists: [{ name: '伺服器已收到' }] },
+  }));
+  firstPage.unmount();
+  renderApp();
+  await screen.findByRole('textbox', { name: '歌單名稱' }, { timeout: 5000 });
+  await waitFor(async () => expect(await readTeamDraft(userId, teamLibraryId)).toBeNull(), { timeout: 10000 });
+  await waitFor(() => expect(teamSaveStatus()).toHaveTextContent('雲端同步已同步'));
+  expect(screen.queryByRole('dialog', { name: '找到尚未同步的團隊草稿' })).toBeNull();
+  expect(updateMocks.applyHistory).not.toHaveBeenCalled();
+  expect(updateMocks.saveSetlist).toHaveBeenCalledOnce();
+}, 20000);
+
+it('retains the local draft and a conflicting cloud edit made after a lost response', async () => {
+  await startTeam('setlists');
+  updateMocks.saveSetlist.mockImplementationOnce(async () => {
+    fixture = { ...fixture, setlists: [{ ...fixture.setlists[0], name: '另一位成員的名稱', updatedAt: Date.now() }] };
+    throw new TypeError('Failed to fetch');
+  });
+  changeSetlistName('我想保留的名稱');
+  await waitFor(() => expect(updateMocks.saveSetlist).toHaveBeenCalledOnce(), { timeout: 5000 });
+  const initialReads = updateMocks.loadLibraryWorkspace.mock.calls.length;
+  await act(async () => { window.dispatchEvent(new Event('online')); });
+  await waitFor(() => expect(updateMocks.loadLibraryWorkspace.mock.calls.length).toBeGreaterThan(initialReads), { timeout: 10000 });
+  expect(updateMocks.applyHistory).not.toHaveBeenCalled();
+  expect(updateMocks.saveSetlist).toHaveBeenCalledOnce();
+  expect(fixture.setlists[0].name).toBe('另一位成員的名稱');
+  expect((await readTeamDraft(userId, teamLibraryId))?.workspace.setlists[0].name).toBe('我想保留的名稱');
+  expect(teamSaveStatus()).not.toHaveTextContent('雲端同步已同步');
+}, 20000);
+
+it('keeps the newest on-device edit when an older in-flight save loses its response', async () => {
+  await startTeam('setlists');
+  let rejectFirst!: (error: Error) => void;
+  const committedNames: string[] = [];
+  updateMocks.saveSetlist
+    .mockImplementation(async (setlist: WorkspaceSnapshot['setlists'][number]) => {
+      fixture = { ...fixture, setlists: [structuredClone(setlist)] };
+      committedNames.push(setlist.name);
+    })
+    .mockImplementationOnce(() => new Promise<void>((_resolve, reject) => { rejectFirst = reject; }));
+  updateMocks.applyHistory.mockImplementation(async (entry: WorkspaceHistoryEntry, direction: 'undo' | 'redo') => {
+    fixture = { ...fixture, ...applyWorkspaceHistory(fixture, entry, direction) };
+    committedNames.push(fixture.setlists[0].name);
+    return entry;
+  });
+
+  changeSetlistName('第一個名稱');
+  await waitFor(() => expect(updateMocks.saveSetlist).toHaveBeenCalledOnce(), { timeout: 5000 });
+  changeSetlistName('最後一個名稱');
+  await waitFor(async () => expect((await readTeamDraft(userId, teamLibraryId))?.workspace.setlists[0].name).toBe('最後一個名稱'));
+  await act(async () => rejectFirst(new TypeError('Failed to fetch')));
+  await act(async () => { window.dispatchEvent(new Event('online')); });
+  await waitFor(() => expect(teamSaveStatus()).toHaveTextContent('雲端同步已同步'), { timeout: 10000 });
+  expect(committedNames).toEqual(['最後一個名稱']);
+  expect((screen.getByRole('textbox', { name: '歌單名稱' }) as HTMLInputElement).value).toBe('最後一個名稱');
+  expect(await readTeamDraft(userId, teamLibraryId)).toBeNull();
+}, 20000);
+
+it('stops automatic retries if the checked cloud save detects a newer revision', async () => {
+  await startTeam('setlists');
+  updateMocks.saveSetlist
+    .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    .mockRejectedValueOnce({ code: '40001' });
+  changeSetlistName('修改後的歌單');
+  await waitFor(() => expect(updateMocks.saveSetlist).toHaveBeenCalledTimes(2), { timeout: 10000 });
+  expect(updateMocks.saveSetlist.mock.lastCall?.[2]).toMatchObject({ retryVersion: expect.any(String) });
+  await waitFor(() => expect(teamSaveStatus()).toHaveTextContent('40001'));
+  await act(async () => {
+    window.dispatchEvent(new Event('online'));
+    await new Promise(resolve => setTimeout(resolve, 2000));
+  });
+  expect(updateMocks.saveSetlist).toHaveBeenCalledTimes(2);
+  expect((await readTeamDraft(userId, teamLibraryId))?.workspace.setlists[0].name).toBe('修改後的歌單');
+  expect(fixture.setlists[0].name).toBe('測試歌單');
+}, 20000);

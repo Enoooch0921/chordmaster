@@ -24,6 +24,7 @@ vi.mock('./lib/workspace', async original => ({ ...await original<typeof import(
   loadPersistentWorkspaceSnapshot: async () => localWorkspace
 }));
 vi.mock('./lib/repository', () => ({ createCloudRepository: () => ({
+  getSetlistRetryVersions: async (_libraryId: string, ids: string[]) => Object.fromEntries(ids.map(id => [id, 'test-version'])),
   checkConnection: state.probe, listLibraries: state.list, setActiveLibrary: state.setActive, loadLibraryWorkspace: state.load,
   saveSong: state.saveSong, saveSetlist: state.saveSetlist, getNotifications: async () => [], getShareContacts: async () => [], getPendingTeamInvites: async () => [],
   getSetlistShareStatus: async () => ({ activeToken: null, activeCreatedAt: null, participantCount: 0, participants: [] }),
@@ -33,7 +34,9 @@ vi.mock('./hooks/useLibraryWorkspaceRefresh', () => ({ useLibraryWorkspaceRefres
 vi.mock('./hooks/useJoinedWorkspaceRefresh', () => ({ useJoinedWorkspaceRefresh: () => false }));
 vi.mock('./hooks/useSongEditingPresence', () => ({ useSongEditingPresence: () => ({ editors: [], failed: false }) }));
 vi.mock('./hooks/useTeamWorkspaceDraft', () => ({
-  useTeamWorkspaceDraft: ({ baseline }: { baseline: WorkspaceData }) => ({
+  useTeamWorkspaceDraft: ({ workspace, baseline }: { workspace: WorkspaceData; baseline: WorkspaceData }) => ({
+    checkpoint: (userId: string, libraryId: string) => writeTeamDraft(userId, libraryId, workspace, baseline),
+    review: vi.fn(),
     ready: true, status: 'idle', pending: null, error: null, dismiss: vi.fn(), restored: vi.fn(),
     backupForCloudSave: (userId: string, libraryId: string, _initial: WorkspaceData, contents: WorkspaceData) =>
       writeTeamDraft(userId, libraryId, contents, baseline),
@@ -57,7 +60,7 @@ beforeAll(() => {
 });
 beforeEach(() => {
   window.scrollTo = vi.fn();
-  localStorage.clear(); state.saveSong.mockReset(); state.saveSong.mockResolvedValue(undefined); state.saveSetlist.mockReset(); state.saveSetlist.mockResolvedValue(undefined); state.probe = undefined; state.auth = 'authenticated'; state.userId = 'user'; state.cache = null; state.saveCache.mockReset(); state.saveCache.mockResolvedValue(undefined);
+  localStorage.clear(); state.saveSong.mockReset(); state.saveSong.mockResolvedValue(undefined); state.saveSetlist.mockReset(); state.saveSetlist.mockImplementation(async (list: WorkspaceSnapshot['setlists'][number]) => { remoteWorkspace.setlists = remoteWorkspace.setlists.map(item => item.id === list.id ? list : item); }); state.probe = undefined; state.auth = 'authenticated'; state.userId = 'user'; state.cache = null; state.saveCache.mockReset(); state.saveCache.mockResolvedValue(undefined);
   state.list.mockReset(); state.load.mockReset(); state.setActive.mockReset(); state.refresh.mockClear();
   localWorkspace = { songs: [makeSong('personal-song', '個人快取歌曲')], setlists: [], projects: [], joinedSetlists: [], joinedProjects: [], lastSavedAt: 1 };
   remoteWorkspace = { ...localWorkspace, songs: [makeSong('team-song', '點燃（官方版）')] };
