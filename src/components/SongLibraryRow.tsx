@@ -1,5 +1,5 @@
 import { memo, type TouchEvent } from 'react';
-import { Archive, ArchiveRestore, Copy, Download, Star, Trash2, Upload } from 'lucide-react';
+import { Archive, ArchiveRestore, Copy, Download, Share2, Star, Trash2, Upload } from 'lucide-react';
 import type { AppLanguage, StoredSong } from '../types';
 import type { SongEditorPresence } from '../lib/songEditingPresence';
 import { getUiCopy } from '../constants/i18n';
@@ -10,8 +10,9 @@ import { ManagementActions } from './ProjectManagementPanel';
 import { SongEditingNotice } from './SongEditingNotice';
 import SongTitle from './SongTitle';
 
-export type SongLibraryAction = 'select' | 'duplicate' | 'delete' | 'restore'
+export type SongLibraryAction = 'select' | 'share' | 'duplicate' | 'delete' | 'restore'
   | 'sync-team' | 'copy-to-team' | 'copy-to-personal' | 'toggle-selection' | 'toggle-favorite';
+export type SongLibraryActionMode = 'browse' | 'manage' | 'share';
 
 interface Props {
   item: StoredSong;
@@ -20,7 +21,8 @@ interface Props {
   isSelected: boolean;
   isFavorite?: boolean;
   lyricsSnippet?: string | null;
-  isLibraryEditing: boolean;
+  mode: SongLibraryActionMode;
+  isCreatingSongShare: boolean;
   isTeamWorkspace: boolean;
   canEditTeamSongs: boolean;
   canCopyPersonalSongsToTeam: boolean;
@@ -39,13 +41,14 @@ interface Props {
 
 // Each row depends on its own song and state, not the search query or other rows.
 export default memo(function SongLibraryRow({
-  item, language, isActive, isSelected, isFavorite = false, lyricsSnippet, isLibraryEditing, isTeamWorkspace,
+  item, language, isActive, isSelected, isFavorite = false, lyricsSnippet, mode, isCreatingSongShare, isTeamWorkspace,
   canEditTeamSongs, canCopyPersonalSongsToTeam, isImportingPersonalSongs,
   editors = [], teamSourceStatus, onAction, onTitleChange, onTitleFocus, onTitleCommit,
   onTouchStart, onTouchMove, onTouchEnd, onTouchCancel,
 }: Props) {
   const copy = getUiCopy(language);
   const title = item.title || copy.untitledSong;
+  const isLibraryEditing = mode === 'manage';
   const libraryMeta = getSongLibraryMeta(item, copy.editor.shuffle);
   const identity = getSongLibraryIdentity(item, language);
   const hasLinkedTeamUpdate = !isTeamWorkspace
@@ -62,17 +65,28 @@ export default memo(function SongLibraryRow({
           : `${language === 'zh' ? '連結' : 'Linked'}: ${item.teamSource.libraryName ?? (language === 'zh' ? '團隊歌曲' : 'Team song')}`
     : null;
   const metadata = (
-    <div className="song-library-meta" title={libraryMeta.tooltip}>
-      <div className="song-library-credit-slot" title={identity.authors}>{identity.authors}</div>
-      <div className="song-library-version-slot"><span title={identity.version}>{identity.version}</span>{identity.language && <span className="song-library-language">{identity.language}</span>}</div>
-      <div className="song-library-facts">
+    <span className="song-library-meta" title={libraryMeta.tooltip}>
+      <span className="song-library-credit-slot" title={identity.authors}>{identity.authors}</span>
+      <span className="song-library-version-slot"><span title={identity.version}>{identity.version}</span>{identity.language && <span className="song-library-language">{identity.language}</span>}</span>
+      <span className="song-library-facts">
         <span className="song-library-key" aria-label={item.originalKeyUnspecified ? (language === 'zh' ? '調性未確認' : 'Key unconfirmed') : `Key ${formatKeyName(item.currentKey, currentKeyMode(item))}`} title={item.originalKeyUnspecified ? (language === 'zh' ? '調性未確認' : 'Key unconfirmed') : undefined}>{item.originalKeyUnspecified ? '—' : formatKeyName(item.currentKey, currentKeyMode(item))}</span>
         {typeof item.tempo === 'number' && <span className="song-library-tempo">{item.tempo}<span className="song-library-unit">BPM</span></span>}
         {item.timeSignature && <span className="song-library-meter">{item.timeSignatureUnspecified ? (language === 'zh' ? '拍號未確認' : 'Meter unknown') : item.timeSignature}</span>}
         {(item.shuffle ?? item.groove?.trim().toLowerCase() === 'shuffle') && <span>{copy.editor.shuffle}</span>}
-      </div>
-    </div>
+      </span>
+    </span>
   );
+  if (mode === 'share') {
+    return <div data-library-song-id={item.id} className={`song-library-row${isSelected ? ' is-current' : ''}`}>
+      <label className="song-library-edit-row song-library-share-choice">
+        <span className="song-library-checkbox"><input type="checkbox" checked={isSelected} disabled={isCreatingSongShare} onChange={() => onAction('toggle-selection', item.id)} aria-label={language === 'zh' ? `選取：${title}` : `Select: ${title}`} /></span>
+        <span className="song-library-title"><SongTitle title={identity.title || title} />{item.archivedAt && <span className="song-library-archived">{language === 'zh' ? '已封存' : 'Archived'}</span>}</span>
+        {metadata}
+        {lyricsSnippet && <span className="song-library-lyrics-match">{lyricsSnippet}</span>}
+      </label>
+    </div>;
+  }
+
   return (
     <div data-library-song-id={item.id} className={`song-library-row${isActive ? ' is-current' : ''}${!isLibraryEditing ? ' has-actions' : ''}`}>
       <div className="song-library-main">
@@ -82,6 +96,7 @@ export default memo(function SongLibraryRow({
               <input
                 type="checkbox"
                 checked={isSelected}
+                disabled={isCreatingSongShare}
                 onChange={() => onAction('toggle-selection', item.id)}
                 aria-label={language === 'zh' ? `選取：${title}` : `Select: ${title}`}
               />
@@ -137,6 +152,7 @@ export default memo(function SongLibraryRow({
               onAction('toggle-favorite', item.id);
             }}><Star size={17} fill={isFavorite ? 'currentColor' : 'none'} aria-hidden="true" /></button>
             {canEditTeamSongs && <ManagementActions label={language === 'zh' ? `歌曲操作：${title}` : `Song actions: ${title}`} actions={[
+              ...(!isTeamWorkspace ? [{ label: copy.shareCurrentSong, icon: <Share2 size={16} aria-hidden="true" />, run: () => onAction('share', item.id), disabled: isCreatingSongShare }] : []),
               ...(hasLinkedTeamUpdate ? [{ label: language === 'zh' ? '同步團隊最新版' : 'Sync latest team version', icon: <Download size={16} />, run: () => onAction('sync-team', item.id) }] : []),
               ...(canCopyPersonalSongsToTeam && !item.archivedAt ? [{ label: language === 'zh' ? '複製到團隊…' : 'Copy to team…', icon: <Upload size={16} />, run: () => onAction('copy-to-team', item.id), disabled: isImportingPersonalSongs }] : []),
               ...(isTeamWorkspace ? [{ label: language === 'zh' ? '轉存到個人區' : 'Copy to personal', icon: <Download size={16} />, run: () => onAction('copy-to-personal', item.id) }] : []),

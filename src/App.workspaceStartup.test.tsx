@@ -127,6 +127,38 @@ const cacheTeam = () => {
     libraries: [{ ...personal, kind: 'personal', role: 'owner' }, library], workspace: structuredClone(remoteWorkspace), cachedAt: 100 };
 };
 
+it('opens the imported personal song over a cached team and remembered setlist', async () => {
+  cacheTeam();
+  const song = makeSong('imported-id', '剛收到的歌曲');
+  const personalWorkspace = { ...localWorkspace, songs: [...localWorkspace.songs, song] };
+  const workspace = deferred<WorkspaceSnapshot>();
+  state.load.mockReturnValue(workspace.promise);
+  localStorage.setItem('chordmaster.workspace-mode.v1', 'setlists');
+  saveNavigationLocation(getNavigationStorageKey('user', 'personal'), { version: 1, workspaceMode: 'setlists',
+    filter: { kind: 'all' }, parentFilter: { kind: 'all' }, view: 'list', setlistId: null, songId: null });
+  window.history.replaceState(null, '', '/?song=imported-id&library=personal');
+
+  render(view());
+  await waitFor(() => expect(state.load).toHaveBeenCalledWith('personal'));
+  expect(root()).toHaveAttribute('inert');
+  await act(async () => workspace.resolve(personalWorkspace));
+
+  expect(await screen.findByRole('button', { name: '開啟歌曲：剛收到的歌曲' })).toHaveAttribute('aria-current', 'true');
+  expect(root()).not.toHaveAttribute('inert');
+  expect(loadActiveLibraryPreference('user')).toBe('personal');
+  expect(window.location.search).toBe('');
+});
+
+it('keeps the personal cloud library empty if the imported song was already removed', async () => {
+  window.history.replaceState(null, '', '/?song=removed&library=personal');
+  state.load.mockResolvedValue({ ...localWorkspace, songs: [] });
+
+  render(view());
+  expect(await screen.findByText('在個人歌曲庫裡找不到這首歌。')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: '開啟歌曲：個人快取歌曲' })).toBeNull();
+  expect(state.load).toHaveBeenCalledWith('personal');
+});
+
 it.each(['loading', 'offline'])('opens the remembered team cache during %s auth without a network request', async auth => {
   cacheTeam(); state.auth = auth;
   render(view());

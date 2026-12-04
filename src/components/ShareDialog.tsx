@@ -8,6 +8,7 @@ import type { AppLanguage } from '../types';
 interface ShareDialogProps {
   language: AppLanguage;
   title: string;
+  description?: string;
   url: string;
   contacts?: ReactNode;
   sharing: boolean;
@@ -16,7 +17,7 @@ interface ShareDialogProps {
   onSystemShare?: () => Promise<boolean>;
 }
 
-export default function ShareDialog({ language, title, url, contacts, sharing, onClose, onCopy, onSystemShare }: ShareDialogProps) {
+export default function ShareDialog({ language, title, description, url, contacts, sharing, onClose, onCopy, onSystemShare }: ShareDialogProps) {
   const zh = language === 'zh';
   const [view, setView] = useState<'link' | 'contacts'>('link');
   const contentRef = useRef<HTMLDivElement>(null);
@@ -45,7 +46,7 @@ export default function ShareDialog({ language, title, url, contacts, sharing, o
       ) : null}
       <div ref={contentRef} data-share-content className="flex min-h-0 flex-1 flex-col">
       <div className={`${view === 'link' ? 'block' : 'hidden'} min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-6 pb-[max(1.5rem,env(safe-area-inset-bottom))]`}>
-        <p className="mb-5 text-sm leading-6 text-gray-500">{zh ? '複製連結，或使用系統分享傳給對方。' : 'Copy the link or share it using another app.'}</p>
+        <p className="mb-5 text-sm leading-6 text-gray-500">{description ?? (zh ? '複製連結，或使用系統分享傳給對方。' : 'Copy the link or share it using another app.')}</p>
         <label className="block text-xs font-semibold text-gray-600">
           {zh ? '分享連結' : 'Share link'}
           <input type="text" readOnly value={url} onFocus={(event) => event.currentTarget.select()} className="mt-2 h-12 w-full rounded-xl border border-gray-200 bg-gray-50 px-3 text-base font-normal text-gray-800 outline-none focus:border-indigo-500" />

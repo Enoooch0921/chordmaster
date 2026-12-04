@@ -165,10 +165,13 @@ describe('SharedChartPage song imports', () => {
     mocks.importSharedSongs.mockResolvedValue({ createdCount: 1, duplicatedCount: 0, overwrittenCount: 0, songs: [{ sourceSongId: 'song-1', songId: 'imported-1', action: 'created' }] });
 
     renderPage();
-    fireEvent.click(await screen.findByRole('button', { name: '導入到我的個人歌庫' }));
+    fireEvent.click(await screen.findByRole('button', { name: '匯入到我的個人歌曲庫' }));
 
-    expect(await screen.findByText('歌曲已導入個人歌庫')).toBeInTheDocument();
+    expect(await screen.findByText('已匯入個人歌曲庫')).toBeInTheDocument();
     expect(mocks.importSharedSongs).toHaveBeenCalledWith('test-token', 'duplicate', {});
+    expect(mocks.rpc).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('link', { name: '開啟個人歌曲庫' }));
+    expect(await screen.findByTestId('location')).toHaveTextContent('/?song=imported-1&library=personal');
   });
 
   it('keeps bundle order and allows per-song conflict resolution', async () => {
@@ -197,16 +200,63 @@ describe('SharedChartPage song imports', () => {
     const betaButton = screen.getByRole('button', { name: /Beta/ });
     expect(alphaButton.compareDocumentPosition(betaButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: '導入到我的個人歌庫' }));
-    expect(await screen.findByText('發現 2 首已導入歌曲')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '匯入全部 2 首到個人歌曲庫' }));
+    expect(await screen.findByText('有 2 首歌曲曾經匯入')).toBeInTheDocument();
     fireEvent.change(screen.getByRole('combobox', { name: /Beta/ }), { target: { value: 'overwrite' } });
-    fireEvent.click(screen.getByRole('button', { name: '確認並導入' }));
+    fireEvent.click(screen.getByRole('button', { name: '確認匯入' }));
 
     await waitFor(() => expect(mocks.importSharedSongs).toHaveBeenCalledWith(
       'test-token',
       'duplicate',
       { 'song-b': 'overwrite' }
     ));
+  });
+
+  it('lets a guest preview each song and returns from sign-in to the same share link', async () => {
+    mocks.getSession.mockResolvedValue({ data: { session: null }, error: null });
+    mocks.resolveShareLink.mockResolvedValue({ resourceType: 'song_bundle', songBundle: {
+      id: 'bundle', songs: [
+        { id: 'a', title: 'Alpha', song: song('Alpha') },
+        { id: 'b', title: 'Beta', song: song('Beta') }
+      ]
+    } });
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: /Beta/ }));
+    expect(screen.getByTestId('shared-chart')).toHaveTextContent('Beta');
+    fireEvent.click(screen.getByRole('button', { name: '使用 Google 登入' }));
+    expect(mocks.signInWithGoogleRedirect).toHaveBeenCalledWith('/share/test-token');
+    await act(async () => mocks.onAuthStateChange.mock.calls[0][0]('SIGNED_IN', { user: { id: 'user-1' } }));
+    expect(screen.getByRole('button', { name: '匯入全部 2 首到個人歌曲庫' })).toBeEnabled();
+    expect(mocks.importSharedSongs).not.toHaveBeenCalled();
+  });
+
+  it('checks the library again after an uncertain write instead of silently creating a second copy', async () => {
+    mocks.resolveShareLink.mockResolvedValue({ resourceType: 'song', song: { id: 'a', title: 'Alpha', song: song('Alpha') } });
+    mocks.inspectSharedSongImport.mockResolvedValueOnce({ songs: [], conflictCount: 0 })
+      .mockResolvedValueOnce({ songs: [{ sourceSongId: 'a', title: 'Alpha', existingSongId: 'imported-a', existingTitle: 'Alpha' }], conflictCount: 1 });
+    mocks.importSharedSongs.mockRejectedValueOnce(new Error('Connection interrupted'));
+    renderPage();
+    const button = await screen.findByRole('button', { name: '匯入到我的個人歌曲庫' });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(await screen.findByRole('alert')).toHaveTextContent('無法完成匯入');
+    expect(mocks.importSharedSongs).toHaveBeenCalledTimes(1);
+    fireEvent.click(button);
+    expect(await screen.findByText('有 1 首歌曲曾經匯入')).toBeInTheDocument();
+    expect(mocks.importSharedSongs).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops a pending inspection when the recipient account changes', async () => {
+    mocks.resolveShareLink.mockResolvedValue({ resourceType: 'song', song: { id: 'a', title: 'Alpha', song: song('Alpha') } });
+    let finish!: (inspection: { songs: never[]; conflictCount: number }) => void;
+    mocks.inspectSharedSongImport.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: '匯入到我的個人歌曲庫' }));
+    await waitFor(() => expect(mocks.inspectSharedSongImport).toHaveBeenCalledTimes(1));
+    await act(async () => mocks.onAuthStateChange.mock.calls[0][0]('SIGNED_IN', { user: { id: 'user-2' } }));
+    await act(async () => finish({ songs: [], conflictCount: 0 }));
+    expect(mocks.importSharedSongs).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: '匯入到我的個人歌曲庫' })).toBeEnabled();
   });
 
   it('opens the imported setlist directly after joining a shared setlist', async () => {

@@ -1,5 +1,5 @@
 import { useToolbarActionLabels } from './hooks/useToolbarActionLabels';
-import SongLibraryRow, { type SongLibraryAction } from './components/SongLibraryRow';
+import SongLibraryRow, { type SongLibraryAction, type SongLibraryActionMode } from './components/SongLibraryRow';
 import SongLibraryResults from './components/SongLibraryResults';
 import SongLibraryFilters from './components/SongLibraryFilters';
 import LibrarySelectionSummary from './components/LibrarySelectionSummary';
@@ -565,7 +565,8 @@ const getAppBaseUrl = () => {
   if (configuredPublicUrl) {
     return ensureTrailingSlash(configuredPublicUrl);
   }
-
+  // A recipient cannot open the device-local origin used by the native app.
+  if (Capacitor.isNativePlatform()) return 'https://enoooch0921.github.io/chordmaster/';
   return new URL(import.meta.env.BASE_URL, window.location.origin).toString();
 };
 
@@ -1429,6 +1430,9 @@ const readWorkspaceWithTimeout = async <T,>(operation: Promise<T>, language: App
   } finally { clearTimeout(timer); }
 };
 
+const getImportedSongId = (params = new URLSearchParams(window.location.search)) =>
+  params.get('library') === 'personal' ? params.get('song') : null;
+
 export default function App() {
   const auth = useSupabaseAuth();
   const [selectedWorkspace, setSelectedWorkspace] = useState<{
@@ -1439,7 +1443,7 @@ export default function App() {
   const [error, setError] = useState<unknown>(null);
   useEffect(() => {
     let cancelled = false;
-    void Promise.all([loadPersistentWorkspaceSnapshot(), loadCloudStartupCache()]).then(
+    void Promise.all([loadPersistentWorkspaceSnapshot(), getImportedSongId() ? null : loadCloudStartupCache()]).then(
       ([snapshot, cache]) => { if (!cancelled) { setStartupCache(cache); setWorkspace(snapshot); } },
       (cause) => { if (!cancelled) setError(cause); }
     );
@@ -1635,7 +1639,12 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [pdfToShare, setPdfToShare] = useState<File | null>(null);
   const [pdfExportProgress, setPdfExportProgress] = useState<PdfExportProgressState | null>(null);
-  const [isLibraryEditing, setIsLibraryEditing] = useState(false);
+  const [libraryActionMode, setLibraryActionMode] = useState<SongLibraryActionMode>('browse');
+  const isLibraryEditing = libraryActionMode === 'manage';
+  const isPickingShareSongs = libraryActionMode === 'share';
+  const sharePickerHeading = useRef<HTMLHeadingElement>(null);
+  const libraryHeaderActions = useRef<HTMLDivElement>(null);
+  const restoreLibraryFocusAfterShare = useRef(false);
   const [libraryTitleEditingSongId, setLibraryTitleEditingSongId] = useState<string | null>(null);
   const [activeAppView, setActiveAppView] = useState<AppView>(() => {
     const view = new URLSearchParams(window.location.search).get('view');
@@ -1687,7 +1696,10 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   const [isSidebarHovered, setIsSidebarHovered] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useState(loadSidebarWidthPreference);
   const [isSidebarResizing, setIsSidebarResizing] = useState(false);
-  const [librarySearchQuery, setLibrarySearchQuery] = useState('');
+  const [browseLibraryQuery, setBrowseLibraryQuery] = useState('');
+  const [sharePickerQuery, setSharePickerQuery] = useState('');
+  const librarySearchQuery = isPickingShareSongs ? sharePickerQuery : browseLibraryQuery;
+  const setLibrarySearchQuery = isPickingShareSongs ? setSharePickerQuery : setBrowseLibraryQuery;
   const [libraryScope, setLibraryScope] = useState<LibraryScope>('all');
   const [libraryFilters, setLibraryFilters] = useState<LibraryFilters>(EMPTY_LIBRARY_FILTERS);
   const [setlistSearchQuery, setSetlistSearchQuery] = useState('');
@@ -1777,9 +1789,13 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   const [isLoadingProjectShareStatus, setIsLoadingProjectShareStatus] = useState(false);
   const [pendingRevokeShareSetlistId, setPendingRevokeShareSetlistId] = useState<string | null>(null);
   const [isRevokingSetlistShare, setIsRevokingSetlistShare] = useState(false);
-  const [pendingShareUrl, setPendingShareUrl] = useState<string | null>(null);
+  const [pendingShare, setPendingShare] = useState<{
+    url: string;
+    title: string;
+    contactTarget?: { resourceType: ShareContactResourceType; resourceId: string };
+  } | null>(null);
   const [isCreatingSongShare, setIsCreatingSongShare] = useState(false);
-  const [shareDialogContext, setShareDialogContext] = useState<{ resourceType: ShareContactResourceType; resourceId: string } | null>(null);
+  const songShareInFlight = useRef(false);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [shareContacts, setShareContacts] = useState<ShareContact[]>([]);
   const [isLoadingShareContacts, setIsLoadingShareContacts] = useState(false);
@@ -2286,13 +2302,24 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       parentFilter: getSetlistParentFilter(selectedSetlistId, navigationWorkspace)
     },
     onRestore: location => {
-      setWorkspaceMode(location.workspaceMode);
+      const importedSongId = activeCloudLibrary?.kind === 'personal' ? getImportedSongId() : null;
+      const mode = importedSongId ? 'songs' : location.workspaceMode;
+      if (importedSongId) {
+        const url = new URL(window.location.href);
+        url.searchParams.delete('song');
+        url.searchParams.delete('library');
+        window.history.replaceState(window.history.state, '', url);
+        if (!songs.some(item => item.id === importedSongId)) {
+          toast.info(language === 'zh' ? '在個人歌曲庫裡找不到這首歌。' : 'This song could not be found in your personal library.');
+        }
+      }
+      setWorkspaceMode(mode);
       setSetlistProjectFilter(location.filter);
       setSetlistPanelView(location.view);
       setSelectedSetlistId(location.setlistId);
       setSelectedSetlistSongId(location.songId);
-      setAllowDefaultSetlistSelection(location.setlistId !== null || location.workspaceMode !== 'setlists');
-      if (location.workspaceMode === 'setlists' && location.view === 'list') {
+      setAllowDefaultSetlistSelection(location.setlistId !== null || mode !== 'setlists');
+      if (mode === 'setlists' && location.view === 'list') {
         if (isPhoneViewport) setIsMobileNavOpen(true);
         else {
           setIsSidebarPinned(true);
@@ -3022,11 +3049,12 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   }, [recentSourceId, authenticatedUser?.id, activeLibraryId, libraryPreferences.recordUsed, userLibrarySongs]);
   const sortedLibrarySongs = React.useMemo(() => sortSongsForDisplay(visibleLibrarySongs, librarySortMode), [visibleLibrarySongs, librarySortMode]);
   const libraryResults = React.useMemo(() => {
+    if (isPickingShareSongs) return searchItemsWithMatches<StoredSong>(sortedLibrarySongs, librarySearch, getSongSearchFields, item => item.lyricsDoc);
     const scoped = sortedLibrarySongs.filter(item => matchesLibraryFilters(item, libraryFilters)
       && (libraryScope === 'all' || libraryScope === 'favorites' && libraryPreferences.favoriteIds.has(item.id) || libraryScope === 'recent' && libraryPreferences.recentOrder.has(item.id)));
     if (libraryScope === 'recent') scoped.sort((a, b) => libraryPreferences.recentOrder.get(a.id)! - libraryPreferences.recentOrder.get(b.id)!);
     return searchItemsWithMatches<StoredSong>(scoped, librarySearch, getSongSearchFields, item => item.lyricsDoc);
-  }, [sortedLibrarySongs, librarySearch, searchDictionaryState, libraryScope, libraryFilters,
+  }, [sortedLibrarySongs, librarySearch, searchDictionaryState, libraryScope, libraryFilters, isPickingShareSongs,
     libraryScope === 'favorites' ? libraryPreferences.favoriteIds : null,
     libraryScope === 'recent' ? libraryPreferences.recentOrder : null]);
   const filteredSongs = React.useMemo(() => libraryResults.map(result => result.item), [libraryResults]);
@@ -3036,7 +3064,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     return librarySelectionIds.flatMap(id => byId.has(id) ? [byId.get(id)!] : []);
   }, [userLibrarySongs, librarySelectionIds]);
   const selectedLibrarySongIds = React.useMemo(() => selectedLibrarySongs.map(item => item.id), [selectedLibrarySongs]);
-  const hasLibraryFilters = libraryScope !== 'all' || libraryFilterCount(libraryFilters) > 0;
+  const hasLibraryFilters = !isPickingShareSongs && (libraryScope !== 'all' || libraryFilterCount(libraryFilters) > 0);
   useEffect(() => {
     const available = new Set(userLibrarySongs.map(item => item.id));
     setSelectedLibrarySongIds(current => current.every(id => available.has(id)) ? current : current.filter(id => available.has(id)));
@@ -4114,7 +4142,16 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       return;
     }
 
-    setIsLibraryEditing((current) => !current);
+    setLibraryActionMode(current => current === 'manage' ? 'browse' : 'manage');
+  };
+
+  const focusLibraryActions = () => window.requestAnimationFrame(() => {
+    libraryHeaderActions.current?.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')?.focus({ preventScroll: true });
+  });
+
+  const openShareSongPicker = () => {
+    setSharePickerQuery(browseLibraryQuery);
+    setLibraryActionMode('share');
   };
 
   const applyWorkspaceSnapshot = (
@@ -4134,7 +4171,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
 
 
     setSelectedLibrarySongIds([]);
-    setIsLibraryEditing(false);
+    setLibraryActionMode('browse');
     setSelectedSongId(pickAvailableSongId(workspaceSongs, [
       getStoredSelectedSongId(libraryId),
       selectedSongId
@@ -6064,7 +6101,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
 
   const handleMobileSongLongPress = (songId: string) => {
     if (!canEditTeamSongs) return;
-    setIsLibraryEditing(true);
+    setLibraryActionMode('manage');
     setSelectedLibrarySongIds([songId]);
   };
 
@@ -6632,7 +6669,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
 
       }
       setSelectedLibrarySongIds([]);
-      setIsLibraryEditing(false);
+      setLibraryActionMode('browse');
       await persistWorkspace(importedWorkspace.songs, importedWorkspace.setlists);
     } catch (error) {
       const reason = error instanceof Error ? error.message.trim() : '';
@@ -6710,7 +6747,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         : nextSongs.find((item) => !item.archivedAt)?.id ?? (isShowingArchivedSongs ? nextSongs[0]?.id ?? null : null));
 
       setSelectedLibrarySongIds([]);
-      setIsLibraryEditing(false);
+      setLibraryActionMode('browse');
       setTeamLibraryUpdatePending(false);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : copy.cloudSyncFailed);
@@ -7042,7 +7079,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
           setSetlistAssignmentSnapshot(null);
           setIsLoadingSetlistAssignments(false);
           setUpdatingSetlistAssignmentUserId(null);
-          setIsLibraryEditing(false);
+          setLibraryActionMode('browse');
           setSelectedLibrarySongIds([]);
           setMultiSelectedSetlistIds([]);
 
@@ -7086,7 +7123,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
           setIsTeamSongImportOpen(false);
           setPersonalImportSongs([]);
           closeSetlistEditorAssignments();
-          setIsLibraryEditing(false);
+          setLibraryActionMode('browse');
           setSelectedLibrarySongIds([]);
           setMultiSelectedSetlistIds([]);
           setProjectPicker(null);
@@ -7154,7 +7191,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         setSetlistAssignmentSnapshot(null);
         setIsLoadingSetlistAssignments(false);
         setUpdatingSetlistAssignmentUserId(null);
-        setIsLibraryEditing(false);
+        setLibraryActionMode('browse');
         setSelectedLibrarySongIds([]);
         setMultiSelectedSetlistIds([]);
 
@@ -8070,9 +8107,9 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         const storedSelectedSetlistId = getStoredSelectedSetlistId();
         const storedSelectedSetlistSongId = getStoredSelectedSetlistSongId();
         const selectedLibrary = manualLibrary.current?.userId === authenticatedUser.id ? manualLibrary.current.id : null;
-        const requestedTeamId = !selectedLibrary && typeof window !== 'undefined'
-          ? new URLSearchParams(window.location.search).get('team')
-          : null;
+        const params = new URLSearchParams(window.location.search);
+        const importedSongId = selectedLibrary ? null : getImportedSongId(params);
+        const requestedTeamId = selectedLibrary ? null : params.get('team');
         const rememberedLibraryId = selectedLibrary ?? loadActiveLibraryPreference(authenticatedUser.id);
         const prefetched = prefetchedWorkspace.current?.user.id === authenticatedUser.id ? prefetchedWorkspace.current : null;
         prefetchedWorkspace.current = null;
@@ -8085,7 +8122,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         } catch (error) {
           // A temporary failure must not replace a remembered team's selection
           // with personal content. Let startup offer a retry instead.
-          if (rememberedLibraryId || requestedTeamId) throw error;
+          if (!importedSongId && (rememberedLibraryId || requestedTeamId)) throw error;
           libraryListError = getTeamFeatureErrorMessage(error, language);
           const personalLibraryId = await request(repository.getPersonalLibraryId());
           libraries = [{
@@ -8101,11 +8138,14 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         const requestedTeam = requestedTeamId
           ? libraries.find((library) => library.id === requestedTeamId && library.kind === 'team') ?? null
           : null;
-        const targetLibrary = resolveInitialLibrary(libraries, {
+        const targetLibrary = importedSongId ? libraries.find(library => library.kind === 'personal') : resolveInitialLibrary(libraries, {
           requestedTeamId,
           rememberedLibraryId: selectedLibrary ?? (navigationLinkSetlistId || navigationLinkProjectId ? null : rememberedLibraryId)
         });
         if (isCancelled) return;
+        if (importedSongId && !targetLibrary) {
+          throw new Error(language === 'zh' ? '找不到個人歌曲庫。' : 'Your personal library could not be found.');
+        }
         if (openedFromCache && targetLibrary?.id !== startupCache?.library.id) {
           // A server-confirmed membership/account change must not keep exposing
           // a cached team while its authorized replacement is being loaded.
@@ -8128,7 +8168,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         const hasLocalData = initialLibrary.songs.length > 0 || initialSetlists.setlists.length > 0;
         const migrationCompleted = hasCompletedMigration(authenticatedUser.id);
         const loadingTeamWorkspace = targetLibrary?.kind === 'team';
-        const shouldUseCloudWorkspace = openedFromCache || loadingTeamWorkspace || cloudWorkspace.songs.length > 0 || cloudWorkspace.setlists.length > 0 || cloudWorkspace.joinedSetlists.length > 0 || (cloudWorkspace.joinedProjects ?? []).length > 0 || migrationCompleted || !hasLocalData;
+        const shouldUseCloudWorkspace = Boolean(importedSongId) || openedFromCache || loadingTeamWorkspace || cloudWorkspace.songs.length > 0 || cloudWorkspace.setlists.length > 0 || cloudWorkspace.joinedSetlists.length > 0 || (cloudWorkspace.joinedProjects ?? []).length > 0 || migrationCompleted || !hasLocalData;
         let openedSharedSetlistFromLink = false;
         setCloudLibraries(libraries);
         setTeamFeatureError(libraryListError);
@@ -8142,15 +8182,13 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         if (shouldUseCloudWorkspace) {
           const remoteUserSongs = cloudWorkspace.songs.filter((item) => !isLocalOnlySymbolTestSong(item));
           const fallbackLocalSongs = initialLibrary.songs.filter((item) => !isLocalOnlySymbolTestSong(item));
-          const baseSongs = remoteUserSongs.length > 0 || loadingTeamWorkspace || openedFromCache
+          const baseSongs = importedSongId || remoteUserSongs.length > 0 || loadingTeamWorkspace || openedFromCache
             ? remoteUserSongs
             : fallbackLocalSongs;
           const nextSongs = baseSongs;
           const nextSetlists = cloudWorkspace.setlists;
           const nextJoinedSetlists = cloudWorkspace.joinedSetlists;
-          const requestedSetlistId = typeof window !== 'undefined'
-            ? new URLSearchParams(window.location.search).get('setlist')
-            : null;
+          const requestedSetlistId = params.get('setlist');
           const nextProjects = cloudWorkspace.projects;
           const nextJoinedProjects = cloudWorkspace.joinedProjects ?? [];
           const requestedSetlistCandidate = requestedSetlistId
@@ -8179,9 +8217,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
           // the repository ref was assigned).
           void refreshNotificationsAndContacts();
           const storedSelectedSongId = getStoredSelectedSongId(targetLibrary?.id ?? null);
-          const requestedSongId = typeof window !== 'undefined'
-            ? new URLSearchParams(window.location.search).get('song')
-            : null;
+          const requestedSongId = params.get('song');
           setSelectedSongId((currentId) => pickAvailableSongId(nextSongs, [
             requestedSongId,
             ...(cacheCanRemainVisible ? [startupSelectionRef.current.songId] : []),
@@ -8221,7 +8257,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
           }
         }
 
-        if (!openedFromCache && !loadingTeamWorkspace && hasLocalData && !migrationCompleted && !openedSharedSetlistFromLink && !navigationLinkProjectId) {
+        if (!openedFromCache && !loadingTeamWorkspace && hasLocalData && !migrationCompleted && !openedSharedSetlistFromLink && !navigationLinkProjectId && !importedSongId) {
           setIsImportPromptOpen(true);
         } else {
           setIsImportPromptOpen(false);
@@ -8676,10 +8712,18 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   }, [googleUser]);
 
   useEffect(() => {
-    if (!isLibraryEditing && selectedLibrarySongIds.length > 0) {
+    if (libraryActionMode === 'browse' && selectedLibrarySongIds.length > 0) {
       setSelectedLibrarySongIds([]);
     }
-  }, [isLibraryEditing, selectedLibrarySongIds.length]);
+  }, [libraryActionMode, selectedLibrarySongIds.length]);
+
+  useEffect(() => {
+    setLibraryActionMode(current => current === 'share' ? 'browse' : current);
+  }, [activeAppView, activeLibraryId, authenticatedUser?.id, workspaceMode]);
+
+  useLayoutEffect(() => {
+    if (isPickingShareSongs) sharePickerHeading.current?.focus({ preventScroll: true });
+  }, [isPickingShareSongs]);
 
 
   useEffect(() => {
@@ -10711,6 +10755,11 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         handleSelectSong(id);
         break;
       case 'duplicate': handleDuplicateSong(id); break;
+      case 'share': {
+        const target = userLibrarySongs.find(item => item.id === id);
+        if (target) void handleShareLibrarySongs(target);
+        break;
+      }
       case 'delete': void handleDeleteSong(id); break;
       case 'restore':
         void updateTeamSongArchiveState([id], false).catch(error => {
@@ -11569,8 +11618,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       if (cloudRepositoryRef.current !== repository || activeLibraryIdRef.current !== requestLibraryId) return;
       const token = await repository.createShareLink('project', projectId);
       if (cloudRepositoryRef.current !== repository || activeLibraryIdRef.current !== requestLibraryId) return;
-      setPendingShareUrl(buildShareUrl(token));
-      setShareDialogContext({ resourceType: 'project', resourceId: projectId });
+      setPendingShare({ url: buildShareUrl(token), title: copy.shareDialogTitle, contactTarget: { resourceType: 'project', resourceId: projectId } });
       void refreshShareContacts();
       // Reflect the (possibly new) link/participants in the open "who joined" panel.
       void loadProjectShareStatus(projectId);
@@ -11587,6 +11635,16 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       setCreatingProjectShareLinkId(null);
       releaseCloudMutation();
     }
+  };
+
+  const showSongShareLink = (token: string, sharedSongs: StoredSong[]) => {
+    const title = sharedSongs[0].title.trim() || copy.untitledSong;
+    setPendingShare({
+      url: buildShareUrl(token),
+      title: sharedSongs.length === 1
+        ? (language === 'zh' ? `分享〈${title}〉` : `Share “${title}”`)
+        : (language === 'zh' ? `分享 ${sharedSongs.length} 首歌曲` : `Share ${sharedSongs.length} songs`)
+    });
   };
 
   const handleCreateShareLink = async (resourceType: 'song' | 'setlist', setlistId?: string) => {
@@ -11623,8 +11681,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
           ? selectedSetlistShareStatus.activeToken : null;
         const token = existingToken ?? await repository.createShareLink(resourceType, resourceId);
         if (cloudRepositoryRef.current !== repository || activeLibraryIdRef.current !== requestLibraryId) return;
-        setPendingShareUrl(buildShareUrl(token));
-        setShareDialogContext({ resourceType: 'setlist', resourceId });
+        setPendingShare({ url: buildShareUrl(token), title: copy.shareDialogTitle, contactTarget: { resourceType: 'setlist', resourceId } });
         void refreshShareContacts();
         void loadSetlistShareStatus(resourceId);
         return;
@@ -11632,9 +11689,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
 
       const token = await repository.createShareLink(resourceType, resourceId);
       if (cloudRepositoryRef.current !== repository || activeLibraryIdRef.current !== requestLibraryId) return;
-      const shareUrl = buildShareUrl(token);
-      setPendingShareUrl(shareUrl);
-      setShareDialogContext(null);
+      showSongShareLink(token, [song]);
     } catch (error) {
       setSyncStatus(navigator.onLine ? 'failed' : 'offline');
       const reason = error instanceof Error ? error.message.trim() : '';
@@ -11654,10 +11709,11 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     }
 	  };
 
-  const handleShareSelectedSongs = async () => {
+  const handleShareLibrarySongs = async (rowSong?: StoredSong) => {
     const repository = cloudRepositoryRef.current;
     const requestLibraryId = activeLibraryIdRef.current;
-    if (!repository || selectedLibrarySongIds.length === 0 || isCreatingSongShare) return;
+    const orderedSongs = rowSong ? [rowSong] : selectedLibrarySongs;
+    if (!orderedSongs.length || songShareInFlight.current) return;
     if (isTeamWorkspace && !canEditTeamSongs) {
       toast.error(language === 'zh' ? '你沒有分享團隊歌曲的權限。' : 'You do not have permission to share team songs.');
       return;
@@ -11667,22 +11723,28 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       return;
     }
 
-    const selectedIds = new Set(selectedLibrarySongIds);
-    const selectedSongs = selectedLibrarySongs.filter((item) => selectedIds.has(item.id));
-    const orderedSongs = selectedSongs.filter((item) => !isLocalOnlySymbolTestSong(item));
-    if (orderedSongs.length !== selectedSongs.length) {
-      toast.info(language === 'zh'
-        ? '符號測試頁只保留在本機，已從分享內容排除。'
-        : 'Local-only symbol test pages were excluded from the share.');
+    if (!repository) {
+      toast.error(language === 'zh' ? '請先登入，再建立歌曲分享連結。' : 'Sign in to create a song share link.');
+      return;
     }
-    if (orderedSongs.length === 0) return;
+    if (orderedSongs.length > 100) {
+      toast.error(language === 'zh' ? '每個連結最多可分享 100 首歌曲，請減少選取數量。' : 'Select up to 100 songs for each share link.');
+      return;
+    }
 
+    const isCurrent = () => cloudRepositoryRef.current === repository && activeLibraryIdRef.current === requestLibraryId;
+    songShareInFlight.current = true;
     const releaseCloudMutation = beginCloudMutation();
     try {
       setIsCreatingSongShare(true);
       setSyncStatus('syncing');
-      await Promise.all(orderedSongs.map((item) => repository.saveSong(item)));
-      if (cloudRepositoryRef.current !== repository || activeLibraryIdRef.current !== requestLibraryId) return;
+      const songIds = new Set(orderedSongs.map(item => item.id));
+      await syncWorkspaceDiff({
+        repository, songs: orderedSongs, savedSongs: savedSongs.filter(item => songIds.has(item.id)),
+        setlists: [], savedSetlists: [], projects: [], savedProjects: [],
+        beforeWrite: () => { if (!isCurrent()) throw new Error('Library changed'); }
+      });
+      if (!isCurrent()) return;
       setSavedSongs((current) => {
         const synced = new Map(orderedSongs.map((item) => [item.id, cloneSong(item)] as const));
         const merged = current.map((item) => synced.get(item.id) ?? item);
@@ -11695,17 +11757,21 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       const token = orderedSongs.length === 1
         ? await repository.createShareLink('song', orderedSongs[0].id)
         : await repository.createSongBundleShare(orderedSongs.map((item) => item.id));
-      if (cloudRepositoryRef.current !== repository || activeLibraryIdRef.current !== requestLibraryId) return;
-      setPendingShareUrl(buildShareUrl(token));
-      setShareDialogContext(null);
+      if (!isCurrent()) return;
+      showSongShareLink(token, orderedSongs);
       setSyncStatus('saved');
-      setSelectedLibrarySongIds([]);
-      setIsLibraryEditing(false);
+      if (!rowSong) {
+        restoreLibraryFocusAfterShare.current = true;
+        setSelectedLibrarySongIds([]);
+        setLibraryActionMode('browse');
+      }
     } catch (error) {
+      if (!isCurrent()) return;
       setSyncStatus(navigator.onLine ? 'failed' : 'offline');
       const reason = error instanceof Error && error.message.trim() ? error.message.trim() : copy.shareFailed;
-      toast.error(copy.shareFailedWithReason.replace('{reason}', reason));
+      toast.error(copy.shareFailedWithReason.replace('{reason}', isShareAuthErrorMessage(reason) ? copy.shareAuthRequired : reason));
     } finally {
+      songShareInFlight.current = false;
       setIsCreatingSongShare(false);
       releaseCloudMutation();
     }
@@ -13299,7 +13365,10 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
             ) : (
               <div className="song-library-panel" data-song-library>
                 <header className="song-library-header">
-                  <h2 className="sr-only">{language === 'zh' ? '歌曲庫' : 'Song library'}</h2>
+                  {isPickingShareSongs ? <div className="song-library-bulk-heading">
+                    <h2 ref={sharePickerHeading} tabIndex={-1} className="text-base font-bold">{language === 'zh' ? '選擇要分享的歌曲' : 'Choose songs to share'}</h2>
+                    <button type="button" className="song-library-button is-muted ui-press" disabled={isCreatingSongShare} onClick={() => { setLibraryActionMode('browse'); focusLibraryActions(); }}>{copy.cancel}</button>
+                  </div> : <h2 className="sr-only">{language === 'zh' ? '歌曲庫' : 'Song library'}</h2>}
                   <div className="song-library-toolbar">
                     <label className="song-library-search">
                       <Search size={16} aria-hidden="true" />
@@ -13311,13 +13380,14 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                         aria-label={copy.searchSongs}
                       />
                     </label>
-                    {canEditTeamSongs && (
-                      <div className="song-library-header-actions">
+                    {canEditTeamSongs && !isPickingShareSongs && (
+                      <div ref={libraryHeaderActions} className="song-library-header-actions">
                         <button type="button" className="song-library-button song-library-create" onClick={handleCreateSong} aria-label={copy.newSong} title={copy.newSong}>
                           <Plus size={16} aria-hidden="true" /><span>{copy.newSong}</span>
                         </button>
                         <ManagementActions label={language === 'zh' ? '歌曲庫操作' : 'Song library actions'} actions={[
                           { label: isLibraryEditing ? (language === 'zh' ? '完成管理' : 'Finish managing') : (language === 'zh' ? '管理歌曲' : 'Manage songs'), icon: <Edit3 size={16} />, run: handleToggleLibraryEditing },
+                          ...(!isTeamWorkspace && !isLibraryEditing ? [{ label: language === 'zh' ? '批次分享歌曲…' : 'Share multiple songs…', icon: <Share2 size={16} aria-hidden="true" />, run: openShareSongPicker, disabled: userLibrarySongs.length === 0 }] : []),
                           ...(archivedSongCount > 0 ? [{ label: showArchivedSongs ? (language === 'zh' ? '隱藏已封存歌曲' : 'Hide archived songs') : (language === 'zh' ? `包含封存歌曲 (${archivedSongCount})` : `Include archived songs (${archivedSongCount})`), icon: <Archive size={16} />, run: () => setShowArchivedSongs(current => !current) }] : []),
                           { label: copy.exportJson, icon: <Download size={16} />, run: handleExportSongLibraryJson },
                           ...(canCopyPersonalSongsToTeam ? [{ label: language === 'zh' ? '複製到團隊…' : 'Copy to team…', icon: <Upload size={16} />, run: () => void handleOpenTeamSongImport(), disabled: isImportingPersonalSongs }] : []),
@@ -13327,33 +13397,36 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                       </div>
                     )}
                   </div>
+
                   <input ref={importLibraryInputRef} type="file" accept="application/json,.json" onChange={handleImportSongLibrary} className="hidden" />
-                  <SongLibraryFilters language={language} scope={libraryScope} onScopeChange={scope => { setLibraryScope(scope); if (scope !== 'all') libraryPreferences.refresh(); }} filters={libraryFilters} onChange={setLibraryFilters} keys={libraryFilterOptions.keys} meters={libraryFilterOptions.meters} />
-                  {libraryPreferences.syncStatus === 'error' && <div className="song-library-preference-status" role="status"><span>{language === 'zh' ? '收藏與最近使用尚未同步，歌曲儲存或連線恢復後會重試。' : 'Favorites and recent songs have not synced. They will retry after songs save or the connection returns.'}</span><button type="button" className="song-library-button" onClick={libraryPreferences.refresh}>{language === 'zh' ? '重試' : 'Retry'}</button></div>}
-                  <div className="song-library-options">
-                    <span className="song-library-count">
-                      {normalizedLibrarySearchQuery || hasLibraryFilters
-                        ? (language === 'zh' ? `${filteredSongs.length} / ${visibleLibrarySongs.length} 首` : `${filteredSongs.length} / ${visibleLibrarySongs.length} songs`)
-                        : (language === 'zh' ? `${visibleLibrarySongs.length} 首歌曲` : `${visibleLibrarySongs.length} songs`)}
-                      {showArchivedSongs && <span className="song-library-archive-state">{language === 'zh' ? '含封存' : 'incl. archived'}</span>}
-                    </span>
-                    {libraryScope === 'recent' ? <span>{language === 'zh' ? '依最近開啟排序' : 'Last opened first'}</span> : <select
-                      value={librarySortMode}
-                      onChange={(event) => setLibrarySortMode(event.target.value as LibrarySortMode)}
-                      aria-label={language === 'zh' ? '歌曲排序' : 'Sort songs'}
-                    >
-                      <option value="updated-desc">{language === 'zh' ? '最近更新' : 'Recently updated'}</option>
-                      <option value="created-desc">{language === 'zh' ? '最近添加' : 'Recently added'}</option>
-                      <option value="name-asc">{language === 'zh' ? '名稱 A→Z' : 'Name A→Z'}</option>
-                    </select>}
-                  </div>
-                  {isLibraryEditing && (() => {
+                  {!isPickingShareSongs && <>
+                    <SongLibraryFilters language={language} scope={libraryScope} onScopeChange={scope => { setLibraryScope(scope); if (scope !== 'all') libraryPreferences.refresh(); }} filters={libraryFilters} onChange={setLibraryFilters} keys={libraryFilterOptions.keys} meters={libraryFilterOptions.meters} />
+                    {libraryPreferences.syncStatus === 'error' && <div className="song-library-preference-status" role="status"><span>{language === 'zh' ? '收藏與最近使用尚未同步，歌曲儲存或連線恢復後會重試。' : 'Favorites and recent songs have not synced. They will retry after songs save or the connection returns.'}</span><button type="button" className="song-library-button" onClick={libraryPreferences.refresh}>{language === 'zh' ? '重試' : 'Retry'}</button></div>}
+                    <div className="song-library-options">
+                      <span className="song-library-count">
+                        {normalizedLibrarySearchQuery || hasLibraryFilters
+                          ? (language === 'zh' ? `${filteredSongs.length} / ${visibleLibrarySongs.length} 首` : `${filteredSongs.length} / ${visibleLibrarySongs.length} songs`)
+                          : (language === 'zh' ? `${visibleLibrarySongs.length} 首歌曲` : `${visibleLibrarySongs.length} songs`)}
+                        {showArchivedSongs && <span className="song-library-archive-state">{language === 'zh' ? '含封存' : 'incl. archived'}</span>}
+                      </span>
+                      {libraryScope === 'recent' ? <span>{language === 'zh' ? '依最近開啟排序' : 'Last opened first'}</span> : <select
+                        value={librarySortMode}
+                        onChange={(event) => setLibrarySortMode(event.target.value as LibrarySortMode)}
+                        aria-label={language === 'zh' ? '歌曲排序' : 'Sort songs'}
+                      >
+                        <option value="updated-desc">{language === 'zh' ? '最近更新' : 'Recently updated'}</option>
+                        <option value="created-desc">{language === 'zh' ? '最近添加' : 'Recently added'}</option>
+                        <option value="name-asc">{language === 'zh' ? '名稱 A→Z' : 'Name A→Z'}</option>
+                      </select>}
+                    </div>
+                  </>}
+                  {libraryActionMode !== 'browse' && (() => {
                     const selectedSongs = selectedLibrarySongs;
                     const allArchived = selectedSongs.length > 0 && selectedSongs.every((item) => Boolean(item.archivedAt));
                     const visibleSelectedCount = filteredSongs.filter((item) => selectedLibrarySongIds.includes(item.id)).length;
                     const hiddenSelectedCount = selectedLibrarySongIds.length - visibleSelectedCount;
                     return (
-                      <div className="song-library-bulk" data-library-bulk>
+                      <fieldset disabled={isCreatingSongShare} aria-label={language === 'zh' ? '已選歌曲操作' : 'Selected song actions'} className={`song-library-bulk min-w-0${isPickingShareSongs ? ' is-sharing' : ''}`} data-library-bulk>
                         <LibrarySelectionSummary songs={selectedSongs} language={language} onRemove={handleToggleSongBulkSelection} onClear={() => setSelectedLibrarySongIds([])} />
                         <div className="song-library-bulk-heading">
                           <div>
@@ -13362,25 +13435,25 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                                 ? (language === 'zh' ? '取消全選' : 'Deselect all')
                                 : (language === 'zh' ? '全選目前結果' : 'Select results')}
                             </button>
-                            <button type="button" onClick={() => setIsLibraryEditing(false)} className="song-library-button is-muted" aria-label={language === 'zh' ? '完成管理' : 'Finish managing'}>
+                            {isLibraryEditing && <button type="button" onClick={() => setLibraryActionMode('browse')} className="song-library-button is-muted" aria-label={language === 'zh' ? '完成管理' : 'Finish managing'}>
                               {copy.done}
-                            </button>
+                            </button>}
                           </div>
                         </div>
                         {hiddenSelectedCount > 0 && <p className="song-library-bulk-note">{language === 'zh' ? `另有 ${hiddenSelectedCount} 首在其他搜尋結果中` : `${hiddenSelectedCount} selected songs are outside these results`}</p>}
                         <div className="song-library-bulk-actions">
-                          {canCopyPersonalSongsToTeam && <button type="button" className="song-library-button ui-press" disabled={isImportingPersonalSongs || !selectedSongs.length || selectedSongs.some(item => item.archivedAt)} title={selectedSongs.some(item => item.archivedAt) ? (language === 'zh' ? '請先還原選取的封存歌曲，再複製全部所選歌曲。' : 'Restore selected archived songs before copying the whole selection.') : undefined} onClick={() => void handleOpenTeamSongImport(selectedSongs.map(item => item.id))}><Upload size={15}/><span>{language === 'zh' ? `複製到團隊 (${selectedSongs.length})…` : `Copy to team (${selectedSongs.length})…`}</span></button>}
+                          {isLibraryEditing && canCopyPersonalSongsToTeam && <button type="button" className="song-library-button ui-press" disabled={isImportingPersonalSongs || !selectedSongs.length || selectedSongs.some(item => item.archivedAt)} title={selectedSongs.some(item => item.archivedAt) ? (language === 'zh' ? '請先還原選取的封存歌曲，再複製全部所選歌曲。' : 'Restore selected archived songs before copying the whole selection.') : undefined} onClick={() => void handleOpenTeamSongImport(selectedSongs.map(item => item.id))}><Upload size={15}/><span>{language === 'zh' ? `複製到團隊 (${selectedSongs.length})…` : `Copy to team (${selectedSongs.length})…`}</span></button>}
                           <button
                             type="button"
-                            onClick={() => void handleShareSelectedSongs()}
+                            onClick={() => void handleShareLibrarySongs()}
                             disabled={selectedSongs.length === 0 || isCreatingSongShare}
-                            className="song-library-button"
+                            className="song-library-button ui-press"
                             title={language === 'zh' ? '分享全部已選歌曲，包含其他搜尋結果中的選取' : 'Share the entire selection, including songs outside these results'}
                           >
-                            {isCreatingSongShare ? <LoaderCircle size={15} className="animate-spin" /> : <Share2 size={15} />}
-                            <span>{language === 'zh' ? `分享 (${selectedSongs.length})` : `Share (${selectedSongs.length})`}</span>
+                            {isCreatingSongShare ? <LoaderCircle size={15} aria-hidden="true" className="motion-safe:animate-spin" /> : <Share2 size={15} aria-hidden="true" />}
+                            <span aria-live="polite">{isCreatingSongShare ? (language === 'zh' ? '準備分享中…' : 'Preparing link…') : (language === 'zh' ? `分享 (${selectedSongs.length})` : `Share (${selectedSongs.length})`)}</span>
                           </button>
-                          {isTeamWorkspace ? (
+                          {isLibraryEditing && (isTeamWorkspace ? (
                             <>
                               <button type="button" onClick={() => void (allArchived ? handleArchiveSelectedSongs(false) : handleDeleteSelectedSongs())} disabled={selectedLibrarySongIds.length === 0} className={`song-library-button ${allArchived ? 'is-warning' : 'is-danger'}`}>
                                 {allArchived ? <ArchiveRestore size={15} /> : <Trash2 size={15} />}
@@ -13402,14 +13475,14 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                                 <Copy size={15} /><span>{language === 'zh' ? '封存所選重複歌曲' : 'Archive selected duplicates'}</span>
                               </button>
                             </>
-                          )}
+                          ))}
                         </div>
-                      </div>
+                      </fieldset>
                     );
                   })()}
                 </header>
                 <SongLibraryResults items={filteredSongs} language={language}
-                  queryKey={JSON.stringify([normalizedLibrarySearchQuery, libraryScope, libraryFilters, librarySortMode, authenticatedUser?.id, activeLibraryId, isTeamWorkspace, showArchivedSongs])}
+                  queryKey={JSON.stringify([normalizedLibrarySearchQuery, libraryScope, libraryFilters, librarySortMode, authenticatedUser?.id, activeLibraryId, isTeamWorkspace, showArchivedSongs, isPickingShareSongs])}
                   renderRow={item => (
                     <SongLibraryRow
                       key={item.id}
@@ -13419,7 +13492,8 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                       isSelected={selectedLibrarySongIds.includes(item.id)}
                       isFavorite={libraryPreferences.favoriteIds.has(item.id)}
                       lyricsSnippet={libraryLyricMatches.has(item.id) ? librarySearch.lyricsSnippet(item.lyricsDoc) : null}
-                      isLibraryEditing={isLibraryEditing}
+                      mode={libraryActionMode}
+                      isCreatingSongShare={isCreatingSongShare}
                       isTeamWorkspace={isTeamWorkspace}
                       canEditTeamSongs={canEditTeamSongs}
                       canCopyPersonalSongsToTeam={canCopyPersonalSongsToTeam}
@@ -13439,12 +13513,12 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                   {filteredSongs.length === 0 && (
                     <div className="song-library-empty">
                       <p>{normalizedLibrarySearchQuery ? searchEmptyMessage(librarySearchQuery) : hasLibraryFilters ? (language === 'zh' ? '此範圍沒有符合條件的歌曲。' : 'No songs match this scope and filters.') : (language === 'zh' ? '歌曲庫還沒有歌曲。' : 'Your song library is empty.')}</p>
-                      {libraryScope === 'favorites' && <p>{language === 'zh' ? '點歌曲旁的星號，就能加入收藏。' : 'Use the star beside a song to add it to Favorites.'}</p>}
-                      {libraryScope === 'recent' && <p>{language === 'zh' ? '開啟過的歌曲會列在這裡。' : 'Songs you open appear here.'}</p>}
+                      {!isPickingShareSongs && libraryScope === 'favorites' && <p>{language === 'zh' ? '點歌曲旁的星號，就能加入收藏。' : 'Use the star beside a song to add it to Favorites.'}</p>}
+                      {!isPickingShareSongs && libraryScope === 'recent' && <p>{language === 'zh' ? '開啟過的歌曲會列在這裡。' : 'Songs you open appear here.'}</p>}
                       {hasLibraryFilters && <button type="button" className="song-library-button" onClick={() => { setLibraryScope('all'); setLibraryFilters(EMPTY_LIBRARY_FILTERS); }}>{language === 'zh' ? '顯示全部歌曲' : 'Show all songs'}</button>}
                       {normalizedLibrarySearchQuery ? (
                         <button type="button" className="song-library-button" onClick={() => setLibrarySearchQuery('')}>{language === 'zh' ? '清除搜尋' : 'Clear search'}</button>
-                      ) : canEditTeamSongs && !hasLibraryFilters ? (
+                      ) : !isPickingShareSongs && canEditTeamSongs && !hasLibraryFilters ? (
                         <button type="button" className="song-library-button" onClick={handleCreateSong}><Plus size={16} />{copy.newSong}</button>
                       ) : null}
                     </div>
@@ -15856,18 +15930,26 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
             </div>
           </ResponsiveDialog>
         )}
-        {pendingShareUrl && (
+      </AnimatePresence>
+      <AnimatePresence onExitComplete={() => {
+        if (restoreLibraryFocusAfterShare.current) {
+          restoreLibraryFocusAfterShare.current = false;
+          focusLibraryActions();
+        }
+      }}>
+        {pendingShare && (
           <ShareDialog
-            key={pendingShareUrl}
+            key={pendingShare.url}
             language={language}
-            title={shareDialogContext ? copy.shareDialogTitle : (language === 'zh' ? '分享歌曲' : 'Share songs')}
-            url={pendingShareUrl}
+            title={pendingShare.title}
+            description={pendingShare.contactTarget ? undefined : (language === 'zh' ? '對方可開啟連結預覽歌曲，登入後匯入自己的個人曲庫。' : 'Anyone with the link can preview the songs and sign in to import them into their personal library.')}
+            url={pendingShare.url}
             sharing={isSharingToContacts}
-            contacts={shareDialogContext ? renderShareContactPicker(shareDialogContext.resourceType, shareDialogContext.resourceId) : undefined}
-            onClose={() => { setPendingShareUrl(null); setShareDialogContext(null); }}
-            onCopy={() => copyShareUrlToClipboard(pendingShareUrl)}
+            contacts={pendingShare.contactTarget ? renderShareContactPicker(pendingShare.contactTarget.resourceType, pendingShare.contactTarget.resourceId) : undefined}
+            onClose={() => setPendingShare(null)}
+            onCopy={() => copyShareUrlToClipboard(pendingShare.url)}
             onSystemShare={(Capacitor.isNativePlatform() || (typeof navigator !== 'undefined' && typeof navigator.share === 'function'))
-              ? () => openSystemShareSheet(pendingShareUrl, language === 'zh' ? `來自 ${APP_NAME} 的歌曲` : `Songs from ${APP_NAME}`)
+              ? () => openSystemShareSheet(pendingShare.url, language === 'zh' ? `來自 ${APP_NAME} 的歌曲` : `Songs from ${APP_NAME}`)
               : undefined}
           />
         )}

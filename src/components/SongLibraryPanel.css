@@ -28,6 +28,12 @@
 .song-library-bulk-note{margin:0 0 4px;font-size:12px;line-height:20px;color:var(--color-text-muted)}
 .song-library-bulk-actions{display:flex;flex-wrap:wrap;align-items:center;gap:0 4px}
 .song-library-bulk-actions .song-library-button{padding:0 6px;font-size:12px}
+.song-library-bulk.is-sharing{display:grid;grid-template-columns:1fr auto;grid-template-areas:"summary summary" "note note" "select share";align-items:center;margin-top:8px}
+.song-library-bulk.is-sharing .song-library-selection{grid-area:summary}
+.song-library-bulk.is-sharing>.song-library-bulk-heading{grid-area:select}
+.song-library-bulk.is-sharing .song-library-bulk-note{grid-area:note}
+.song-library-bulk.is-sharing .song-library-bulk-actions{grid-area:share}
+.song-library-bulk.is-sharing .song-library-bulk-actions .song-library-button{padding:0 12px;background:var(--library-selected);color:var(--library-selected-text)}
 .song-library-scroll{min-height:0;flex:1;overflow-y:auto;overscroll-behavior:contain;padding:4px 8px 16px;scrollbar-width:thin;scrollbar-color:var(--color-border-strong) transparent}
 .song-library-row{position:relative;isolation:isolate;contain:layout style;border-bottom:1px solid var(--color-border);background:var(--color-surface);color:var(--color-text);transition:background-color var(--ui-release-duration) var(--ease-ui-out)}
 .song-library-row.is-current{border-color:transparent;border-radius:10px;background:var(--library-selected)}
@@ -58,6 +64,9 @@
 .song-library-source.is-warning{color:var(--library-warning)}
 .song-library-source.is-error{color:var(--color-danger)}
 .song-library-edit-row{grid-column:1/-1;position:relative;min-width:0;padding:10px 8px 6px 44px}
+.song-library-share-choice{display:block;cursor:pointer;touch-action:manipulation}
+.song-library-share-choice .song-library-title{display:flex;align-items:center;min-height:44px}
+.song-library-share-choice:has(input:focus-visible){outline:2px solid var(--library-accent);outline-offset:-2px;border-radius:8px}
 .song-library-checkbox{position:absolute;top:10px;left:0;display:flex;align-items:center;justify-content:center;width:44px;height:44px;cursor:pointer}
 .song-library-checkbox input{width:18px;height:18px;margin:0;accent-color:var(--library-accent);cursor:pointer}
 .song-library-title-input{display:block;min-width:0;width:100%;height:44px;padding:0 8px;border:1px solid var(--color-border-strong);border-radius:8px;background:var(--color-surface);color:var(--color-text);font-size:16px;font-weight:600;line-height:24px;caret-color:var(--library-accent)}

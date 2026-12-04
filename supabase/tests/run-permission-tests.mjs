@@ -16,7 +16,7 @@ const runtime = resolve(process.argv[2]);
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const tests = process.argv.slice(3);
 if (tests.some((name) => !/^[a-z_]+\.sql$/.test(name))) throw new Error('Use SQL test filenames from supabase/tests.');
-if (!tests.length) tests.push('team_administrators.sql', 'team_member_scopes.sql', 'team_library_permissions.sql', 'team_invite_inbox.sql', 'shared_setlist_roles.sql');
+if (!tests.length) tests.push('team_administrators.sql', 'team_member_scopes.sql', 'team_library_permissions.sql', 'team_invite_inbox.sql', 'shared_setlist_roles.sql', 'song_share_imports.sql');
 const db = await openDisposablePostgres(runtime);
 try {
   for (const name of tests) {

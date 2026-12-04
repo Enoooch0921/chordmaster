@@ -1,12 +1,15 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
+import { Capacitor } from '@capacitor/core';
 import App from './App';
 import { ToastProvider } from './components/Toast';
 import type { LibraryRole, WorkspaceSnapshot } from './types';
 
 const state = vi.hoisted(() => ({
   cloud: false,
+  libraryKind: 'team' as 'team' | 'personal',
   role: 'owner' as LibraryRole,
   saveSong: vi.fn(async () => {}),
   shareBundle: vi.fn(async (_ids: string[]) => 'library-bundle-token'),
@@ -37,7 +40,7 @@ vi.mock('./lib/workspace', async original => ({
 vi.mock('./lib/repository', () => ({
   createCloudRepository: () => ({
     listLibraries: async () => [{
-      id: 'team', name: '歌曲庫測試團隊', kind: 'team', role: state.role,
+      id: state.libraryKind, name: state.libraryKind === 'team' ? '歌曲庫測試團隊' : '個人區', kind: state.libraryKind, role: state.role,
       ownerUserId: 'owner', createdAt: '', updatedAt: ''
     }],
     setActiveLibrary: vi.fn(),
@@ -68,14 +71,14 @@ const selectedSongId = () => localStorage.getItem('chordmaster.selected-song-id.
 const mount = async () => {
   localStorage.setItem('chordmaster.workspace-mode.v1', 'songs');
   localStorage.setItem('chordmaster.selected-song-id.v1', 'first');
-  if (state.cloud) localStorage.setItem('chordmaster.active-library.library-user.v1', 'team');
+  if (state.cloud) localStorage.setItem('chordmaster.active-library.library-user.v1', state.libraryKind);
   render(<MemoryRouter><ToastProvider><App /></ToastProvider></MemoryRouter>);
   await waitFor(() => expect(document.querySelector('[data-sidebar]')).not.toBeNull());
   fireEvent.mouseEnter(document.querySelector('[data-sidebar]')!.firstElementChild!);
   await waitFor(() => expect(row(fixture.songs[2].id)).not.toBeNull());
   if (state.cloud) {
     await waitFor(() => expect((state.refresh.mock.calls.at(-1) as unknown as [{ libraryId: string; enabled: boolean }])[0])
-      .toMatchObject({ libraryId: 'team', enabled: true }));
+      .toMatchObject({ libraryId: state.libraryKind, enabled: true }));
   }
   await waitFor(() => expect(within(row(fixture.songs[0].id)).getByRole('button', { name: `開啟歌曲：${fixture.songs[0].title}` })).toHaveAttribute('aria-current', 'true'));
 };
@@ -92,6 +95,7 @@ beforeEach(() => {
   localStorage.clear();
   vi.clearAllMocks();
   state.cloud = false;
+  state.libraryKind = 'team';
   state.role = 'owner';
   state.refresh.mockReturnValue(false);
   fixture = {
@@ -166,23 +170,83 @@ it('shows identical version and translation names once in team library rows and 
   expect(state.saveSong).not.toHaveBeenCalled();
 });
 
-it('shares the same complete cross-search selection as archive, with inspect/remove/clear controls', async () => {
+it('shares the song whose menu was opened, keeping the current chart selected if sharing fails or succeeds', async () => {
   state.cloud = true;
+  state.libraryKind = 'personal';
+  state.shareSingle.mockRejectedValueOnce(new Error('連線中斷'));
+  await mount();
+  const user = userEvent.setup();
+  const shareSecondSong = async () => {
+    within(row('second')).getByRole('button', { name: '歌曲操作：第二首歌曲' }).focus();
+    await user.keyboard('{Enter}');
+    expect(await screen.findByRole('menuitem', { name: '分享歌曲' })).toHaveFocus();
+    await user.keyboard('{Enter}');
+  };
+  await shareSecondSong();
+  expect(await screen.findByText(/連線中斷/)).toBeInTheDocument();
+  expect(openSong('第一首歌曲')).toHaveAttribute('aria-current', 'true');
+  await shareSecondSong();
+  const dialog = await screen.findByRole('dialog', { name: '分享〈第二首歌曲〉' });
+  expect(within(dialog).getByRole('textbox', { name: '分享連結' })).toHaveValue(`${window.location.origin}/share/library-song-token`);
+  expect(state.shareSingle).toHaveBeenLastCalledWith('song', 'second');
+  expect(state.shareBundle).not.toHaveBeenCalled();
+  expect(state.saveSong).not.toHaveBeenCalled();
+  fireEvent.click(within(dialog).getByRole('button', { name: '關閉分享' }));
+  expect(openSong('第一首歌曲')).toHaveAttribute('aria-current', 'true');
+});
+
+it('keeps oversized share selections editable and clears them when the picker is cancelled', async () => {
+  state.cloud = true;
+  state.libraryKind = 'personal';
+  fixture.songs.push(...Array.from({ length: 98 }, (_, i) => ({
+    ...fixture.songs[0], id: `extra-${i}`, title: `測試歌曲 ${i}`, updatedAt: 0
+  })));
+  await mount();
+  const enterPicker = async () => {
+    fireEvent.click(screen.getByRole('button', { name: '歌曲庫操作' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: '批次分享歌曲…' }));
+  };
+  await enterPicker();
+  fireEvent.click(screen.getByRole('button', { name: '全選目前結果' }));
+  fireEvent.click(screen.getByRole('button', { name: '分享 (101)' }));
+  expect(await screen.findByText(/每個連結最多可分享 100 首歌曲/)).toBeInTheDocument();
+  expect(state.shareBundle).not.toHaveBeenCalled();
+  expect(state.saveSong).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: '取消' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: '歌曲庫操作' })).toHaveFocus());
+  await enterPicker();
+  expect(screen.getByRole('button', { name: '分享 (0)' })).toBeDisabled();
+});
+
+it.each(['personal', 'team'] as const)('shares the complete cross-search selection in the %s library', async kind => {
+  state.cloud = true;
+  state.libraryKind = kind;
   await mount();
   fireEvent.click(screen.getByRole('button', { name: '歌曲庫操作' }));
-  fireEvent.click(await screen.findByRole('menuitem', { name: '管理歌曲' }));
-  fireEvent.click(within(row('first')).getByRole('checkbox'));
+  fireEvent.click(await screen.findByRole('menuitem', { name: kind === 'personal' ? '批次分享歌曲…' : '管理歌曲' }));
+  if (kind === 'personal') {
+    expect(screen.getByRole('heading', { name: '選擇要分享的歌曲' })).toHaveFocus();
+    expect(screen.queryByRole('textbox', { name: /歌曲名稱/ })).toBeNull();
+    fireEvent.click(within(row('first')).getByText('第一首歌曲'));
+    expect(within(row('first')).getByRole('checkbox')).toBeChecked();
+  } else {
+    fireEvent.click(within(row('first')).getByRole('checkbox'));
+  }
   const search = screen.getByRole('textbox', { name: '搜尋歌曲' });
   fireEvent.change(search, { target: { value: '第二首' } }); fireEvent.click(within(row('second')).getByRole('checkbox'));
   fireEvent.change(search, { target: { value: '第三首' } });
   fireEvent.click(screen.getByRole('button', { name: '已選 2 首' }));
   const selection = within(screen.getByRole('region', { name: '已選歌曲' }));
   expect(selection.getByText('第一首歌曲')).toBeInTheDocument(); expect(selection.getByText('第二首歌曲')).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: '刪除所選（可還原） (2)' }));
-  const archiveDialog = await screen.findByRole('alertdialog');
-  expect(archiveDialog).toHaveTextContent('要封存選取的 2 首歌曲嗎？');
-  fireEvent.click(within(archiveDialog).getByRole('button', { name: '取消' }));
-  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  if (kind === 'personal') {
+    expect(screen.queryByRole('button', { name: /刪除所選/ })).toBeNull();
+  } else {
+    fireEvent.click(screen.getByRole('button', { name: '刪除所選（可還原） (2)' }));
+    const archiveDialog = await screen.findByRole('alertdialog');
+    expect(archiveDialog).toHaveTextContent('要封存選取的 2 首歌曲嗎？');
+    fireEvent.click(within(archiveDialog).getByRole('button', { name: '取消' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  }
   fireEvent.click(selection.getByRole('button', { name: '取消選取：第一首歌曲' }));
   expect(screen.getByRole('button', { name: '分享 (1)' })).toBeEnabled();
   fireEvent.click(screen.getByRole('button', { name: '清除全部選取' }));
@@ -192,7 +256,26 @@ it('shares the same complete cross-search selection as archive, with inspect/rem
   fireEvent.change(search, { target: { value: '第三首' } });
   fireEvent.click(screen.getByRole('button', { name: '分享 (2)' }));
   await waitFor(() => expect(state.shareBundle).toHaveBeenCalledWith(['first', 'second']));
-  expect(state.saveSong.mock.calls.map(call => (call as unknown as [{ id: string }])[0].id)).toEqual(expect.arrayContaining(['first', 'second']));
+  const shareDialog = await screen.findByRole('dialog', { name: '分享 2 首歌曲' });
+  expect(within(shareDialog).getByRole('textbox', { name: '分享連結' })).toHaveValue(`${window.location.origin}/share/library-bundle-token`);
+  // Sharing existing selections must retain edits from other devices.
+  expect(state.saveSong).not.toHaveBeenCalled();
+});
+
+it('creates a public web link when sharing a personal song from the native app', async () => {
+  state.cloud = true;
+  state.libraryKind = 'personal';
+  vi.stubEnv('VITE_PUBLIC_APP_URL', '');
+  try {
+    vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+    await mount();
+    fireEvent.click(within(row('second')).getByRole('button', { name: '歌曲操作：第二首歌曲' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: '分享歌曲' }));
+    const dialog = await screen.findByRole('dialog', { name: '分享〈第二首歌曲〉' });
+    expect(within(dialog).getByRole('textbox', { name: '分享連結' })).toHaveValue('https://enoooch0921.github.io/chordmaster/share/library-song-token');
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });
 
 it('only deduplicates the selected songs, even when an unselected identical copy exists', async () => {

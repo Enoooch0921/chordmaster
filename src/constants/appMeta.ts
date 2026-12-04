@@ -94,6 +94,15 @@ const localizedMeta: Record<AppLanguage, {
     changelogEntries: [
       {
         version: APP_VERSION,
+        date: '2026-12-04',
+        title: 'Share songs from your personal library',
+        bullets: [
+          'Share one song from its menu, or select up to 100 songs for one link.',
+          'Recipients can preview the charts, sign in to import them, and choose how to handle previously imported songs.'
+        ]
+      },
+      {
+        version: '0.12.101',
         date: '2026-12-03',
         title: 'Notation shortcuts and rhythm selection',
         bullets: [
@@ -1668,6 +1677,15 @@ const localizedMeta: Record<AppLanguage, {
     changelogEntries: [
       {
         version: APP_VERSION,
+        date: '2026-12-04',
+        title: '分享個人歌曲庫裡的歌曲',
+        bullets: [
+          '從歌曲旁的選單分享單首，或從曲庫選單勾選最多 100 首，共用一條連結。',
+          '收到連結後可預覽樂譜，登入即可匯入個人歌曲庫。曾匯入的歌曲可逐首選擇另存或覆蓋。'
+        ]
+      },
+      {
+        version: '0.12.101',
         date: '2026-12-03',
         title: '編譜快捷鍵與節奏選取',
         bullets: [
