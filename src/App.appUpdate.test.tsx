@@ -253,3 +253,22 @@ it.each(['loading', 'offline'])('can apply an installed web update while authent
   await waitFor(() => expect(updateMocks.reloaded).toHaveBeenCalledOnce());
   expect(updateMocks.persisted).not.toHaveBeenCalled();
 });
+
+it('shows a committed local team draft and the cloud refusal separately, then clears the failure after retry', async () => {
+  updateMocks.saveSetlist.mockRejectedValueOnce({ code: '42501', message: 'raw server detail about a record' });
+  await startTeam('setlists');
+  const name = screen.getByRole('textbox', { name: '歌單名稱' });
+  fireEvent.change(name, { target: { value: '主日歌單測試' } });
+  const status = () => document.querySelector('[data-team-save-status]')!;
+  await waitFor(() => expect(status()).toHaveTextContent('本機草稿已備份'));
+  await waitFor(() => expect(status()).toHaveTextContent('雲端同步同步失敗'), { timeout: 5000 });
+  expect(status()).toHaveTextContent('42501');
+  expect(status()).not.toHaveTextContent('raw server detail');
+  expect((await readTeamDraft(userId, teamLibraryId))?.workspace.setlists[0].name).toBe('主日歌單測試');
+  expect(screen.getByRole('status', { name: '連線狀態: Online' })).toBeInTheDocument();
+  fireEvent.click(within(status() as HTMLElement).getByRole('button', { name: '重試同步' }));
+  await waitFor(() => expect(status()).toHaveTextContent('雲端同步已同步'));
+  expect(status()).toHaveTextContent('本機草稿無待存修改');
+  expect(status()).not.toHaveTextContent('42501');
+  expect(await readTeamDraft(userId, teamLibraryId)).toBeNull();
+}, 15000);

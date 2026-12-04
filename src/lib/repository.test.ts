@@ -529,9 +529,53 @@ describe('cloud repository shared setlist updates', () => {
       p_id: 'setlist-1', p_library_id: 'team-1', p_revision: 4, p_team_role: 'admin', p_removed: ['removed'],
       p_changes: [expect.objectContaining({ id: 'edited', override_json: expect.objectContaining({ overrideKey: 'E' }) })]
     }));
-    expect(mocks.from).toHaveBeenCalledExactlyOnceWith('setlists');
+    expect(mocks.from).not.toHaveBeenCalled();
     expect(existing.update).not.toHaveBeenCalled();
   });
+
+  it.each(['same', 'newer', 'busy-again', 'disconnected'] as const)(
+    'retries a team save rejected before reaching the database only when safe (%s)', async scenario => {
+      const previous = { ...makeSetlist(['entry']), aiRevision: 0 };
+      const next = { ...previous, name: 'Updated' };
+      const unavailable = { code: 'PGRST003', message: 'Timed out acquiring database connection' };
+      const read = vi.fn().mockResolvedValue({
+        data: { id: previous.id, library_id: 'team-1', created_by: 'other', ai_revision: 0,
+          updated_at: new Date(previous.updatedAt + (scenario === 'newer' ? 1 : 0)).toISOString() }, error: null
+      });
+      mocks.from.mockReturnValue(makeBuilder({ maybeSingle: read }));
+      mocks.rpc.mockResolvedValueOnce({ data: null, error: unavailable })
+        .mockResolvedValue(scenario === 'busy-again' ? { data: null, error: unavailable } : { data: true, error: null });
+      const repository = createRepository();
+      repository.setActiveLibrary('team-1');
+      const checkConnection = vi.fn().mockImplementationOnce(() => {}).mockImplementation(() => {
+        if (scenario === 'disconnected') throw new Error('Manual review required');
+      });
+      const save = repository.saveSetlist(next, previous, { teamRole: 'admin', beforeWrite: checkConnection });
+      if (scenario === 'same') {
+        await save;
+        expect(mocks.rpc.mock.calls[0]).toEqual(mocks.rpc.mock.calls[1]);
+        expect(checkConnection).toHaveBeenCalledTimes(3);
+      } else if (scenario === 'newer') await expect(save).rejects.toMatchObject({ code: '40001' });
+      else if (scenario === 'busy-again') await expect(save).rejects.toBe(unavailable);
+      else await expect(save).rejects.toThrow('Manual review required');
+      expect(mocks.rpc).toHaveBeenCalledTimes(scenario === 'same' || scenario === 'busy-again' ? 2 : 1);
+      expect(read).toHaveBeenCalledTimes(scenario === 'disconnected' ? 0 : 1);
+    }
+  );
+
+  it.each([{ code: '42501' }, { code: '', message: 'TypeError: Failed to fetch' }])(
+    'does not retry a semantic rejection or ambiguous write (%j)', async error => {
+      const previous = { ...makeSetlist(['entry']), aiRevision: 0 };
+      mocks.rpc.mockResolvedValue({ data: null, error });
+      const repository = createRepository();
+      repository.setActiveLibrary('team-1');
+      await expect(repository.saveSetlist({ ...previous, name: 'Updated' }, previous, {
+        teamRole: 'admin', beforeWrite: vi.fn()
+      })).rejects.toBe(error);
+      expect(mocks.from).not.toHaveBeenCalled();
+      expect(mocks.rpc).toHaveBeenCalledOnce();
+    }
+  );
 
   it('keeps the stale arrangement and its children off the wire when revision validation fails', async () => {
     const queries = makeBuilder();

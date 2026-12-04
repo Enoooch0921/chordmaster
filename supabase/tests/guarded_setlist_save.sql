@@ -43,6 +43,31 @@ $$;
 create function pg_temp.save(rev integer,body jsonb default '[]',label text default 'Concert',role_was text default null,removed text[] default '{}') returns boolean language sql as $$
   select public.save_setlist_checked('guard','list',rev,pg_temp.header(label),body,removed,role_was)
 $$;
+-- A team admin editing a project's live song reference creates the first
+-- independent score on a BPM change. Only the program copy should change.
+savepoint admin_bpm;
+insert into auth.users (id,email) values ('83000000-0000-4000-8000-000000000004','admin@guard.invalid');
+insert into public.library_members (library_id,user_id,role) values ('guard','83000000-0000-4000-8000-000000000004','admin');
+set local role authenticated;
+select pg_temp.login('83000000-0000-4000-8000-000000000004','admin-web');
+insert into public.projects (id,library_id,name,created_by,updated_by) values ('weekly','guard','Weekly',auth.uid(),auth.uid());
+insert into public.setlists (id,library_id,name,display_mode,project_id,created_by,updated_by)
+values ('program','guard','Sunday','chord-movable-key','weekly',auth.uid(),auth.uid());
+insert into public.setlist_songs (id,setlist_id,song_id,order_index,override_json)
+values ('reference','program','s',0,'{"overrideKey":"A","sectionOrder":["v"]}');
+select pg_temp.ok(public.save_setlist_checked('guard','program',0,
+  to_jsonb(program),jsonb_build_array(jsonb_build_object('id','reference','song_id','s','order_index',0,
+    'override_json',jsonb_build_object('expectedTeamRole','admin','overrideKey','A','sectionOrder',jsonb_build_array('v'),
+      'sourceEditBase',source.v,'songData',source.v||'{"tempo":121}'::jsonb))), '{}','admin'),
+  'admin can save first tempo edit on their project setlist')
+from public.setlists program, witness source where program.id='program' and source.key='source';
+select pg_temp.ok((select override_json#>>'{songData,tempo}'='121' and override_json->>'overrideKey'='A'
+  and source_baseline->'sourceContent'=(select v from witness where key='source')
+  from public.setlist_songs where id='reference'),'saved tempo and Key preserve the source baseline');
+select pg_temp.ok((select content_json=(select v from witness where key='source') from public.songs where id='s'),
+  'setlist BPM edit keeps the library score intact');
+rollback to savepoint admin_bpm;
+
 set local role authenticated;
 select pg_temp.login('83000000-0000-4000-8000-000000000001','owner-web');
 select pg_temp.ok(pg_temp.save(0),'legacy null revision is baseline zero');

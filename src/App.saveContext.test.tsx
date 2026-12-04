@@ -2,12 +2,13 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
-import { readTeamDraft } from './lib/teamDrafts';
+import { readTeamDraft, writeTeamDraft } from './lib/teamDrafts';
 import App from './App';
 import { ToastProvider } from './components/Toast';
 import { saveActiveLibraryPreference } from './lib/activeLibraryPreference';
 import { getNavigationStorageKey, saveNavigationLocation } from './lib/setlistNavigationMemory';
 import type { WorkspaceSnapshot } from './types';
+import type { WorkspaceData } from './lib/workspaceMerge';
 import type { CloudWorkspaceCache } from './lib/cloudWorkspaceCache';
 
 const state = vi.hoisted(() => ({ auth: 'authenticated', userId: 'user', cache: null as CloudWorkspaceCache | null,
@@ -31,7 +32,13 @@ vi.mock('./lib/repository', () => ({ createCloudRepository: () => ({
 vi.mock('./hooks/useLibraryWorkspaceRefresh', () => ({ useLibraryWorkspaceRefresh: state.refresh }));
 vi.mock('./hooks/useJoinedWorkspaceRefresh', () => ({ useJoinedWorkspaceRefresh: () => false }));
 vi.mock('./hooks/useSongEditingPresence', () => ({ useSongEditingPresence: () => ({ editors: [], failed: false }) }));
-vi.mock('./hooks/useTeamWorkspaceDraft', () => ({ useTeamWorkspaceDraft: () => ({ ready: true, pending: null, error: null, dismiss: vi.fn(), restored: vi.fn() }) }));
+vi.mock('./hooks/useTeamWorkspaceDraft', () => ({
+  useTeamWorkspaceDraft: ({ baseline }: { baseline: WorkspaceData }) => ({
+    ready: true, status: 'idle', pending: null, error: null, dismiss: vi.fn(), restored: vi.fn(),
+    backupForCloudSave: (userId: string, libraryId: string, _initial: WorkspaceData, contents: WorkspaceData) =>
+      writeTeamDraft(userId, libraryId, contents, baseline),
+  }),
+}));
 vi.mock('./components/useAnchoredPortalPanel', () => ({ useAnchoredPortalPanel: () => ({
   panelStyle: { position: 'fixed', top: 0, left: 0 }, placement: 'bottom', isPositioned: true, transformOrigin: 'top right'
 }) }));

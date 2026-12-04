@@ -9,12 +9,20 @@ type Options = {
 const scopeOf = (options: Options) => options.enabled && options.userId && options.libraryId
   ? `${options.userId}/${options.libraryId}` : null;
 
+export type TeamDraftStatus = 'checking' | 'idle' | 'saving' | 'saved' | 'failed' | 'recoverable' | 'unreadable';
+
+const sameWorkspace = (a: WorkspaceData, b: WorkspaceData) =>
+  a.songs === b.songs && a.setlists === b.setlists && a.projects === b.projects;
+
 export function useTeamWorkspaceDraft(options: Options) {
   const { userId, libraryId, loading, dirty, workspace, baseline } = options;
   const scope = scopeOf(options);
   const [state, setState] = useState<{
     scope: string | null; ready: boolean; pending: TeamDraft | null; error: string | null;
   }>({ scope: null, ready: false, pending: null, error: null });
+  const [receipt, setReceipt] = useState<{
+    scope: string; workspace: WorkspaceData; status: 'saved' | 'failed';
+  } | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const generation = useRef(0);
@@ -29,6 +37,7 @@ export function useTeamWorkspaceDraft(options: Options) {
   useEffect(() => {
     const token = ++generation.current;
     writableScope.current = null;
+    setReceipt(null);
     setState({ scope, ready: false, pending: null, error: null });
     if (!scope || loading) return;
     void readTeamDraft(userId!, libraryId!).then((draft) => {
@@ -42,18 +51,29 @@ export function useTeamWorkspaceDraft(options: Options) {
     return () => { generation.current += 1; writableScope.current = null; };
   }, [scope, loading, userId, libraryId, loadAttempt]);
 
-  const save = (snapshot: Options) => {
-    const target = scopeOf(snapshot);
-    if (!target || snapshot.loading || !snapshot.dirty || writableScope.current !== target) return;
+  const persistDraft = (snapshot: Options, contents = snapshot.workspace) => {
+    const target = scopeOf(snapshot)!;
     const token = generation.current;
     const version = ++writeVersion.current;
-    void writeTeamDraft(snapshot.userId!, snapshot.libraryId!, snapshot.workspace, snapshot.baseline).then(() => {
-      if (generation.current !== token || version !== writeVersion.current || scopeOf(latest.current) !== target) return;
+    const currentWrite = () => generation.current === token && version === writeVersion.current
+      && scopeOf(latest.current) === target && latest.current.dirty
+      && sameWorkspace(latest.current.workspace, snapshot.workspace);
+    const operation = writeTeamDraft(snapshot.userId!, snapshot.libraryId!, contents, snapshot.baseline);
+    void operation.then(() => {
+      if (!currentWrite()) return;
+      setReceipt({ scope: target, workspace: snapshot.workspace, status: 'saved' });
       setState((current) => current.error ? { ...current, error: null } : current);
-    }).catch(() => {
-      if (generation.current !== token || version !== writeVersion.current || scopeOf(latest.current) !== target || !latest.current.dirty) return;
+    }, () => {
+      if (!currentWrite()) return;
+      setReceipt({ scope: target, workspace: snapshot.workspace, status: 'failed' });
       setState((current) => ({ ...current, error: '暫時無法備份至此裝置，系統會自動重試；連線時仍可儲存至雲端。' }));
     });
+    return operation;
+  };
+  const save = (snapshot: Options) => {
+    const target = scopeOf(snapshot);
+    if (!target || snapshot.loading || !snapshot.dirty || writableScope.current !== target) return null;
+    return persistDraft(snapshot);
   };
   const saveLatest = useRef(save);
   saveLatest.current = save;
@@ -61,7 +81,8 @@ export function useTeamWorkspaceDraft(options: Options) {
   useEffect(() => {
     if (!ready || pending || writableScope.current !== scope) return;
     if (!dirty) {
-      // A successful cloud save makes a previous local-write warning obsolete.
+      // A clean workspace has no edits that still need a recovery copy.
+      setReceipt(null);
       setState((current) => current.error ? { ...current, error: null } : current);
       return;
     }
@@ -100,7 +121,14 @@ export function useTeamWorkspaceDraft(options: Options) {
     };
   }, []);
 
+  let status: TeamDraftStatus = 'idle';
+  if (!ready) status = error ? 'unreadable' : 'checking';
+  else if (pending) status = 'recoverable';
+  else if (dirty) status = receipt?.scope === scope && sameWorkspace(receipt.workspace, workspace)
+    ? receipt.status : 'saving';
+
   return {
+    status,
     ready,
     pending,
     error,
@@ -109,7 +137,17 @@ export function useTeamWorkspaceDraft(options: Options) {
       const target = scopeOf(snapshot);
       if (!target || snapshot.loading || !snapshot.dirty || writableScope.current !== target
           || snapshot.userId !== expectedUserId || snapshot.libraryId !== expectedLibraryId) return null;
-      return writeTeamDraft(expectedUserId, expectedLibraryId, snapshot.workspace, snapshot.baseline);
+      return persistDraft(snapshot);
+    },
+    // A delayed cloud request must not replace a newer edit's recovery copy.
+    backupForCloudSave: (expectedUserId: string, expectedLibraryId: string, initial: WorkspaceData, contents: WorkspaceData, queued: boolean) => {
+      const snapshot = latest.current;
+      if (snapshot.userId !== expectedUserId || snapshot.libraryId !== expectedLibraryId
+          || !scope || writableScope.current !== scope) {
+        throw new Error('目前無法寫入這個團隊的本機草稿。');
+      }
+      if (queued && snapshot.dirty && !sameWorkspace(initial, snapshot.workspace)) return persistDraft(snapshot);
+      return persistDraft({ ...snapshot, workspace: initial }, contents);
     },
     dismiss: async () => {
       if (!userId || !libraryId) return;

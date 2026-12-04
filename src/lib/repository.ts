@@ -82,6 +82,7 @@ const SONG_SELECT = 'id, library_id, title, content_json, client_legacy_id, arch
 
 interface LibraryRowIdentity {
   ai_revision?: number | null;
+  updated_at?: string;
   id: string;
   library_id: string;
   created_by: string;
@@ -1698,7 +1699,11 @@ export const createCloudRepository = (params: {
       throw new Error('Supabase is not configured.');
     }
 
-    const existingSetlist = await getWritableLibraryRow('setlists', setlist.id, libraryId);
+    // A loaded revision (including zero) identifies the guarded save path.
+    // The RPC locks the parent and checks its library, role and revision.
+    const guardedBaseline = previousSetlist?.id === setlist.id && previousSetlist.aiRevision !== undefined
+      ? previousSetlist : undefined;
+    const existingSetlist = guardedBaseline ? null : await getWritableLibraryRow('setlists', setlist.id, libraryId);
     const updatedAtIso = new Date(setlist.updatedAt || Date.now()).toISOString();
     const payload = {
       id: setlist.id,
@@ -1707,7 +1712,7 @@ export const createCloudRepository = (params: {
       display_mode: setlist.displayMode,
       archived: setlist.archived ?? false,
       project_id: setlist.projectId ?? null,
-      created_by: existingSetlist?.created_by ?? params.userId,
+      created_by: existingSetlist?.created_by ?? guardedBaseline?.createdBy ?? params.userId,
       updated_by: params.userId,
       updated_at: updatedAtIso
     };
@@ -1722,8 +1727,7 @@ export const createCloudRepository = (params: {
       const { rows, changedRows } = setlistEntryChanges(setlist, previousSetlist, options);
       const retained = new Set(rows.map(row => row.id));
       const previousIds = previousSetlist?.songs.map(entry => entry.id) ?? await readSetlistEntryIds(setlist.id);
-      options?.beforeWrite?.();
-      const { data, error } = await supabase.rpc('save_setlist_checked', {
+      const args = {
         p_library_id: libraryId,
         p_id: setlist.id,
         p_revision: setlist.aiRevision ?? previousSetlist?.aiRevision ?? 0,
@@ -1731,7 +1735,23 @@ export const createCloudRepository = (params: {
         p_changes: changedRows,
         p_removed: previousIds.filter(id => !retained.has(id)),
         p_team_role: options?.teamRole ?? null
-      });
+      };
+      options?.beforeWrite?.();
+      let result = await supabase.rpc('save_setlist_checked', args);
+      // PostgREST pool acquisition timed out before a transaction started.
+      // Retry once only after rechecking this team, connection, and setlist.
+      if (result.error?.code === 'PGRST003' && guardedBaseline && options?.teamRole && options.beforeWrite) {
+        await new Promise(resolve => setTimeout(resolve, TRANSIENT_FETCH_RETRY_DELAYS_MS[0]));
+        options.beforeWrite();
+        const current = await getWritableLibraryRow('setlists', setlist.id, libraryId);
+        if (!current?.updated_at || Date.parse(current.updated_at) !== guardedBaseline.updatedAt
+          || (current.ai_revision ?? 0) !== guardedBaseline.aiRevision) {
+          throw Object.assign(new Error('The cloud setlist changed. Review it before saving.'), { code: '40001' });
+        }
+        options.beforeWrite();
+        result = await supabase.rpc('save_setlist_checked', args);
+      }
+      const { data, error } = result;
       if (!error) {
         if (data === true) return;
         throw new Error('The setlist save was not confirmed.');

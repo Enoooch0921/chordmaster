@@ -84,6 +84,8 @@ import AppUpdateNotice from './components/AppUpdateNotice';
 import { useInvitationTransition } from './components/InvitationTransition';
 import { invitationTarget } from './lib/invitationJourney';
 import TeamDraftRecovery from './components/TeamDraftRecovery';
+import { TeamSaveStatus, teamSaveLabels, type TeamCloudStatus } from './components/TeamSaveStatus';
+import { workspaceSaveError } from './lib/workspaceSaveError';
 import { useTeamWorkspaceDraft } from './hooks/useTeamWorkspaceDraft';
 import { useJoinedWorkspaceRefresh } from './hooks/useJoinedWorkspaceRefresh';
 import { getJoinedSetlistAccess, isSetlistWritePermissionError, type JoinedWorkspace } from './lib/joinedWorkspaceRefresh';
@@ -94,7 +96,7 @@ import { useGuitaristMode } from './hooks/useGuitaristMode';
 import { useSetlistBarNumberPreference, useSetlistBarRowPreference, useSetlistDisplayModePreference } from './hooks/useSetlistDisplayModePreference';
 import { useSongEditingPresence } from './hooks/useSongEditingPresence';
 import { SongEditingNotice } from './components/SongEditingNotice';
-import { writeTeamDraft, removeTeamDraft, restoreTeamDraft } from './lib/teamDrafts';
+import { removeTeamDraft, restoreTeamDraft } from './lib/teamDrafts';
 import { downloadRecoveryData, setRecoverySnapshot } from './lib/recovery';
 import { aiReviewUrl } from './lib/aiNavigation';
 /**
@@ -1761,6 +1763,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   const [authUiError, setAuthUiError] = useState<string | null>(null);
   const [authUiMessage, setAuthUiMessage] = useState<string | null>(null);
   const [syncStatus, setSyncStatus] = useState<'saved' | 'syncing' | 'offline' | 'failed'>(cacheIdentityEligible ? 'offline' : 'saved');
+  const [teamSaveFailure, setTeamSaveFailure] = useState<{ scope: string; detail: string } | null>(null);
   const [isLoadingCloudWorkspace, setIsLoadingCloudWorkspace] = useState(false);
   const [workspaceBootstrap, setWorkspaceBootstrap] = useState<{
     userId: string; libraryName: string | null; ready: boolean; error: string | null;
@@ -2598,15 +2601,39 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${connectionMode !== 'online' ? 'bg-amber-500' : 'bg-emerald-500'}`} />
     {connectionLabel}
   </span> : null;
-  const syncStatusLabel = isOfflineMode ? offlineModeLabel : syncStatus === 'offline'
+  const showTeamSaveStatus = isTeamWorkspace && !(isSetlistMode && isJoinedSetlist);
+  const editorHasDraft = Boolean(previewEditSession?.dirty);
+  const localDraftStatus = editorHasDraft ? 'editing' : teamDraft.status;
+  const teamEditsPending = workspaceIsDirty || editorHasDraft || Boolean(teamDraft.pending);
+  let teamCloudStatus: TeamCloudStatus = syncStatus === 'offline' ? 'pending' : syncStatus;
+  if (isOfflineMode) teamCloudStatus = teamEditsPending ? 'offline' : 'disconnected';
+  else if (usingStartupCache || isLoadingCloudWorkspace || isSwitchingLibrary || connectionMode === 'checking') teamCloudStatus = 'checking';
+  else if (teamEditsPending && (syncStatus === 'saved' || syncStatus === 'offline')) {
+    teamCloudStatus = !isAutoSaveEnabled || Boolean(teamDraft.pending) || (teamSaveScope && teamDraftsAwaitingReview.current.has(teamSaveScope))
+      ? 'manual' : 'pending';
+  }
+  const teamLabels = teamSaveLabels(language, localDraftStatus ?? 'checking', teamCloudStatus);
+  const cloudFailureDetail = teamCloudStatus === 'failed' && teamSaveFailure && teamSaveFailure.scope === teamSaveScope ? teamSaveFailure.detail : null;
+  const cloudSaveAction = (teamCloudStatus === 'failed' || teamCloudStatus === 'manual') && !teamDraft.pending && !editorHasDraft
+    ? { label: teamCloudStatus === 'failed' ? (language === 'zh' ? '重試同步' : 'Retry sync') : copy.saveChanges,
+      onClick: () => { void handleSaveLibrary(); } }
+    : undefined;
+  const teamSaveRows = <TeamSaveStatus labels={teamLabels} draftStatus={localDraftStatus} cloudStatus={teamCloudStatus}
+    error={cloudFailureDetail} action={cloudSaveAction} />;
+  const syncStatusLabel = showTeamSaveStatus ? teamLabels.cloudValue : isOfflineMode ? offlineModeLabel : syncStatus === 'offline'
     ? (language === 'zh' ? '等待同步' : 'Waiting to sync')
     : syncStatus === 'saved' ? copy.cloudSyncSaved
     : syncStatus === 'syncing' ? copy.cloudSyncSyncing : copy.cloudSyncFailed;
-  const syncStatusFeedback = isOfflineMode ? connectionDetail : isTeamWorkspace && syncStatus === 'saved' && !libraryWorkspaceRefreshFailed
+  const syncStatusSummary = isOfflineMode ? connectionDetail : isTeamWorkspace && teamCloudStatus === 'saved' && !libraryWorkspaceRefreshFailed
     ? `${syncStatusLabel} · ${language === 'zh' ? '歌曲庫自動同步' : 'Song library sync is automatic'}`
     : syncStatusLabel;
-  // Colour tone for the compact sync-status indicator in the collapsed sidebar.
-  const syncStatusTone = isOfflineMode ? 'bg-amber-50 text-amber-700 ring-amber-200/70 hover:bg-amber-100' : syncStatus === 'failed'
+  const syncStatusFeedback = showTeamSaveStatus
+    ? [`${teamLabels.draftLabel} · ${teamLabels.draftValue}`, `${teamLabels.cloudLabel} · ${syncStatusSummary}`, cloudFailureDetail].filter(Boolean).join(' / ')
+    : syncStatusSummary;
+  const syncWaiting = showTeamSaveStatus && ['pending', 'manual', 'checking'].includes(teamCloudStatus);
+  const syncStatusTone = syncWaiting ? 'bg-gray-100 text-gray-600 ring-gray-200/70 hover:bg-gray-200'
+    : isOfflineMode ? 'bg-amber-50 text-amber-700 ring-amber-200/70 hover:bg-amber-100'
+    : syncStatus === 'failed'
     ? 'bg-rose-50 text-rose-600 ring-rose-200/70 hover:bg-rose-100'
     : syncStatus === 'syncing'
       ? 'bg-indigo-50 text-indigo-600 ring-indigo-200/70 hover:bg-indigo-100'
@@ -2744,7 +2771,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     <AnimatedPopover open={isToolbarOverflowMenuOpen} role="menu" shellClassName="absolute right-0 top-full z-30 mt-2" className="w-60 rounded-2xl border border-gray-200 bg-white p-1.5 shadow-xl dark:border-[color:var(--color-border)] dark:bg-[color:var(--color-surface-raised)]">
       {isAuthenticated ? (
         <>
-          <div role="status" className={`flex items-center gap-2 rounded-xl px-3 py-1.5 text-xs font-semibold ${
+          {showTeamSaveStatus ? <div className="px-3 py-1.5">{teamSaveRows}</div> : <div role="status" className={`flex items-center gap-2 rounded-xl px-3 py-1.5 text-xs font-semibold ${
             syncStatus === 'failed'
               ? 'bg-rose-50 text-rose-700'
               : isOfflineMode
@@ -2753,7 +2780,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
           }`}>
             {isOfflineMode ? <CloudOff size={13} /> : <Cloud size={13} />}
             <span className="truncate">{syncStatusLabel}</span>
-          </div>
+          </div>}
           <div role="separator" className="my-1.5 border-t border-gray-100 dark:border-[color:var(--color-border)]" />
         </>
       ) : null}
@@ -3455,14 +3482,17 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     };
   }, [authenticatedUser, isTeamWorkspace, linkedTeamSourceSignature, songs]);
 
+  const isCurrentSaveWorkspace = (repository: typeof cloudRepositoryRef.current) =>
+    cloudRepositoryRef.current === repository && activeLibraryIdRef.current === activeLibraryId;
+
   const performWorkspacePersistence = async (
     nextSongs: StoredSong[],
     nextSetlists: Setlist[],
     nextProjects: Project[],
-    request: { manual: boolean; leavingLibrary: boolean; epoch: number; startedOnline: boolean; repository: ReturnType<typeof createCloudRepository> | null }
+    request: { queued: boolean; manual: boolean; leavingLibrary: boolean; epoch: number; startedOnline: boolean; repository: ReturnType<typeof createCloudRepository> | null }
   ) => {
     const { leavingLibrary, repository } = request;
-    if (cloudRepositoryRef.current !== repository || (isTeamWorkspace && activeLibraryIdRef.current !== activeLibraryId)) {
+    if (!isCurrentSaveWorkspace(repository)) {
       throw new Error(copy.authUnavailable);
     }
     const connectionUnchanged = () => request.startedOnline && navigator.onLine !== false
@@ -3471,7 +3501,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       ? '團隊修改已保留在本機，請重新連線後按「儲存修改」確認上傳。'
       : 'Team edits are kept locally. Reconnect and use Save Changes to upload them.';
     const assertTeamSaveConnection = () => {
-      if (!connectionUnchanged() || cloudRepositoryRef.current !== repository || activeLibraryIdRef.current !== activeLibraryId) {
+      if (!connectionUnchanged() || !isCurrentSaveWorkspace(repository)) {
         if (teamSaveScope) teamDraftsAwaitingReview.current.add(teamSaveScope);
         throw new Error(reviewRequiredMessage);
       }
@@ -3491,9 +3521,8 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       if (!teamDraft.ready) throw new Error('正在讀取本機團隊草稿，請稍候。');
       if (teamDraft.pending) throw new Error('請先處理本機團隊草稿。');
       try {
-        await writeTeamDraft(authenticatedUser.id, activeLibraryId,
-          { songs: nextSongs, setlists: nextSetlists, projects: nextProjects },
-          { songs: savedSongs, setlists: savedSetlists, projects: savedProjects });
+        await teamDraft.backupForCloudSave(authenticatedUser.id, activeLibraryId,
+          { ...input, projects: nextProjects }, { songs: nextSongs, setlists: nextSetlists, projects: nextProjects }, request.queued);
       } catch (error) {
         // A full local disk must not prevent an available cloud save.
         localStorageError = error;
@@ -3507,6 +3536,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         localStorageError = error;
       }
     }
+    if (!isCurrentSaveWorkspace(repository)) throw new Error(copy.authUnavailable);
     const savedAt = localSavedAt ?? Date.now();
 
     if (!authenticatedUser || !repository) {
@@ -3559,9 +3589,11 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       return;
     }
 
+    let permissionFailureDetail: string | null = null;
     try {
       const requiresReview = Boolean(teamSaveScope && teamDraftsAwaitingReview.current.has(teamSaveScope));
       if (requiresReview && !request.manual) throw new Error(reviewRequiredMessage);
+      if (teamSaveScope) setTeamSaveFailure(null);
       setSyncStatus('syncing');
       let teamRoleAtSave = isTeamWorkspace ? activeLibraryRoleRef.current : undefined;
       if (isTeamWorkspace) {
@@ -3601,7 +3633,8 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
           const draftMessage = localStorageError
             ? (language === 'zh' ? '本機草稿寫入失敗，請保留頁面並下載目前修改。' : 'The local draft could not be saved. Keep this page open and download your changes.')
             : (language === 'zh' ? '修改已保留在本機團隊草稿，請由有權限的人協助處理。' : 'Changes remain in your local team draft. Ask someone with the required access to help.');
-          throw new Error(`${language === 'zh' ? messages[error.code] : error.message}\n\n${draftMessage}`);
+          permissionFailureDetail = `${language === 'zh' ? messages[error.code] : error.message}\n\n${draftMessage}`;
+          throw new Error(permissionFailureDetail);
         }
       }
       await syncWorkspaceDiff({
@@ -3620,6 +3653,10 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         teamDraftsAwaitingReview.current.delete(teamSaveScope);
       }
     } catch (error) {
+      const belongsToCurrentWorkspace = isCurrentSaveWorkspace(repository);
+      if (teamSaveScope && belongsToCurrentWorkspace) {
+        setTeamSaveFailure({ scope: teamSaveScope, detail: workspaceSaveError(error, language) });
+      }
       if (teamSaveScope && isTemporaryWorkspaceFailure(error)) teamDraftsAwaitingReview.current.add(teamSaveScope);
       let pendingSyncError: unknown = null;
       if (!isTeamWorkspace) {
@@ -3634,12 +3671,15 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
             projects: cloneSong(nextProjects),
             savedAt
           });
-          queuedEditSource.current = { ...input, projects: nextProjects, userId: authenticatedUser.id, libraryId: activeLibraryId, savedAt };
-          if (isTemporaryWorkspaceFailure(error)) retryPendingSave.current?.();
+          if (belongsToCurrentWorkspace) {
+            queuedEditSource.current = { ...input, projects: nextProjects, userId: authenticatedUser.id, libraryId: activeLibraryId, savedAt };
+            if (isTemporaryWorkspaceFailure(error)) retryPendingSave.current?.();
+          }
         } catch (pendingError) {
           pendingSyncError = pendingError;
         }
       }
+      if (!belongsToCurrentWorkspace) throw new Error(copy.authUnavailable);
       setSyncStatus(navigator.onLine ? 'failed' : 'offline');
       if (leavingLibrary && isTemporaryWorkspaceFailure(error) && (isTeamWorkspace ? !localStorageError : !pendingSyncError)) {
         toast.info(isTeamWorkspace
@@ -3647,10 +3687,9 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
           : (language === 'zh' ? '個人區的修改已加入待同步佇列。' : 'Personal edits are queued for sync.'));
         return;
       }
-      const fallbackMessage = language === 'zh'
-        ? '雲端儲存失敗，請確認網路後再試一次。'
-        : 'Cloud save failed. Please check your connection and try again.';
-      const detail = error instanceof Error && error.message.trim() ? error.message.trim() : '';
+      const fallbackMessage = language === 'zh' ? '這次修改尚未確認同步。' : 'Cloud sync has not been confirmed.';
+      const detail = permissionFailureDetail ?? (error instanceof Error && error.message === reviewRequiredMessage
+        ? reviewRequiredMessage : workspaceSaveError(error, language));
       const pendingDetail = isTeamWorkspace && localStorageError
         ? (language === 'zh' ? '本機草稿也無法儲存，請保留目前頁面。' : 'The local draft could not be saved either. Keep this page open.')
         : pendingSyncError
@@ -3666,8 +3705,10 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         savePendingSync(null, { userId: authenticatedUser.id, libraryId: activeLibraryId! });
       }
     } catch {
+      if (!isCurrentSaveWorkspace(repository)) return;
       toast.info(language === 'zh' ? '雲端已儲存，但無法清除本機待同步記錄。' : 'Saved to the cloud, but the local pending-sync record could not be cleared.');
     }
+    if (!isCurrentSaveWorkspace(repository)) return;
     adoptSavedTimes();
     setSavedSongs(cloneSong(nextSongs));
     setSavedSetlists(cloneSong(nextSetlists));
@@ -3694,7 +3735,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     }
 
     const previousPersistence = workspacePersistenceInFlightRef.current;
-    const request = { epoch: connectionEpoch.current, startedOnline: navigator.onLine !== false,
+    const request = { queued: Boolean(previousPersistence), epoch: connectionEpoch.current, startedOnline: navigator.onLine !== false,
       repository: cloudRepositoryRef.current, manual: options.manual === true,
       leavingLibrary: options.allowDuringLibraryTransition === true };
     const operation = (async () => {
@@ -3718,6 +3759,13 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       }
     );
     return operation;
+  };
+
+  const saveWorkspaceInBackground = (nextSongs: StoredSong[], nextSetlists: Setlist[], nextProjects = projects) => {
+    const repository = cloudRepositoryRef.current;
+    void persistWorkspace(nextSongs, nextSetlists, nextProjects).catch(() => {
+      if (isCurrentSaveWorkspace(repository)) setSyncStatus(navigator.onLine ? 'failed' : 'offline');
+    });
   };
 
   const historyScope = JSON.stringify([authenticatedUser?.id ?? 'local', activeLibraryId ?? 'local']);
@@ -4096,9 +4144,11 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   };
 
   const handleSaveLibrary = useStableEvent(async () => {
+    const repository = cloudRepositoryRef.current;
     try {
       await persistWorkspace(songs, setlists, projects, { manual: true });
     } catch (error) {
+      if (!isCurrentSaveWorkspace(repository)) return;
       toast.error(error instanceof Error ? error.message : copy.cloudSyncFailed);
     }
   });
@@ -5011,9 +5061,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     recordHistory('新增專案', 'new project', [{resource:'project',id:newProject.id,before:null,after:newProject}],undefined,
       {trashResources:[{type:'project',id:newProject.id}],inverseTrash:true});
     setProjects(nextProjects);
-    void persistWorkspace(songs, setlists, nextProjects).catch(() => {
-      setSyncStatus(navigator.onLine ? 'failed' : 'offline');
-    });
+    saveWorkspaceInBackground(songs, setlists, nextProjects);
   };
 
   const handleRenameProject = (projectId: string, nextName: string) => {
@@ -5030,9 +5078,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     );
     recordHistory('專案重新命名', 'project rename', [{ resource: 'project', id: projectId, before: target, after: nextProjects.find(item => item.id === projectId)! }]);
     setProjects(nextProjects);
-    void persistWorkspace(songs, setlists, nextProjects).catch(() => {
-      setSyncStatus(navigator.onLine ? 'failed' : 'offline');
-    });
+    saveWorkspaceInBackground(songs, setlists, nextProjects);
   };
 
   const handleSetProjectArchived = (projectId: string, archived: boolean) => {
@@ -5054,9 +5100,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       setSelectedSetlistId(null);
       setSelectedSetlistSongId(null);
     }
-    void persistWorkspace(songs, setlists, nextProjects).catch(() => {
-      setSyncStatus(navigator.onLine ? 'failed' : 'offline');
-    });
+    saveWorkspaceInBackground(songs, setlists, nextProjects);
     toast.success(archived
       ? (language === 'zh' ? '已將專案歸檔。' : 'Project archived.')
       : (language === 'zh' ? '已將專案取消歸檔。' : 'Project restored from archive.'));
@@ -5151,9 +5195,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     }
     if (projectMembersTargetId === projectId) setProjectMembersTargetId(null);
     if (!authenticatedUser || !cloudRepositoryRef.current) {
-      void persistWorkspace(songs, nextSetlists, nextProjects).catch(() => {
-        setSyncStatus(navigator.onLine ? 'failed' : 'offline');
-      });
+      saveWorkspaceInBackground(songs, nextSetlists, nextProjects);
     }
   };
 
@@ -5193,9 +5235,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     );
     recordHistory('歌單分類變更', 'setlist move', [{ resource: 'setlist', id: target.id, before: target, after: nextSetlists.find(item => item.id === target.id)! }]);
     setSetlists(nextSetlists);
-    void persistWorkspace(songs, nextSetlists).catch(() => {
-      setSyncStatus(navigator.onLine ? 'failed' : 'offline');
-    });
+    saveWorkspaceInBackground(songs, nextSetlists);
     const projectName = nextProjectId
       ? projects.find((item) => item.id === nextProjectId)?.name ?? ''
       : language === 'zh' ? '歌單根目錄' : 'Setlist root';
@@ -5282,9 +5322,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     if (mode === 'move' && setlistPanelView !== 'list' && selectedSetlistId && setlistIds.includes(selectedSetlistId)) {
       handleSetlistProjectFilterChange(nextProjectId ? {kind:'owned-project',projectId:nextProjectId} : {kind:'all'});
     }
-    void persistWorkspace(songs, nextSetlists).catch(() => {
-      setSyncStatus(navigator.onLine ? 'failed' : 'offline');
-    });
+    saveWorkspaceInBackground(songs, nextSetlists);
   };
 
   const handleProjectPickerSelect = (nextProjectId: string | null) => {
@@ -5323,9 +5361,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     recordHistory(archived ? '歌單歸檔' : '取消歌單歸檔', archived ? 'setlist archive' : 'setlist unarchive', targets.map(item => ({ resource: 'setlist', id: item.id, before: item, after: nextSetlists.find(next => next.id === item.id)! })));
     setSetlists(nextSetlists);
     exitMultiSelect();
-    void persistWorkspace(songs, nextSetlists).catch(() => {
-      setSyncStatus(navigator.onLine ? 'failed' : 'offline');
-    });
+    saveWorkspaceInBackground(songs, nextSetlists);
     toast.success(language === 'zh'
       ? `已${archived ? '歸檔' : '取消歸檔'} ${targets.length} 份歌單`
       : `${archived ? 'Archived' : 'Restored'} ${targets.length} setlist${targets.length === 1 ? '' : 's'}`);
@@ -5373,9 +5409,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     }
     setSetlists(nextSetlists);
     exitMultiSelect();
-    if (!repository) void persistWorkspace(songs, nextSetlists).catch(() => {
-      setSyncStatus(navigator.onLine ? 'failed' : 'offline');
-    });
+    if (!repository) saveWorkspaceInBackground(songs, nextSetlists);
     toast.success(language === 'zh' ? `已刪除 ${targets.length} 份歌單` : `Deleted ${targets.length} setlist${targets.length === 1 ? '' : 's'}`);
   };
 
@@ -5420,9 +5454,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     recordHistory('複製歌單', 'copy setlist', [{resource:'setlist',id:newSetlist.id,before:null,after:newSetlist}],undefined,
       {trashResources:[{type:'setlist',id:newSetlist.id}],inverseTrash:true});
     setSetlists(nextSetlists);
-    void persistWorkspace(songs, nextSetlists).catch(() => {
-      setSyncStatus(navigator.onLine ? 'failed' : 'offline');
-    });
+    saveWorkspaceInBackground(songs, nextSetlists);
     const projectName = nextProjectId
       ? projects.find((item) => item.id === nextProjectId)?.name ?? ''
       : language === 'zh' ? '歌單根目錄' : 'Setlist root';
@@ -6050,9 +6082,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       setSetlistSongSearchQuery('');
     }
 
-    if (!repository) void persistWorkspace(songs, remainingSetlists).catch(() => {
-      setSyncStatus(navigator.onLine ? 'failed' : 'offline');
-    });
+    if (!repository) saveWorkspaceInBackground(songs, remainingSetlists);
   };
 
   const handleSetSetlistArchived = (setlistId: string, archived: boolean) => {
@@ -6085,9 +6115,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       setSelectedSetlistSongId(null);
     }
 
-    void persistWorkspace(songs, nextSetlists).catch(() => {
-      setSyncStatus(navigator.onLine ? 'failed' : 'offline');
-    });
+    saveWorkspaceInBackground(songs, nextSetlists);
 
     toast.success(archived ? copy.setlistArchived : copy.setlistUnarchived);
   };
@@ -8502,9 +8530,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     autoSaveTimeoutRef.current = window.setTimeout(() => {
       autoSaveTimeoutRef.current = null;
       if (teamSaveScope && (teamDraftsAwaitingReview.current.has(teamSaveScope) || epoch !== connectionEpoch.current)) return;
-      void persistWorkspace(songs, setlists, projects).catch(() => {
-        setSyncStatus(navigator.onLine ? 'failed' : 'offline');
-      });
+      saveWorkspaceInBackground(songs, setlists, projects);
     }, 1000);
 
     return () => {
@@ -12191,12 +12217,16 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
 
   const desktopSetlistSavedFooter = (
     <div className={isPhoneViewport ? 'flex shrink-0 items-center justify-between gap-2 border-t border-gray-200 px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]' : 'shrink-0 border-t border-gray-200 px-5 py-4'}>
-      <div className={`text-xs font-medium ${workspaceIsDirty ? 'text-amber-600' : 'text-gray-500'}`}>
-        {workspaceIsDirty ? copy.unsavedChanges : formatSavedAt(lastSavedAt, language)}
-      </div>
-      {!isPhoneViewport && <div className="mt-1 text-xs text-gray-400">
-        {isAutoSaveEnabled ? copy.autoSavedHint : copy.manualSaveHint}
-      </div>}
+      {showTeamSaveStatus ? teamSaveRows : (
+        <>
+          <div className={`text-xs font-medium ${workspaceIsDirty ? 'text-amber-600' : 'text-gray-500'}`}>
+            {workspaceIsDirty ? copy.unsavedChanges : formatSavedAt(lastSavedAt, language)}
+          </div>
+          {!isPhoneViewport && <div className="mt-1 text-xs text-gray-400">
+            {isAutoSaveEnabled ? copy.autoSavedHint : copy.manualSaveHint}
+          </div>}
+        </>
+      )}
       <div className={`${isPhoneViewport ? 'shrink-0 text-[10px]' : 'mt-2 text-[11px]'} font-semibold tabular-nums text-gray-400`}>
         v{APP_VERSION}
       </div>
@@ -13315,7 +13345,8 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                         if (usingStartupCache) {
                           toast.info(connectionDetail);
                           if (!cacheConnecting) { retryAuthentication?.(); setWorkspaceBootstrapAttempt(attempt => attempt + 1); }
-                        } else if (isOfflineMode) toast.info(connectionDetail);
+                        } else if (isOfflineMode) toast.info(showTeamSaveStatus ? syncStatusFeedback : connectionDetail);
+                        else if (syncWaiting || syncStatus === 'syncing') toast.info(syncStatusFeedback);
                         else if (syncStatus === 'failed') toast.error(syncStatusFeedback);
                         else toast.success(syncStatusFeedback);
                       }}
@@ -13323,8 +13354,10 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                       title={`${language === 'zh' ? '同步狀態' : 'Sync status'}: ${syncStatusFeedback}`}
                       aria-label={`${language === 'zh' ? '同步狀態' : 'Sync status'}: ${syncStatusFeedback}`}
                     >
-                      {syncStatus === 'syncing'
-                        ? <LoaderCircle size={18} className="animate-spin" />
+                      {syncWaiting
+                        ? <Cloud size={18} />
+                        : syncStatus === 'syncing'
+                        ? <LoaderCircle size={18} className="motion-safe:animate-spin" />
                         : isOfflineMode
                           ? <CloudOff size={18} />
                           : syncStatus === 'failed'
@@ -14406,13 +14439,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                 <div className="flex min-w-0 flex-wrap items-center justify-end gap-3 self-stretch sm:self-auto">
                   {isAuthenticated ? (
                     <>
-                      <div className={`inline-flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold shadow-sm ${
-                        syncStatus === 'failed'
-                          ? 'bg-rose-50 text-rose-700 ring-1 ring-rose-200'
-                          : isOfflineMode
-                            ? 'bg-amber-50 text-amber-700 ring-1 ring-amber-200'
-                            : 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
-                      }`}>
+                      <div className={`inline-flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold shadow-sm ring-1 ring-inset ${syncStatusTone}`}>
                         {isOfflineMode ? <CloudOff size={15} /> : <Cloud size={15} />}
                         <span>{syncStatusLabel}</span>
                       </div>
@@ -15458,13 +15485,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
 
                     {isAuthenticated ? (
                       <div className="rounded-2xl border border-gray-200 bg-white p-3">
-                        <div className={`inline-flex items-center gap-2 rounded-xl px-3 py-1.5 text-xs font-semibold ${
-                          syncStatus === 'failed'
-                            ? 'bg-rose-50 text-rose-700 ring-1 ring-rose-200'
-                            : isOfflineMode
-                              ? 'bg-amber-50 text-amber-700 ring-1 ring-amber-200'
-                              : 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
-                        }`}>
+                        <div className={`inline-flex items-center gap-2 rounded-xl px-3 py-1.5 text-xs font-semibold ring-1 ring-inset ${syncStatusTone}`}>
                           {isOfflineMode ? <CloudOff size={13} /> : <Cloud size={13} />}
                           <span>{syncStatusLabel}</span>
                         </div>

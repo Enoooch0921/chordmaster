@@ -50,6 +50,7 @@ describe('team draft lifecycle', () => {
     const fail = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => { throw new DOMException('Full', 'QuotaExceededError'); });
     const hook = renderHook(() => useTeamWorkspaceDraft({ ...options, dirty: true, workspace: edited }));
     await waitFor(() => expect(hook.result.current.error).not.toBeNull());
+    expect(hook.result.current.status).toBe('failed');
     fail.mockRestore();
     act(() => window.dispatchEvent(new Event('online')));
     await waitFor(() => expect(hook.result.current.error).toBeNull());
@@ -86,6 +87,25 @@ describe('team draft lifecycle', () => {
     await waitFor(async () => expect((await readTeamDraft('u', 't'))?.workspace).toEqual(edited));
     expect(hook.result.current.pending).toBeNull();
     expect(hook.result.current.error).toBeNull();
+  });
+
+  it('only confirms the latest edit in the active team after its transaction commits', async () => {
+    const hook = renderHook((props) => useTeamWorkspaceDraft(props), { initialProps: options });
+    await waitFor(() => expect(hook.result.current.status).toBe('idle'));
+    const firstEdit = { ...options, dirty: true, workspace: edited };
+    hook.rerender(firstEdit);
+    expect(hook.result.current.status).toBe('saving');
+    await waitFor(() => expect(hook.result.current.status).toBe('saved'));
+    const latestEdit = { ...edited, projects: [{ ...edited.projects[0], name: 'Latest' }] };
+    hook.rerender({ ...firstEdit, workspace: latestEdit });
+    expect(hook.result.current.status).toBe('saving');
+    await act(async () => { await hook.result.current.backupForCloudSave('u', 't', edited, edited, true); });
+    expect(hook.result.current.status).toBe('saved');
+    expect((await readTeamDraft('u', 't'))?.workspace).toEqual(latestEdit);
+    hook.rerender({ ...options, libraryId: 'other', loading: true });
+    expect(hook.result.current.status).toBe('checking');
+    hook.rerender({ ...options, libraryId: 'other' });
+    await waitFor(() => expect(hook.result.current.status).toBe('idle'));
   });
 
   it('resumes backup after restoring a pending draft', async () => {

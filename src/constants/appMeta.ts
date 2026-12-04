@@ -95,6 +95,16 @@ const localizedMeta: Record<AppLanguage, {
       {
         version: APP_VERSION,
         date: '2026-12-04',
+        title: 'Team setlist saves',
+        bullets: [
+          'Edits to an existing setlist are sent directly for saving. If the server is busy and the write has not started, ChordMaster rechecks the setlist before one retry.',
+          'Local draft and cloud sync now show separate results. If a cloud save fails, the status shows what to do next.',
+          'Web releases now use the year, month, and release number within that month. Each month starts with release 1.'
+        ]
+      },
+      {
+        version: '0.12.104',
+        date: '2026-12-04',
         title: 'Keep team drafts when updating',
         bullets: [
           'Update Now keeps unsaved team edits on this device before reloading. After reopening, restore the draft and select Save Changes to upload it.',
@@ -1695,6 +1705,16 @@ const localizedMeta: Record<AppLanguage, {
     changelogEntries: [
       {
         version: APP_VERSION,
+        date: '2026-12-04',
+        title: '團隊歌單儲存狀態',
+        bullets: [
+          '修改已載入的歌單會直接送出儲存。伺服器忙碌、尚未開始寫入時，會重新核對歌單再試一次。',
+          '本機草稿和雲端同步分開顯示。雲端儲存失敗時，會提示原因或下一步。',
+          '網頁版以年份、月份和當月版次命名。每個月從第 1 版開始。'
+        ]
+      },
+      {
+        version: '0.12.104',
         date: '2026-12-04',
         title: '更新時保留團隊草稿',
         bullets: [
