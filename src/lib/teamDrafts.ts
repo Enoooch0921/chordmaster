@@ -193,20 +193,27 @@ const matchesSavedWorkspace = (draft: TeamDraft, expected: WorkspaceData) => {
   });
 };
 
+// Compact snapshots need an exact comparison. An absent, unrelated record must
+// never look like an acknowledged deletion from a newer tab's draft.
+const sameDraftContents = (current: TeamDraft, expected: TeamDraft) =>
+  JSON.stringify(current.workspace) === JSON.stringify(expected.workspace)
+    && JSON.stringify(current.baseline) === JSON.stringify(expected.baseline);
+
 // Change the retry intent only on the snapshot that actually experienced the failure.
-export const setTeamDraftRetry = (userId: string, libraryId: string, expected: WorkspaceData, enabled: boolean, attempted?: TeamDraft) => {
+export const setTeamDraftRetry = (expected: TeamDraft, enabled: boolean, attempted?: TeamDraft) => {
+  const { userId, libraryId } = expected;
   const key = draftKey(userId, libraryId);
   return enqueue(key, () => transact(key, (value, store) => {
     if (!value) return;
     const draft = validateDraft(value, userId, libraryId);
-    const matches = matchesSavedWorkspace(draft, expected);
+    const matches = sameDraftContents(draft, expected);
     // A second edit may have completed its backup before the first request
     // failed. Preserve the actual attempted values so a lost acknowledgement
     // can still be recognized after closing and reopening this tab.
     if (!matches && (!enabled || !attempted || !draft.writerId || draft.writerId !== attempted.writerId || draft.writerId !== tabWriterId)) return;
     if (enabled) {
       draft.retryOnReconnect = true;
-      if (attempted && !matches) draft.previousAttempt = { workspace: attempted.workspace, baseline: attempted.baseline };
+      if (attempted && !sameDraftContents(draft, attempted)) draft.previousAttempt = { workspace: attempted.workspace, baseline: attempted.baseline };
     } else {
       delete draft.retryOnReconnect;
       delete draft.previousAttempt;
@@ -215,7 +222,7 @@ export const setTeamDraftRetry = (userId: string, libraryId: string, expected: W
   }));
 };
 
-export const removeTeamDraft = (userId: string, libraryId: string, expected?: WorkspaceData, expectedDraft?: TeamDraft): Promise<void> => {
+export const removeTeamDraft = (userId: string, libraryId: string, expected?: WorkspaceData | TeamDraft): Promise<void> => {
   const key = draftKey(userId, libraryId);
   return enqueue(key, async () => {
     const raw = legacyRaw(key);
@@ -224,12 +231,7 @@ export const removeTeamDraft = (userId: string, libraryId: string, expected?: Wo
         const draft = value === undefined && raw !== null ? JSON.parse(raw) : value;
         if (!draft) return false;
         const current = validateDraft(draft, userId, libraryId);
-        if (expectedDraft) {
-          // Retry snapshots are compact. A missing, unrelated record in them
-          // must never look like an acknowledged deletion from a newer draft.
-          if (JSON.stringify(current.workspace) !== JSON.stringify(expectedDraft.workspace)
-              || JSON.stringify(current.baseline) !== JSON.stringify(expectedDraft.baseline)) return false;
-        } else if (!matchesSavedWorkspace(current, expected)) return false;
+        if ('version' in expected ? !sameDraftContents(current, expected) : !matchesSavedWorkspace(current, expected)) return false;
       }
       store.delete(key);
       return true;

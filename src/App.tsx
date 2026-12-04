@@ -2086,7 +2086,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     heldRetry.current = null;
     teamDraftsAwaitingReview.current.add(retrySnapshot.current.scope);
     setTeamRetry(existing => existing?.userId === draft.userId && existing.libraryId === draft.libraryId ? existing : draft);
-    void setTeamDraftRetry(draft.userId, draft.libraryId, draft.workspace, true, draft).catch(() => undefined);
+    void setTeamDraftRetry(draft, true, draft).catch(() => undefined);
   };
   const reportedOfflineScope = useRef<string | null>(null);
   const recordTeamOffline = () => {
@@ -3808,7 +3808,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       const backup = teamDraft.checkpoint(authenticatedUser.id, activeLibraryId);
       if (!backup) return Promise.reject(new Error(language === 'zh' ? '請等待本機草稿備份完成後再切換。' : 'Wait for the local draft backup before switching.'));
       return backup.then(async draft => {
-        await setTeamDraftRetry(draft.userId, draft.libraryId, draft.workspace, true, activeRetry);
+        await setTeamDraftRetry(draft, true, activeRetry);
         toast.info(language === 'zh' ? '修改已備份至此裝置，返回團隊後會重試同步。' : 'Changes are backed up here. Sync will retry when you return to the team.');
       });
     }
@@ -8657,7 +8657,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
           if (current.songs !== requested.songs || current.setlists !== requested.setlists || current.projects !== requested.projects) throw interrupted;
         };
         if (changes.length) {
-          void setTeamDraftRetry(draft.userId, draft.libraryId, target.workspace, true).catch(() => undefined);
+          void setTeamDraftRetry(target, true).catch(() => undefined);
           if (entry) {
             beforeWrite();
             await repository.applyWorkspaceHistory(entry, 'redo', draft.libraryId);
@@ -8675,9 +8675,9 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         assertCurrent();
         if (planTeamSaveRetry(target, verified, previous).changes.length) throw new TeamSaveConflict();
         try {
-          await removeTeamDraft(draft.userId, draft.libraryId, target.workspace, target);
+          await removeTeamDraft(draft.userId, draft.libraryId, target);
           if (target !== draft && isTeamDraftApplied(draft, verified)) {
-            await removeTeamDraft(draft.userId, draft.libraryId, draft.workspace, draft);
+            await removeTeamDraft(draft.userId, draft.libraryId, draft);
           }
         } catch {
           if (isCurrent()) toast.info(language === 'zh' ? '雲端已同步，本機備份尚未清除。' : 'Cloud sync confirmed. The local backup could not be cleared.');
@@ -8720,7 +8720,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         setTeamRetry(null);
         setTeamSaveFailure({ scope, detail: workspaceSaveError(error, language) });
         setSyncStatus('failed');
-        void setTeamDraftRetry(draft.userId, draft.libraryId, target.workspace, false).catch(() => undefined);
+        void setTeamDraftRetry(target, false).catch(() => undefined);
         if (workspaceFailureReason(error) === 'revision') {
           conflictScope.current = scope;
           if (!teamDraft.pending) void teamDraft.review();
@@ -13280,7 +13280,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         // Updating the app is safe once the draft is durable. Team uploads
         // still go through the normal save and permission checks.
         const durable = await checkpoint;
-        await setTeamDraftRetry(durable.userId, durable.libraryId, durable.workspace, false);
+        await setTeamDraftRetry(durable, false);
       } catch {
         throw new Error(language === 'zh'
           ? '無法將團隊修改儲存為本機草稿。請保留此分頁，儲存修改後再更新。'
