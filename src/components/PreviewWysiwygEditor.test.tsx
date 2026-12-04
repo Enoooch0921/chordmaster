@@ -242,7 +242,7 @@ describe('PreviewWysiwygEditor song information panel', () => {
       />
     );
 
-    const close = within(screen.getByRole('dialog', { name: '歌曲資訊' })).getByRole('button', { name: '關閉', exact: true });
+    const close = within(screen.getByRole('dialog', { name: '歌曲資訊' })).getByRole('button', { name: '關閉' });
     expect(close).toHaveAttribute('aria-keyshortcuts', 'Escape');
     fireEvent.keyDown(close, { key: 'Escape' });
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
