@@ -772,6 +772,8 @@ interface ChordSheetProps {
   highlightedSectionIds?: string[];
   activeSectionId?: string | null;
   activeBar?: { sIdx: number; bIdx: number } | null;
+  /** A preview edit session is open, so edit-only placeholders may show on touch screens. */
+  previewEditing?: boolean;
   activePreviewNotationTarget?: {
     sectionId: string;
     sectionOccurrence?: number;
@@ -1335,7 +1337,7 @@ const ChordBeatGroup: React.FC<{
   </div>
 );
 
-const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMapEditor, onSongSettings, lastEditedAt, language, currentKey, practiceTuning, transposeFromOriginal = true, showWrittenKeyInMetadata = false, onElementClick, onMetaClick, onAddBarClick, onAddSectionAfterClick, onBarLabelLaneChange, highlightedSectionIds = [], activeSectionId = null, activeBar = null, activePreviewNotationTarget = null, activeChordSlot = null, selectedPreviewBars = [], onPreviewBarMetaClick, onPreviewBarContextMenu, previewIdentity = null, readerAudition = false, showPageBadges = true, excerpt, onSectionReorder, timingControls, onReviewEdit }) => {
+const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMapEditor, onSongSettings, lastEditedAt, language, currentKey, practiceTuning, transposeFromOriginal = true, showWrittenKeyInMetadata = false, onElementClick, onMetaClick, onAddBarClick, onAddSectionAfterClick, onBarLabelLaneChange, highlightedSectionIds = [], activeSectionId = null, activeBar = null, previewEditing = false, activePreviewNotationTarget = null, activeChordSlot = null, selectedPreviewBars = [], onPreviewBarMetaClick, onPreviewBarContextMenu, previewIdentity = null, readerAudition = false, showPageBadges = true, excerpt, onSectionReorder, timingControls, onReviewEdit }) => {
   const pendingTitle = onReviewEdit && previewIdentity ? titleWithoutReviewMarker(song.title) : null;
   const editedAt = lastEditedAt === undefined ? getChartEditedAt(song) : lastEditedAt;
   const primaryLabel = React.useMemo(() => primaryVoiceLabels(song, language), [song.sections, song.pickup, language]);
@@ -2242,7 +2244,7 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
   // geometry transitions on its rows animate those ancestor measurements,
   // making chords and barlines drift inside otherwise stationary paper.
   return (
-    <ChordFitScope data-chord-sheet className="flex flex-col gap-8 print:gap-0">
+    <ChordFitScope data-chord-sheet data-sheet-editing={previewEditing ? '' : undefined} className="flex flex-col gap-8 print:gap-0">
       {sectionDrag && typeof document !== 'undefined' && createPortal(
         <div
           data-preview-section-drag-ghost
@@ -2678,6 +2680,7 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                             type="button"
                             data-preview-only-control="true"
                             data-preview-add-section-after={section?.id}
+                            data-edit-placeholder
                             className="group/section-title inline-flex min-h-[21px] w-full items-center justify-center whitespace-nowrap rounded-full border border-dashed border-gray-200 bg-gray-50/75 px-1 text-[9px] font-black leading-none text-gray-400 transition-colors hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-500"
                             aria-label={language === 'zh' ? '新增段落' : 'Add section'}
                             onMouseDown={(event) => event.stopPropagation()}
@@ -2766,6 +2769,7 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                             >
                               {!title ? (
                                 <span
+                                  data-edit-placeholder
                                   className="inline-flex whitespace-nowrap rounded-full border border-gray-200 bg-gray-50/80 px-1 py-0.5 text-[9px] font-black leading-none tracking-[-0.03em] text-gray-400 transition-colors group-hover/section-title:border-gray-300 group-hover/section-title:bg-gray-100 group-hover/section-title:text-gray-500"
                                   aria-hidden="true"
                                 >

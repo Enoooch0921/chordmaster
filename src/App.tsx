@@ -11118,10 +11118,31 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     scrollRoot.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
+  // Phone reading: scrolling down tucks the second top-bar row away; scrolling up brings it back.
+  const [phoneToolbarTucked, setPhoneToolbarTucked] = useState(false);
+  const phoneToolbarScrollRef = React.useRef({ anchor: 0, tucked: false, enabled: false });
+  phoneToolbarScrollRef.current.enabled = isPhoneViewport && !activePreviewEditSession;
+  useEffect(() => {
+    if (phoneToolbarScrollRef.current.enabled) return;
+    phoneToolbarScrollRef.current.tucked = false;
+    setPhoneToolbarTucked(false);
+  }, [isPhoneViewport, activePreviewEditSession]);
   const handlePreviewScroll = React.useCallback((event: React.UIEvent<HTMLDivElement>) => {
     if (previewPinchActiveRef.current) return;
-    const shouldShow = event.currentTarget.scrollTop > 240;
+    const top = event.currentTarget.scrollTop;
+    const shouldShow = top > 240;
     setShowPreviewBackToTop((prev) => (prev === shouldShow ? prev : shouldShow));
+    const toolbar = phoneToolbarScrollRef.current;
+    if (toolbar.enabled) {
+      // Follow the scroll in its current direction; flip only after a deliberate 24px turn.
+      if (toolbar.tucked ? top > toolbar.anchor : top < toolbar.anchor) toolbar.anchor = top;
+      const tucked = top < 40 ? false : toolbar.tucked ? top - toolbar.anchor > -24 : top - toolbar.anchor > 24;
+      if (tucked !== toolbar.tucked) {
+        toolbar.tucked = tucked;
+        toolbar.anchor = top;
+        setPhoneToolbarTucked(tucked);
+      }
+    }
     refreshPreviewEditAnchorRect();
   }, [refreshPreviewEditAnchorRect]);
 
@@ -11357,6 +11378,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         highlightedSectionIds={highlightedSectionIds}
         activeSectionId={activePreviewEditSession ? activeSectionId : null}
         activeBar={activePreviewEditSession ? activeBar : null}
+        previewEditing={Boolean(activePreviewEditSession)}
         activePreviewNotationTarget={activePreviewNotationTarget}
         selectedPreviewBars={activePreviewSelectedBars}
         onPreviewBarMetaClick={canOpenEditor ? handlePreviewBarMetaClick : undefined}
@@ -11605,6 +11627,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
               highlightedSectionIds={isInteractive ? highlightedSectionIds : EMPTY_PREVIEW_IDS}
               activeSectionId={isInteractive && (activePreviewEditSession) ? activeSectionId : null}
               activeBar={isInteractive && (activePreviewEditSession) ? activeBar : null}
+              previewEditing={isInteractive && Boolean(activePreviewEditSession)}
               activePreviewNotationTarget={isInteractive ? activePreviewNotationTarget : null}
               selectedPreviewBars={isInteractive ? activePreviewSelectedBars : EMPTY_PREVIEW_BARS}
               onPreviewBarMetaClick={isInteractive && canOpenEditor ? handlePreviewBarMetaClick : undefined}
@@ -14475,7 +14498,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
               </div>
 
               {isSheetView && !(isLyricsWorkspace && isLyricsReading && isLyricsContinuous) ? (
-                <ScrollFadeRow className="flex items-center gap-2" data-mobile-toolbar-row>
+                <ScrollFadeRow className="flex items-center gap-2" data-mobile-toolbar-row data-tucked={phoneToolbarTucked || undefined} inert={phoneToolbarTucked || undefined}>
                   <button type="button" onClick={handleToggleHandwriting} disabled={!authenticatedUser}
                     title={handwritingLabel} aria-label={handwritingLabel} aria-pressed={isHandwriting}
                     className={`${getMobileTopbarActionClassName(isHandwriting ? 'primary' : 'default')} shrink-0 disabled:opacity-40`}>
