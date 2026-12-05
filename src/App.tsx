@@ -11135,6 +11135,15 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     phoneToolbarScrollRef.current.tucked = false;
     setPhoneToolbarTucked(false);
   }, [isPhoneViewport, activePreviewEditSession]);
+  // The tools row floats over the chart (see index.css) so tucking it never resizes the preview.
+  const phoneToolbarOverlay = isPhoneViewport && isSheetView && !isLyricsWorkspace && !isLyricsMode;
+  const revealPhoneToolbar = React.useCallback(() => {
+    const toolbar = phoneToolbarScrollRef.current;
+    if (!toolbar.tucked) return;
+    toolbar.tucked = false;
+    toolbar.anchor = previewRef.current?.scrollTop ?? 0;
+    setPhoneToolbarTucked(false);
+  }, []);
   const handlePreviewScroll = React.useCallback((event: React.UIEvent<HTMLDivElement>) => {
     if (previewPinchActiveRef.current) return;
     const top = event.currentTarget.scrollTop;
@@ -11144,7 +11153,9 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     if (toolbar.enabled) {
       // Follow the scroll in its current direction; flip only after a deliberate 24px turn.
       if (toolbar.tucked ? top > toolbar.anchor : top < toolbar.anchor) toolbar.anchor = top;
-      const tucked = top < 40 ? false : toolbar.tucked ? top - toolbar.anchor > -24 : top - toolbar.anchor > 24;
+      const root = event.currentTarget;
+      const atBottom = root.scrollHeight - root.clientHeight - top < 8;
+      const tucked = top < 40 || atBottom ? false : toolbar.tucked ? top - toolbar.anchor > -24 : top - toolbar.anchor > 24;
       if (tucked !== toolbar.tucked) {
         toolbar.tucked = tucked;
         toolbar.anchor = top;
@@ -14430,7 +14441,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         ) : null}
 
         {/* Top Control Bar */}
-        <header data-topbar hidden={phoneBarKeyboardOpen} data-lyrics-reading={isLyricsWorkspace && isLyricsReading && isLyricsContinuous || undefined} className={`z-40 flex-shrink-0 border-b border-gray-200 bg-white/95 dark:border-[color:var(--color-border)] dark:bg-[color:var(--color-surface)]/95 ${
+        <header data-topbar data-phone-toolbar-overlay={phoneToolbarOverlay || undefined} hidden={phoneBarKeyboardOpen} data-lyrics-reading={isLyricsWorkspace && isLyricsReading && isLyricsContinuous || undefined} className={`z-40 flex-shrink-0 border-b border-gray-200 bg-white/95 dark:border-[color:var(--color-border)] dark:bg-[color:var(--color-surface)]/95 ${
           isPhoneViewport
             ? 'px-3 py-2.5'
             : usesDenseDesktopHeader
@@ -14458,7 +14469,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                 <img src={logoSrc} alt="ChordMaster" className="h-9 w-9 rounded-xl shadow-sm ring-1 ring-gray-200" />
 
                 {/* The logo already says ChordMaster; give its line to what's open and where. */}
-                <div className="min-w-0 flex-1" data-phone-title>
+                <div className="min-w-0 flex-1" data-phone-title onClick={revealPhoneToolbar}>
                   <div className="flex min-w-0 items-center gap-1.5"><span className="truncate text-sm font-bold tracking-tight text-[color:var(--color-text)]">{activeAppViewLabel}</span></div>
                   <div className="mt-0.5 flex min-w-0 items-center gap-1.5">
                     {isSheetView ? (
@@ -14515,7 +14526,8 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
               </div>
 
               {isSheetView && !(isLyricsWorkspace && isLyricsReading && isLyricsContinuous) ? (
-                <ScrollFadeRow className="flex items-center gap-2" data-mobile-toolbar-row data-tucked={phoneToolbarTucked || undefined} inert={phoneToolbarTucked || undefined}>
+                <div data-mobile-toolbar-row data-tucked={phoneToolbarTucked || undefined} inert={phoneToolbarTucked || undefined}>
+                <ScrollFadeRow className="flex items-center gap-2">
                   <button type="button" onClick={handleToggleHandwriting} disabled={!authenticatedUser}
                     title={handwritingLabel} aria-label={handwritingLabel} aria-pressed={isHandwriting}
                     className={`${getMobileTopbarActionClassName(isHandwriting ? 'primary' : 'default')} shrink-0 disabled:opacity-40`}>
@@ -14611,6 +14623,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                     </>
                   )}
                 </ScrollFadeRow>
+                </div>
               ) : null}
             </div>
           ) : usesDenseDesktopHeader ? (
@@ -15669,6 +15682,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
               onMouseDown={handlePreviewMouseDown}
               onClickCapture={handlePreviewClickCapture}
               onScroll={handlePreviewScroll}
+              data-under-phone-toolbar={phoneToolbarOverlay || undefined}
               className={`h-full overflow-auto p-3 sm:p-4 lg:p-8 xl:p-12 [overflow-anchor:none] [scrollbar-gutter:stable_both-edges] [touch-action:pan-x_pan-y] ${isPreviewDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
             >
               <div

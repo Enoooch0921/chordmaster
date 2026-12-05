@@ -992,4 +992,31 @@ body.exporting-pdf [data-pdf-capture-root] [data-print-page] {
   opacity: 0;
   overflow: hidden;
 }
+/* Over the chart the row floats instead: it slides on the compositor and never resizes the
+   preview, so tucking costs no relayout and can't pull the scroll position back near the end. */
+[data-phone-toolbar-overlay] { position: relative; }
+[data-phone-toolbar-overlay]:has([data-mobile-toolbar-row]:not([data-tucked])) { border-bottom-color: transparent; }
+[data-phone-toolbar-overlay] [data-mobile-toolbar-row] {
+  position: absolute;
+  inset-inline: 0;
+  top: 100%;
+  max-height: none;
+  margin-top: 0;
+  padding: 0 12px 10px;
+  background: var(--color-surface, #fff);
+  border-bottom: 1px solid var(--color-border, #e5e7eb);
+  clip-path: inset(0 0 0 0);
+  transition: transform 240ms var(--ease-ui-out), opacity 180ms ease, clip-path 240ms var(--ease-ui-out);
+  will-change: transform;
+}
+[data-phone-toolbar-overlay] [data-mobile-toolbar-row][data-tucked] {
+  max-height: none;
+  margin-top: 0;
+  overflow: visible;
+  opacity: 0;
+  transform: translateY(-14px);
+  clip-path: inset(0 0 100% 0);
+  pointer-events: none;
+}
+[data-under-phone-toolbar] { padding-top: 64px !important; }
 @media (prefers-reduced-motion: reduce) { [data-mobile-toolbar-row] { transition: none; } }
