@@ -607,7 +607,8 @@
   grid-template-columns: repeat(12, minmax(min-content, 1fr));
 }
 [data-phone-note-dock] [data-chord-key-row="modifiers"] {
-  grid-template-columns: repeat(11, minmax(min-content, 1fr));
+  /* 拍號 · 轉調 · / · 種類 · 數字和弦: sus/add/alt/+ live in 種類, % and N.C. in 休止. */
+  grid-template-columns: repeat(5, minmax(min-content, 1fr));
 }
 @media (max-width: 359px) {
   [data-phone-note-dock] [data-chord-key-row="modifiers"] { column-gap: 2px; }
@@ -616,7 +617,8 @@
   grid-template-columns: repeat(7, minmax(0, 1fr)) minmax(max-content, 1fr);
 }
 [data-phone-note-dock] [data-chord-function-row] {
-  grid-template-columns: minmax(min-content, 1fr) repeat(7, minmax(0, 1fr)) minmax(max-content, 1fr);
+  /* 拍內和弦 · 休止 · 演奏 · 記號 · 小節線 · 小節 · 整小節 */
+  grid-template-columns: minmax(min-content, 1fr) repeat(5, minmax(0, 1fr)) minmax(max-content, 1fr);
 }
 .chord-function-label {
   display: inline-flex;
@@ -1071,3 +1073,14 @@
 /* Phone: copy and paste keep their familiar icons only, giving previous/next beat room for their words. */
 [data-phone-key-row] [data-keyboard-common-actions] > :is([data-keyboard-edit-action="copy"], [data-keyboard-edit-action="paste"]) > span { display: none; }
 [data-phone-key-row] [data-keyboard-common-actions] > :is([data-keyboard-edit-action="copy"], [data-keyboard-edit-action="paste"]) { min-width: 40px; }
+
+/* The phone's combined 記號 picker: one labelled group each for repeats, endings and navigation. */
+[data-marks-group]::before {
+  content: attr(data-marks-group);
+  grid-column: 1 / -1;
+  padding-top: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--keyboard-muted);
+}

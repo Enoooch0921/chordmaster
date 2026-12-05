@@ -146,7 +146,7 @@ import { usePreviewKeyboardPosition } from '../../hooks/usePreviewKeyboardPositi
 import { usePreviewKeyboardScale, MIN_KEYBOARD_SCALE, MAX_KEYBOARD_SCALE, KEYBOARD_SCALE_STEP } from '../../hooks/usePreviewKeyboardScale';
 
 type KeyboardMode = 'common' | 'advanced' | 'symbols' | 'text';
-type KeyboardPicker = 'quality' | 'time' | 'special' | 'articulation' | 'ending' | 'navigation' | 'barline' | 'structure' | 'bar' | null;
+type KeyboardPicker = 'quality' | 'time' | 'special' | 'articulation' | 'ending' | 'navigation' | 'barline' | 'marks' | 'structure' | 'bar' | null;
 type StructureAction = 'insert-before' | 'insert-after' | 'duplicate' | 'copy-bar' | 'paste-bar-after' | 'delete' | 'split-section' | 'insert-section-after';
 
 interface PickerAnchor {
@@ -2190,17 +2190,19 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
     ending: language === 'zh' ? '房子記號' : 'Ending',
     navigation: language === 'zh' ? '導引記號' : 'Navigation',
     barline: language === 'zh' ? '小節線與反覆' : 'Barline and repeat',
+    marks: language === 'zh' ? '反覆、房子與導引記號' : 'Repeats, endings and navigation',
     structure: language === 'zh' ? '小節操作' : 'Bar actions',
     bar: language === 'zh' ? '整小節輸入' : 'Whole bar input'
   };
   const pickerDimensions: Record<Exclude<KeyboardPicker, null>, { width: number; height: number }> = {
-    quality: { width: 360, height: 210 },
+    quality: { width: 360, height: phone ? 264 : 210 },
     time: { width: 370, height: 174 },
     special: { width: 360, height: 126 },
     articulation: { width: 290, height: 146 },
     ending: { width: 190, height: 272 },
     navigation: { width: 360, height: 190 },
     barline: { width: 280, height: 108 },
+    marks: { width: 360, height: 372 },
     structure: { width: 360, height: canToggleBarWidth ? 340 : 288 },
     bar: { width: 350, height: 170 }
   };
@@ -2415,7 +2417,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
           )}
 
           {(!wideKeyGrid || chordKeyPage === 'tools') && <>
-          <div className="grid min-h-0 grid-cols-12 gap-1.5" data-chord-key-row="modifiers" data-key-surface="utility">
+          <div className={`grid min-h-0 ${phone ? 'grid-cols-5' : 'grid-cols-12'} gap-1.5`} data-chord-key-row="modifiers" data-key-surface="utility">
             <button type="button" data-picker-trigger="time" className={`${utilityKeyClass} min-h-0 px-0 ${bar.timeSignature ? activeButtonClass : ''}`} onClick={(event) => openPicker('time', event.currentTarget)} aria-label={language === 'zh' ? '選擇小節拍號' : 'Choose time signature'} aria-keyshortcuts={CHORD_FUNCTION_SHORTCUTS.time} aria-haspopup="dialog" aria-expanded={activePicker === 'time'}>{effectiveBarTimeSignature}</button>
             <KeyPicker
               value={barTargetKey ?? null}
@@ -2439,14 +2441,16 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
               hideTriggerIcon={deviceLayout === 'phone'}
               panelZIndex={5300}
             />
+            {!phone && <>
             <button type="button" data-keyboard-repeat-key disabled={Boolean(offbeatSymbolError)} {...chordSymbolTooltip('repeat', offbeatSymbolError)}
               className={`${utilityKeyClass} min-h-0 px-0`} onClick={() => applyChordSymbol('repeat')}
               aria-label={CHORD_SYMBOL_OPTIONS.repeat.label[language]}><BarRepeatGlyph className="h-7 w-7 shrink-0" /></button>
-            <button type="button" data-key-preview data-shortcut-input="N.C." className={`${utilityKeyClass} min-h-0 px-0 ${deviceLayout === 'phone' ? '!text-[10px]' : ''}`} onClick={() => applyChordKey('N.C.')} aria-label="N.C.">N.C.</button>
-            <button type="button" data-key-preview data-shortcut-input={chordWithFragment('sus')} className={`${utilityKeyClass} min-h-0 px-0 ${deviceLayout === 'phone' ? '!text-[10px]' : ''}`} onClick={() => appendQualityFragment('sus')}>sus</button>
-            <button type="button" data-key-preview data-shortcut-input={chordWithFragment('add')} className={`${utilityKeyClass} min-h-0 px-0 ${deviceLayout === 'phone' ? '!text-[10px]' : ''}`} onClick={() => appendQualityFragment('add')}>add</button>
-            <button type="button" data-key-preview data-shortcut-input={chordWithFragment('alt')} className={`${utilityKeyClass} min-h-0 px-0 ${deviceLayout === 'phone' ? '!text-[10px]' : ''}`} onClick={() => appendQualityFragment('alt')}>alt</button>
+            <button type="button" data-key-preview data-shortcut-input="N.C." className={`${utilityKeyClass} min-h-0 px-0`} onClick={() => applyChordKey('N.C.')} aria-label="N.C.">N.C.</button>
+            <button type="button" data-key-preview data-shortcut-input={chordWithFragment('sus')} className={`${utilityKeyClass} min-h-0 px-0`} onClick={() => appendQualityFragment('sus')}>sus</button>
+            <button type="button" data-key-preview data-shortcut-input={chordWithFragment('add')} className={`${utilityKeyClass} min-h-0 px-0`} onClick={() => appendQualityFragment('add')}>add</button>
+            <button type="button" data-key-preview data-shortcut-input={chordWithFragment('alt')} className={`${utilityKeyClass} min-h-0 px-0`} onClick={() => appendQualityFragment('alt')}>alt</button>
             <button type="button" data-key-preview data-shortcut-input={chordWithFragment('aug')} className={`${utilityKeyClass} min-h-0 px-0 text-lg`} onClick={() => appendQualityFragment('aug')} data-chord-symbol="operator" aria-label={language === 'zh' ? '加入增和弦' : 'Append augmented'}>+</button>
+            </>}
             {slashBassKey}
             <button type="button" data-picker-trigger="quality" className={`${utilityKeyClass} min-h-0 px-0 text-[10px]`} aria-haspopup="dialog" aria-expanded={activePicker === 'quality'} aria-label={pickerTitles.quality} aria-keyshortcuts={CHORD_FUNCTION_SHORTCUTS.quality} onClick={event => openPicker('quality', event.currentTarget)}>{language === 'zh' ? '種類' : 'Types'}</button>
             <button
@@ -2472,7 +2476,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
 
           </div>
 
-          <div className={`grid min-h-0 ${phone ? 'grid-cols-9' : 'grid-cols-8'} gap-1.5`} data-chord-function-row data-key-surface="utility">
+          <div className={`grid min-h-0 ${phone ? 'grid-cols-7' : 'grid-cols-8'} gap-1.5`} data-chord-function-row data-key-surface="utility">
             {phone && subdivisionToggle}
             <button type="button" data-picker-trigger="special" data-key-hint={language === 'zh' ? '休止' : 'Rest'} className={`${utilityKeyClass} min-h-0 px-0`} onClick={(event) => openPicker('special', event.currentTarget)}
               aria-label={language === 'zh' ? '休止符與整小節符號' : 'Rests and whole-bar symbols'}
@@ -2481,10 +2485,13 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
               <span className="font-rhythm text-[22px] leading-none" aria-hidden="true">{getRestGlyph('q')}</span>
             </button>
             <button type="button" data-picker-trigger="articulation" data-key-hint={language === 'zh' ? '演奏' : 'Artic.'} className={`${utilityKeyClass} min-h-0 px-0 ${trailingModifiers(displayedChord) ? activeButtonClass : ''}`} onClick={(event) => openPicker('articulation', event.currentTarget)} aria-label={language === 'zh' ? '選擇演奏記號' : 'Choose articulation'} aria-keyshortcuts={CHORD_FUNCTION_SHORTCUTS.articulation} aria-haspopup="dialog" aria-expanded={activePicker === 'articulation'}><ChordTimingArrow marker="<" className="h-6 w-8" strokeWidth={1.8} /></button>
-            <button type="button" data-picker-trigger="ending" data-key-hint={language === 'zh' ? '房子' : 'Ending'} className={`${utilityKeyClass} min-h-0 overflow-hidden px-1 ${bar.ending ? activeButtonClass : ''}`} onClick={(event) => openPicker('ending', event.currentTarget)} aria-label={language === 'zh' ? '選擇房子記號' : 'Choose ending'} aria-description={language === 'zh' ? '可用 Alt 加 1 到 9 切換目前小節的房子數字' : 'Use Alt with 1 through 9 to toggle ending numbers for this bar'} aria-keyshortcuts={CHORD_FUNCTION_SHORTCUTS.ending} aria-haspopup="dialog" aria-expanded={activePicker === 'ending'}><EndingGlyph value={bar.ending || '1'} compact={deviceLayout === 'phone'} /></button>
+            {!phone && <>
+            <button type="button" data-picker-trigger="ending" data-key-hint={language === 'zh' ? '房子' : 'Ending'} className={`${utilityKeyClass} min-h-0 overflow-hidden px-1 ${bar.ending ? activeButtonClass : ''}`} onClick={(event) => openPicker('ending', event.currentTarget)} aria-label={language === 'zh' ? '選擇房子記號' : 'Choose ending'} aria-description={language === 'zh' ? '可用 Alt 加 1 到 9 切換目前小節的房子數字' : 'Use Alt with 1 through 9 to toggle ending numbers for this bar'} aria-keyshortcuts={CHORD_FUNCTION_SHORTCUTS.ending} aria-haspopup="dialog" aria-expanded={activePicker === 'ending'}><EndingGlyph value={bar.ending || '1'}  /></button>
             <button type="button" data-picker-trigger="navigation" data-key-hint={language === 'zh' ? '跳記號' : 'Jump'} className={`${utilityKeyClass} min-h-0 px-0 ${bar.leftMarker || bar.rightMarker ? activeButtonClass : ''}`} onClick={(event) => openPicker('navigation', event.currentTarget)} aria-label={language === 'zh' ? '選擇導引記號' : 'Choose navigation marker'} aria-keyshortcuts={CHORD_FUNCTION_SHORTCUTS.navigation} aria-haspopup="dialog" aria-expanded={activePicker === 'navigation'}><span className="flex min-w-0 w-full items-center justify-center gap-0.5"><SegnoGlyph className="h-4 w-4" /><CodaGlyph className="h-4 w-4" /></span></button>
+            </>}
+            {phone && <button type="button" data-picker-trigger="marks" data-key-hint={language === 'zh' ? '記號' : 'Marks'} className={`${utilityKeyClass} min-h-0 px-0 text-base ${bar.ending || bar.leftMarker || bar.rightMarker || bar.repeatStart || bar.repeatEnd ? activeButtonClass : ''}`} onClick={(event) => openPicker('marks', event.currentTarget)} aria-label={pickerTitles.marks} aria-haspopup="dialog" aria-expanded={activePicker === 'marks'}><span className="flex items-center gap-0.5" aria-hidden="true">{repeatGlyph}<SegnoGlyph className="h-4 w-4" /></span></button>}
             <button type="button" data-barline-cycle={barlineState} className={`${utilityKeyClass} min-h-0 px-0 text-base ${barlineState !== 'off' ? activeButtonClass : ''}`} onClick={cycleBarline} aria-label={language === 'zh' ? `切換小節線（目前：${barlineStateLabel}）` : `Cycle barline (current: ${barlineStateLabel})`} aria-pressed={barlineState !== 'off'} aria-keyshortcuts={'\\ |'} aria-description={language === 'zh' ? '後雙小節線 → 前雙小節線 → 終止小節線 → 正常小節線' : 'Double after → double before → final → normal'}><span className="flex flex-col items-center justify-center leading-none" data-barline-indicator={barlineState}>{barlineState === 'off' ? <svg viewBox="0 0 18 22" width="18" height="22" aria-hidden="true"><path d="M9 3V19" stroke="currentColor" strokeWidth="1.5" /></svg> : <BarlineGlyph final={barlineState === 'final'} />}<span data-key-caption className="text-[9px]">{language === 'zh' ? { off: '一般', double: '後雙', 'double-start': '前雙', final: '終止' }[barlineState] : { off: 'Single', double: 'After', 'double-start': 'Before', final: 'Final' }[barlineState]}</span></span></button>
-            <button type="button" data-picker-trigger="barline" data-key-hint={language === 'zh' ? '反覆' : 'Repeat'} className={`${utilityKeyClass} min-h-0 px-0 text-base ${bar.repeatStart || bar.repeatEnd ? activeButtonClass : ''}`} onClick={(event) => openPicker('barline', event.currentTarget)} aria-label={language === 'zh' ? '選擇小節線與反覆' : 'Choose barline and repeat'} aria-keyshortcuts={CHORD_FUNCTION_SHORTCUTS.barline} aria-haspopup="dialog" aria-expanded={activePicker === 'barline'}>{repeatGlyph}</button>
+            {!phone && <button type="button" data-picker-trigger="barline" data-key-hint={language === 'zh' ? '反覆' : 'Repeat'} className={`${utilityKeyClass} min-h-0 px-0 text-base ${bar.repeatStart || bar.repeatEnd ? activeButtonClass : ''}`} onClick={(event) => openPicker('barline', event.currentTarget)} aria-label={language === 'zh' ? '選擇小節線與反覆' : 'Choose barline and repeat'} aria-keyshortcuts={CHORD_FUNCTION_SHORTCUTS.barline} aria-haspopup="dialog" aria-expanded={activePicker === 'barline'}>{repeatGlyph}</button>}
 
 
             <button type="button" data-picker-trigger="structure" data-key-hint={language === 'zh' ? '小節' : 'Bar'} className={`${utilityKeyClass} min-h-0 px-0 text-base`} onClick={(event) => openPicker('structure', event.currentTarget)} aria-label={language === 'zh' ? '小節操作' : 'Bar actions'} aria-keyshortcuts={CHORD_FUNCTION_SHORTCUTS.structure} aria-haspopup="dialog" aria-expanded={activePicker === 'structure'}><MoreHorizontal size={20} aria-hidden="true"/></button>
@@ -2524,8 +2531,15 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
                   setActivePicker(null);
                 }}><X size={18} aria-hidden="true" /></button>
               </header>}
-              <div style={dockPicker ? { minHeight: pickerSize?.height } : undefined} className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-slate-50 p-2.5 shadow-[0_8px_28px_rgba(15,23,42,0.16)]">
+              <div style={dockPicker ? { minHeight: pickerSize?.height } : undefined} className={`flex h-full min-h-0 flex-col ${activePicker === 'marks' ? 'gap-1 overflow-y-auto' : 'overflow-hidden'} rounded-xl border border-slate-200 bg-slate-50 p-2.5 shadow-[0_8px_28px_rgba(15,23,42,0.16)]`}>
 
+              {activePicker === 'quality' && phone && (
+                <div data-quality-fragments className="mb-1.5 grid shrink-0 grid-cols-4 gap-1">
+                  {([['sus', 'sus'], ['add', 'add'], ['alt', 'alt'], ['aug', '+']] as const).map(([fragment, text]) => <button key={fragment} type="button"
+                    className={`${buttonClass} h-10 min-h-0 px-0.5`} aria-label={language === 'zh' ? `接上 ${text}` : `Append ${text}`}
+                    onClick={() => { appendQualityFragment(fragment); setActivePicker(null); }}>{text}</button>)}
+                </div>
+              )}
               {activePicker === 'quality' && (
                 <div className="grid min-h-0 flex-1 grid-cols-6 gap-1">
                   {PICKER_QUALITIES.map((quality) => <button key={quality} type="button" data-key-preview data-shortcut-input={chordWithQuality(quality)} aria-pressed={chordParts.quality === quality} className={`${buttonClass} min-h-0 px-0.5 ${chordParts.quality === quality ? activeButtonClass : ''}`} onClick={() => {
@@ -2548,8 +2562,8 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
                 </div>
               )}
 
-              {activePicker === 'barline' && (
-                <div className="grid min-h-0 flex-1 grid-cols-5 gap-1.5">
+              {(activePicker === 'barline' || activePicker === 'marks') && (
+                <div data-marks-group={activePicker === 'marks' ? (language === 'zh' ? '反覆與小節線' : 'Repeats & barlines') : undefined} className={activePicker === 'marks' ? 'grid shrink-0 grid-cols-5 gap-1.5 [&>button]:h-11' : 'grid min-h-0 flex-1 grid-cols-5 gap-1.5'}>
                   <button type="button" className={`${buttonClass} min-h-0 text-xl ${bar.repeatStart ? activeButtonClass : ''}`} onClick={() => { updateFields({ repeatStart: !bar.repeatStart }); setActivePicker(null); }} aria-label="|: Repeat Start" aria-keyshortcuts="[" data-shortcut-label={language === 'zh' ? '反覆開始' : 'Repeat start'}>|:</button>
                   <button type="button" className={`${buttonClass} min-h-0 text-xl ${bar.repeatEnd ? activeButtonClass : ''}`} onClick={() => { updateFields({ repeatEnd: !bar.repeatEnd }); setActivePicker(null); }} aria-label=":| Repeat End" aria-keyshortcuts={!bar.finalBar || bar.repeatEnd ? ']' : undefined} data-shortcut-label={language === 'zh' ? '反覆結束' : 'Repeat end'}>:|</button>
                   <button type="button" className={`${buttonClass} min-h-0 text-xl ${bar.doubleBarStart ? activeButtonClass : ''}`} onClick={() => { updateFields({ doubleBarStart: !bar.doubleBarStart }); setActivePicker(null); }} aria-label={language === 'zh' ? '前雙小節線 ||' : 'Double barline before ||'} aria-pressed={Boolean(bar.doubleBarStart)}><BarlineGlyph /><span className="text-[10px]">{language === 'zh' ? '前' : 'L'}</span></button>
@@ -2558,16 +2572,16 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
                 </div>
               )}
 
-              {activePicker === 'ending' && (
-                <div data-picker-layout="ending-list" className="flex min-h-0 flex-1 flex-col gap-1">
+              {(activePicker === 'ending' || activePicker === 'marks') && (
+                <div data-picker-layout={activePicker === 'marks' ? 'ending-row' : 'ending-list'} data-marks-group={activePicker === 'marks' ? (language === 'zh' ? '房子' : 'Endings') : undefined} className={activePicker === 'marks' ? 'grid shrink-0 grid-cols-6 gap-1 [&>*]:h-11' : 'flex min-h-0 flex-1 flex-col gap-1'}>
                   {ENDINGS.map((ending) => <button key={ending} type="button" className={`${buttonClass} min-h-0 flex-1 overflow-hidden px-2 ${bar.ending === ending ? activeButtonClass : ''}`} onClick={() => { updateFields({ ending: bar.ending === ending ? undefined : ending }); setActivePicker(null); }} aria-label={`Ending ${ending}`} aria-keyshortcuts={ending.length === 1 && (!bar.ending || bar.ending === ending) ? `Alt+${ending}` : undefined} data-shortcut-label={language === 'zh' ? `第 ${ending} 房` : undefined}><EndingGlyph value={ending} /></button>)}
                   <button type="button" className={`${buttonClass} min-h-0 flex-1 overflow-hidden px-2`} onClick={() => { updateFields({ ending: undefined }); setActivePicker(null); }} aria-label={language === 'zh' ? '清除房子記號' : 'Clear ending'}><EndingGlyph value="" /></button>
                   <input className="h-8 shrink-0 rounded-lg border border-slate-200 bg-white px-2 text-center text-base font-bold outline-none focus:border-indigo-400 sm:text-xs" value={ENDINGS.includes(bar.ending || '') ? '' : bar.ending || ''} onChange={(event) => updateFields({ ending: event.target.value || undefined }, `ending:${bar.id}`)} placeholder={language === 'zh' ? '自訂' : 'Custom'} aria-label={language === 'zh' ? '自訂 Ending' : 'Custom ending'} />
                 </div>
               )}
 
-              {activePicker === 'navigation' && (
-                <div className="grid min-h-0 flex-1 grid-cols-4 gap-1">
+              {(activePicker === 'navigation' || activePicker === 'marks') && (
+                <div data-marks-group={activePicker === 'marks' ? (language === 'zh' ? '導引記號' : 'Navigation') : undefined} className={activePicker === 'marks' ? 'grid shrink-0 grid-cols-4 gap-1 [&>button]:h-10' : 'grid min-h-0 flex-1 grid-cols-4 gap-1'}>
                   {([['segno', 'Left Segno'], ['coda', 'Left Coda']] as const).map(([value, label]) => <button key={value} type="button" className={`${buttonClass} relative min-h-0 px-0 ${bar.leftMarker === value ? activeButtonClass : ''}`} onClick={() => { updateFields({ leftMarker: (bar.leftMarker === value ? undefined : value) as NavigationMarker | undefined }); setActivePicker(null); }} aria-label={label}><span className="absolute inset-y-1 left-0.5 border-l-2 border-current" aria-hidden="true" />{value === 'segno' ? <SegnoGlyph /> : <CodaGlyph />}</button>)}
                   {([['coda', '', 'Right Coda'], ['ds', 'D.S.', 'D.S.'], ['dc', 'D.C.', 'D.C.'], ['fine', 'Fine', 'Fine'], ['ds-al-coda', 'D.S. al', 'D.S. al Coda'], ['ds-al-fine', 'D.S. al Fine', 'D.S. al Fine'], ['dc-al-fine', 'D.C. al Fine', 'D.C. al Fine']] as const).map(([value, text, label]) => <button key={value} type="button" className={`${buttonClass} relative min-h-0 px-0 text-[9px] ${bar.rightMarker === value ? activeButtonClass : ''}`} onClick={() => { updateFields({ rightMarker: (bar.rightMarker === value ? undefined : value) as NavigationMarker | undefined }); setActivePicker(null); }} aria-label={label}>{value === 'coda' ? <CodaGlyph /> : value === 'ds-al-coda' ? <span className="flex items-center gap-0.5">{text}<CodaGlyph className="h-3.5 w-3.5" /></span> : text}<span className="absolute inset-y-1 right-0.5 border-r-2 border-current" aria-hidden="true" /></button>)}
                   <button type="button" className={`${buttonClass} col-span-4 min-h-0`} onClick={() => { updateFields({ leftMarker: undefined, rightMarker: undefined }); setActivePicker(null); }}>{language === 'zh' ? '清除導引記號' : 'Clear navigation'}</button>

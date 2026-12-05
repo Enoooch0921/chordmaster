@@ -894,7 +894,7 @@ describe('PreviewBarEditor', () => {
       session: createPreviewEditSession({ song: source, target, inputMode: 'letters' }), deviceLayout
     });
     const openBarlines = async () => {
-      const trigger = screen.queryByRole('button', { name: '選擇小節線與反覆' });
+      const trigger = screen.queryByRole('button', { name: '選擇小節線與反覆' }) ?? screen.queryByRole('button', { name: '反覆、房子與導引記號' });
       if (trigger) await user.click(trigger);
     };
     await openBarlines();
@@ -911,7 +911,7 @@ describe('PreviewBarEditor', () => {
   it.each(['phone', 'tablet', 'desktop'] as const)('lets a musician disable the automatic section boundary and keeps the choice on %s', deviceLayout => {
     const { onApplyDraft, rerenderSession } = renderEditor({ deviceLayout });
     const openBarlines = () => {
-      const trigger = screen.queryByRole('button', { name: '選擇小節線與反覆' });
+      const trigger = screen.queryByRole('button', { name: '選擇小節線與反覆' }) ?? screen.queryByRole('button', { name: '反覆、房子與導引記號' });
       if (trigger) fireEvent.click(trigger);
     };
     openBarlines();
@@ -981,7 +981,7 @@ describe('PreviewBarEditor', () => {
 
   it.each(['desktop', 'phone'] as const)('sets D.C. al Fine as one structured marker on %s', deviceLayout => {
     const { onApplyDraft } = renderEditor({ deviceLayout });
-    fireEvent.click(screen.getByRole('button', { name: '選擇導引記號' }));
+    fireEvent.click(screen.getByRole('button', { name: deviceLayout === 'phone' ? '反覆、房子與導引記號' : '選擇導引記號' }));
     fireEvent.click(screen.getByRole('button', { name: 'D.C. al Fine' }));
     expect(onApplyDraft.mock.calls.at(-1)?.[0].sections[0].bars[0].rightMarker).toBe('dc-al-fine');
   });
@@ -2194,8 +2194,9 @@ describe('PreviewBarEditor', () => {
     expect(screen.queryByRole('button', { name: /切換鍵盤模式/ })).not.toBeInTheDocument();
     const roots = dialog.querySelector('[data-chord-key-row="roots"]');
     expect(roots).toHaveAttribute('data-key-surface', 'character');
-    expect(screen.getByRole('button', {name: 'sus'})).toBeEnabled();
-    expect(screen.getByRole('button', {name: 'add'})).toBeEnabled();
+    // sus / add / alt / + live in the 種類 picker on phone; % and N.C. in the rest picker.
+    expect(screen.queryByRole('button', {name: 'sus'})).not.toBeInTheDocument();
+    expect(screen.getByRole('button', {name: '更多和弦種類'})).toBeEnabled();
     expect(roots?.querySelectorAll('button')).toHaveLength(10);
     expect(roots?.querySelector('button')).toHaveClass('rounded-[12px]');
     expect(roots).toHaveTextContent('CDEFGAB♭♯m');
@@ -2292,7 +2293,7 @@ describe('PreviewBarEditor', () => {
     const user = userEvent.setup();
     const source = { ...song, sections: [{ ...song.sections[0], bars: [{ id: 'bar-1', chords: [initial] }] }] };
     const base = createPreviewEditSession({ song: source, target: { ...target, slotIndex: 0 }, inputMode: 'letters' });
-    const { onApplyDraft, rerenderSession } = renderEditor({ session: base, deviceLayout: 'phone' });
+    const { onApplyDraft, rerenderSession } = renderEditor({ session: base, deviceLayout: 'tablet' });
     for (let count = 0; count < 3; count += 1) {
       await user.click(screen.getByRole('button', { name: label }));
       const next = onApplyDraft.mock.calls.at(-1)![0] as Song;
@@ -2359,15 +2360,15 @@ describe('PreviewBarEditor', () => {
     expect(close).toHaveAttribute('aria-keyshortcuts', 'Escape');
     await user.keyboard('{Escape}');
     expect(screen.getByRole('button', { name: '選擇小節拍號' })).toHaveFocus();
-    await user.click(screen.getByRole('button', { name: '選擇房子記號' }));
-    const endingPicker = document.querySelector('[data-keyboard-picker="ending"]');
+    await user.click(screen.getByRole('button', { name: '反覆、房子與導引記號' }));
+    const endingPicker = document.querySelector('[data-keyboard-picker="marks"]');
     expect(endingPicker).toHaveAttribute('data-picker-placement', 'dock');
-    expect(endingPicker?.querySelector('[data-picker-layout="ending-list"]')).toBeInTheDocument();
+    expect(endingPicker?.querySelector('[data-picker-layout="ending-row"]')).toBeInTheDocument();
     expect(endingPicker?.querySelector('[data-picker-arrow]')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Ending 1' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '清除房子記號' })).toBeInTheDocument();
     await user.click(within(endingPicker as HTMLElement).getByRole('button', { name: '關閉工具' }));
-    expect(screen.getByRole('button', { name: '選擇房子記號' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: '反覆、房子與導引記號' })).toHaveFocus();
   });
 
   it('keeps articulation in its own picker between rests and endings', async () => {
@@ -2375,7 +2376,7 @@ describe('PreviewBarEditor', () => {
     renderEditor({ deviceLayout: 'phone' });
     const restTrigger = screen.getByRole('button', { name: '休止符與整小節符號' }) as HTMLButtonElement;
     const articulationTrigger = screen.getByRole('button', { name: '選擇演奏記號' }) as HTMLButtonElement;
-    const endingTrigger = screen.getByRole('button', { name: '選擇房子記號' }) as HTMLButtonElement;
+    const endingTrigger = screen.getByRole('button', { name: '反覆、房子與導引記號' }) as HTMLButtonElement;
     const utilityButtons = Array.from(restTrigger.parentElement?.querySelectorAll('button') ?? []);
     expect(utilityButtons.indexOf(articulationTrigger)).toBe(utilityButtons.indexOf(restTrigger) + 1);
     expect(utilityButtons.indexOf(endingTrigger)).toBe(utilityButtons.indexOf(articulationTrigger) + 1);
@@ -2448,7 +2449,7 @@ describe('PreviewBarEditor', () => {
     const user = userEvent.setup();
     const base = createPreviewEditSession({ song, target, inputMode: 'letters' });
     const { onApplyDraft, rerenderSession } = renderEditor({ session: base, deviceLayout: 'phone' });
-    await user.click(screen.getByRole('button', { name: '選擇小節線與反覆' }));
+    await user.click(screen.getByRole('button', { name: '反覆、房子與導引記號' }));
     await user.click(screen.getByRole('button', { name: '|: Repeat Start' }));
     expect((onApplyDraft.mock.calls[0][0] as Song).sections[0].bars[0].repeatStart).toBe(true);
 
@@ -2501,7 +2502,7 @@ describe('PreviewBarEditor', () => {
     };
     const repeatSession = createPreviewEditSession({ song: repeatSong, target, inputMode: 'letters' });
     const { onApplyDraft } = renderEditor({ session: repeatSession, deviceLayout: 'phone' });
-    await user.click(screen.getByRole('button', { name: '選擇小節線與反覆' }));
+    await user.click(screen.getByRole('button', { name: '反覆、房子與導引記號' }));
     expect(screen.queryByRole('button', { name: '一般小節線' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: ':| Repeat End' }));
     expect((onApplyDraft.mock.calls.at(-1)?.[0] as Song).sections[0].bars[0]).toMatchObject({ repeatStart: true, repeatEnd: true });
@@ -2689,6 +2690,25 @@ describe('PreviewBarEditor', () => {
       vi.useRealTimers();
       delete (document as { elementFromPoint?: unknown }).elementFromPoint;
     }
+  });
+
+  it('folds sus/add/alt/+ into 種類 and repeats, endings and navigation into one 記號 key on phone', async () => {
+    const user = userEvent.setup();
+    const source = { ...song, sections: [{ ...song.sections[0], bars: [{ id: 'bar-1', chords: ['C'] }] }] };
+    const { onApplyDraft } = renderEditor({ session: createPreviewEditSession({ song: source, target: { ...target, slotIndex: 0 }, inputMode: 'letters' }), deviceLayout: 'phone' });
+    for (const name of ['sus', 'add', 'alt', 'N.C.', '選擇房子記號', '選擇導引記號', '選擇小節線與反覆']) {
+      expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
+    }
+    await user.click(screen.getByRole('button', { name: '更多和弦種類' }));
+    await user.click(screen.getByRole('button', { name: '接上 sus' }));
+    expect((onApplyDraft.mock.calls.at(-1)?.[0] as Song).sections[0].bars[0].chords[0]).toBe('Csus');
+
+    await user.click(screen.getByRole('button', { name: '反覆、房子與導引記號' }));
+    const marks = document.querySelector('[data-keyboard-picker="marks"]') as HTMLElement;
+    expect(within(marks).getByRole('button', { name: '|: Repeat Start' })).toBeInTheDocument();
+    expect(within(marks).getByRole('button', { name: 'Ending 2' })).toBeInTheDocument();
+    await user.click(within(marks).getByRole('button', { name: 'D.S. al Coda' }));
+    expect((onApplyDraft.mock.calls.at(-1)?.[0] as Song).sections[0].bars[0].rightMarker).toBe('ds-al-coda');
   });
 
   it('points the quick text chips at the field in focus and steps by bar', async () => {
