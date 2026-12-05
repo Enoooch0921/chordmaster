@@ -516,7 +516,7 @@ describe('chord button backspace', () => {
     erase(); expect(edit.commit().chords[0]).toBe('C/F');
     erase(); expect(edit.commit().chords[0]).toBe('C');
     expect(screen.getByRole('button', {name:'延長拍或 Slash Bass'})).toHaveAttribute('aria-pressed', 'false');
-    press('Asus4'); expect(edit.commit().chords[0]).toBe('Gsus4');
+    press('建議 Bm7'); expect(edit.commit().chords[0]).toBe('Am7');
     erase(); expect(edit.commit().chords[0]).toBe('C');
     press('延長拍或 Slash Bass'); erase();
     expect(edit.editor.onApplyDraft).toHaveBeenCalledTimes(6);
@@ -573,8 +573,8 @@ describe('chord button backspace', () => {
 
   it('keeps newer chords when deleting a button which had replaced a whole-bar rest', () => {
     const edit = setup(['0w']);
-    press('Asus4');
-    expect(edit.commit().chords[0]).toBe('Gsus4');
+    press('建議 Bm7');
+    expect(edit.commit().chords[0]).toBe('Am7');
     edit.show({...edit.session, target: {...target, slotIndex: 1}});
     press('G');
     expect(edit.commit().chords[1]).toBe('F');
@@ -587,8 +587,8 @@ describe('chord button backspace', () => {
 
   it.each([['C', 'C'], ['0', '']])('preserves a newer offbeat when reversing a button on the primary %s', (original, restored) => {
     const edit = setup([original, '', '', 'Am']);
-    press('Asus4');
-    expect(edit.commit().chords[0]).toBe('Gsus4');
+    press('建議 Bm7');
+    expect(edit.commit().chords[0]).toBe('Am7');
     const primary = {...target, slotIndex: 0};
     edit.show({...edit.session, target: {...primary, cursor: {kind: 'chord', slotIndex: 0, rawChordIndex: 0, editOffset: .75}}});
     press('G');
@@ -3649,7 +3649,7 @@ describe('input fluency upgrades across rhythm, chords, jianpu, and text', () =>
     const user = userEvent.setup();
     const { onApplyDraft } = renderEditor({ deviceLayout: 'phone' });
 
-    await user.click(screen.getByRole('button', { name: 'C/E' }));
+    await user.click(screen.getByRole('button', { name: '建議 C/E' }));
     expect((onApplyDraft.mock.calls.at(-1)?.[0] as Song).sections[0].bars[0].chords).toEqual(['C', 'C/E', '', '']);
 
     await user.click(screen.getByRole('button', { name: '文字欄位' }));

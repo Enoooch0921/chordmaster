@@ -1,4 +1,5 @@
 import './PreviewKeyboard.css';
+import { getChordSuggestionDegrees } from '../../lib/chordSuggestions';
 import { applyRhythmVoiceCommand } from '../../lib/rhythmVoiceCommand';
 import { AuditionPiano } from '../../lib/auditionPiano';
 import { jianpuMidi } from '../../utils/jianpuUtils';
@@ -222,7 +223,6 @@ const QUICK_BAR_LABELS = ['Pno', 'EG', 'AG', 'Bass', 'Dr', 'Keys', 'Band', 'All'
 const QUICK_BAR_SIDE_TEXT = ['x2', 'x3', 'x4', 'To Coda', 'D.S. al Coda', 'D.C. al Fine', 'Fine'] as const;
 type BarTextField = 'annotation' | 'leftText' | 'rightText' | 'label';
 const QUICK_BAR_ANNOTATIONS = ['Kick in', 'Drums in', 'All in', 'Build', 'Diamond', 'Breakdown', 'Soft', 'Tacet', 'Rit.', 'A tempo'] as const;
-const DIATONIC_WORSHIP_DEGREES = ['1/3', '5/7', '4/6', '6m7', '2m7', '4maj7', '5sus4'] as const;
 const CHORD_FUNCTION_KEYS = new Map<string, string>(Object.values(CHORD_FUNCTION_SHORTCUTS)
   .map(shortcut => [`Key${shortcut.at(-1)}`, shortcut]));
 type ChordSymbol = keyof typeof CHORD_SYMBOL_OPTIONS;
@@ -575,12 +575,16 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
   const barDisplayKey = keyStates.barActiveKeys[sectionIndex]?.[barIndex] ?? barDisplayBaseKey;
   const barTargetKey = bar?.keyChangeTo ? barDisplayKey : undefined;
 
+  // Raw chord tokens before the cursor's beat decide which chord counts as "previous".
+  const chordsBefore = beatSlots.slice(0, session.target.slotIndex)
+    .reduce((count, entry) => entry.rawChordIndex == null ? count : Math.max(count, entry.rawChordIndex + 1), 0);
   const quickChordSuggestions = React.useMemo(() => {
     if (notationMode !== 'chords' || !bar || bar.chordKeyUnspecified) return [] as string[];
-    return DIATONIC_WORSHIP_DEGREES.map(degree => (
+    const position = sectionIndex >= 0 && barIndex >= 0 ? { sectionIndex, barIndex, chordsBefore } : null;
+    return getChordSuggestionDegrees(session.draftSong, position).map(degree => (
       chordInputMode === 'nashville' ? degree : parseNashvilleToChord(degree, displayedKey)
     ));
-  }, [bar, displayedKey, chordInputMode, notationMode]);
+  }, [bar, displayedKey, chordInputMode, notationMode, session.draftSong, sectionIndex, barIndex, chordsBefore]);
   const quickText = React.useMemo(() => {
     const labels = new Set<string>();
     const annotations = new Set<string>();
@@ -2366,10 +2370,11 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
               else if (chordParts.root) setBassMode(true);
               else applyDisplayedChord('/');
             }} aria-pressed={bassMode} data-chord-symbol="operator" aria-label={language === 'zh' ? '延長拍或 Slash Bass' : 'Beat slash or slash bass'}>/</button>;
-  const suggestionKeys = quickChordSuggestions.length > 0 && <div className="keyboard-quick-chips" data-chord-suggestions role="group" aria-label={language === 'zh' ? '常用順階和弦' : 'Common in-key chords'}>
+  const suggestionKeys = quickChordSuggestions.length > 0 && <div className="keyboard-quick-chips" data-chord-suggestions role="group" aria-label={language === 'zh' ? '建議和弦' : 'Suggested chords'}>
             {quickChordSuggestions.map((chord) => (
               <button key={chord} type="button" onClick={() => applyChordKey(chord)}
                 data-shortcut-input={chord}
+                aria-label={`${language === 'zh' ? '建議' : 'Suggested'} ${chord}`}
                 className={displayedChord === chord ? 'keyboard-key-active' : undefined}>
                 {chord}
               </button>

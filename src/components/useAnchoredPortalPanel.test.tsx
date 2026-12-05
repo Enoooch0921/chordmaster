@@ -19,7 +19,8 @@ it('fits audition and key pickers inside a phone keyboard even when the page has
   triggerRef.current.getBoundingClientRect = () => new DOMRect(50, 425, 44, 44);
   panelRef.current.getBoundingClientRect = () => new DOMRect(0, 0, 220, 350);
   const { result } = renderHook(() => useAnchoredPortalPanel({ isOpen: true, align: 'center', triggerRef, panelRef }));
-  expect(result.current.panelStyle).toMatchObject({ top: 432, maxHeight: 223, visibility: 'visible' });
+  // Room below the trigger: shrink there instead of covering the trigger.
+  expect(result.current.panelStyle).toMatchObject({ top: 477, maxHeight: 178, visibility: 'visible' });
   vi.useFakeTimers();
   act(() => { viewport.height = 567; viewport.dispatchEvent(new Event('resize')); vi.advanceTimersByTime(20); });
   expect(result.current.panelStyle).toMatchObject({ top: 432, maxHeight: 123, visibility: 'visible' });
@@ -37,7 +38,7 @@ it('fits a short visual viewport and follows keyboard resize/pan while preservin
   panelRef.current.getBoundingClientRect = () => ({ width: 216, height: 497 }) as DOMRect;
   const close = vi.fn();
   const { result, unmount } = renderHook(() => useAnchoredPortalPanel({ isOpen: true, align: 'right', triggerRef, panelRef, onRequestClose: close }));
-  expect(result.current.panelStyle).toMatchObject({ maxHeight: 366, top: 12 });
+  expect(result.current.panelStyle).toMatchObject({ maxHeight: 280, top: 12 });
   input.focus();
   act(() => { viewport.height = 200; viewport.offsetTop = 40; viewport.dispatchEvent(new Event('resize')); vi.advanceTimersByTime(20); });
   expect(result.current.panelStyle).toMatchObject({ maxHeight: 176, top: 52 });

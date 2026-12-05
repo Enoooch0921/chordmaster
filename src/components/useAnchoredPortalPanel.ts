@@ -34,6 +34,8 @@ const DEFAULT_STATE: AnchoredPanelState = {
   maxWidth: 0
 };
 
+const MIN_SIDE_HEIGHT = 160;
+
 const approximatelyEqual = (a: number, b: number) => Math.abs(a - b) < 0.5;
 
 export function useAnchoredPortalPanel({
@@ -71,9 +73,10 @@ export function useAnchoredPortalPanel({
     const viewportTop = Math.max(visualTop, dock?.top ?? visualTop);
     const viewportWidth = Math.min(visualRight, dock?.right ?? visualRight) - viewportLeft;
     const viewportHeight = Math.min(visualBottom, dock?.bottom ?? visualBottom) - viewportTop;
-    const maxHeight = Math.max(0, viewportHeight - viewportPadding * 2);
+    const viewportMaxHeight = Math.max(0, viewportHeight - viewportPadding * 2);
     const maxWidth = Math.max(0, viewportWidth - viewportPadding * 2);
-    const panelHeight = Math.min(panelRect.height, maxHeight);
+    let maxHeight = viewportMaxHeight;
+    let panelHeight = Math.min(panelRect.height, maxHeight);
     const panelWidth = Math.min(panelRect.width, maxWidth);
 
     const triggerIsOffscreen = (
@@ -102,6 +105,13 @@ export function useAnchoredPortalPanel({
     const availableAbove = triggerRect.top - viewportTop - viewportPadding;
     const shouldOpenUpward = availableBelow < panelHeight + offset && availableAbove > availableBelow;
     const placement: PanelPlacement = shouldOpenUpward ? 'top' : 'bottom';
+    // Never cover the trigger when the chosen side has usable room: shrink and scroll instead,
+    // so tapping the trigger again still reaches it and closes the panel.
+    const sideSpace = (shouldOpenUpward ? availableAbove : availableBelow) - offset;
+    if (panelHeight > sideSpace && sideSpace >= MIN_SIDE_HEIGHT) {
+      maxHeight = sideSpace;
+      panelHeight = sideSpace;
+    }
 
     const rawTop = shouldOpenUpward
       ? triggerRect.top - panelHeight - offset
