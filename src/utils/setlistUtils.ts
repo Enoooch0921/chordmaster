@@ -1,3 +1,4 @@
+import type { Bar } from '../types';
 import { JoinedProject, JoinedSetlist, Key, Section, Setlist, SetlistSong, Song } from '../types';
 import { getSongTimeSignatureStates } from '../lib/songEditing';
 import { getEffectiveTimeSignature } from './rhythmUtils';
@@ -206,7 +207,7 @@ export const resolveSetlistSongCapo = (
     : base;
 };
 
-export const applySetlistSongOverrides = (
+export const deriveSetlistPreview = (
   song: Song,
   setlist: Setlist & { barRowCount?: 1 | 2 | 3 },
   setlistSong: SetlistSong,
@@ -222,32 +223,30 @@ export const applySetlistSongOverrides = (
     ? setlistSong.sectionOrder
     : getDefaultSectionOrder(song);
   const orderedSectionIds = explicitOrder.filter(sectionId => sectionMap.has(sectionId));
-  const orderedSections = orderedSectionIds
-    .map((sectionId) => sectionMap.get(sectionId))
-    .filter((section): section is Section => Boolean(section))
-    .map((section) => JSON.parse(JSON.stringify(section)) as Section);
-
-  // A setlist can move a section ahead of the meter change it originally
-  // followed (or after a temporary meter in another section). Keep each bar's
-  // source meter; insert restoration signs only in these derived preview copies.
+  // A reordered section may need a restored meter at its entrance. Share
+  // unchanged bars with the draft so typing does not deep-copy the full score.
   const sourceMeters = getSongTimeSignatureStates(song);
   const sectionIndexes = new Map(song.sections.map((section, index) => [getSectionReferenceId(section, index), index]));
   let performanceMeter = getEffectiveTimeSignature(song.timeSignature);
-  orderedSections.forEach((section, sectionIndex) => {
-    const sourceIndex = sectionIndexes.get(orderedSectionIds[sectionIndex]);
+  const orderedSections = orderedSectionIds.map(id => {
+    const section = sectionMap.get(id)!;
+    const sourceIndex = sectionIndexes.get(id)!;
+    let restoredBars: Bar[] | undefined;
     section.bars.forEach((bar, barIndex) => {
-      const expectedMeter = sourceIndex === undefined ? undefined : sourceMeters.barActiveTimeSignatures[sourceIndex]?.[barIndex];
+      const expected = sourceMeters.barActiveTimeSignatures[sourceIndex]?.[barIndex];
       if (bar.timeSignature?.trim()) {
         if (!bar.partialMeasure) performanceMeter = getEffectiveTimeSignature(bar.timeSignature, performanceMeter);
-      } else if (expectedMeter && expectedMeter !== performanceMeter) {
-        bar.timeSignature = expectedMeter;
-        performanceMeter = expectedMeter;
+      } else if (expected && expected !== performanceMeter) {
+        restoredBars ??= [...section.bars];
+        restoredBars[barIndex] = { ...bar, timeSignature: expected };
+        performanceMeter = expected;
       }
     });
+    return restoredBars ? { ...section, bars: restoredBars } : section;
   });
 
   return {
-    ...JSON.parse(JSON.stringify(song)) as Song,
+    ...song,
     currentKey: (setlistSong.overrideKey ?? song.currentKey) as Key,
     capo: resolveSetlistSongCapo(setlistSong, song, capoOptions),
     showNashvilleNumbers: setlist.displayMode === 'nashville-number-system',
@@ -257,3 +256,7 @@ export const applySetlistSongOverrides = (
     sections: orderedSections
   };
 };
+
+/** Retain an independently editable snapshot for callers that request song overrides. */
+export const applySetlistSongOverrides = (...args: Parameters<typeof deriveSetlistPreview>): Song =>
+  structuredClone(deriveSetlistPreview(...args));

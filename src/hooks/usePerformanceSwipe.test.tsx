@@ -68,6 +68,26 @@ it('dismisses a short horizontal drag without turning and consumes its synthesiz
   fireEvent.click(t.turn, { detail: 1 }); expect(clicks).not.toHaveBeenCalled();
 });
 
+it('consumes a delayed compatibility click once and allows a later physical pointer click', () => {
+  const t = setup();
+  const clicks = vi.fn();
+  t.turn.addEventListener('click', clicks);
+  t.start(); t.move(100); t.end(100);
+  expect(t.onNext).toHaveBeenCalledOnce();
+  act(() => vi.advanceTimersByTime(1500));
+  fireEvent.click(t.turn, { detail: 1 });
+  expect(clicks).not.toHaveBeenCalled();
+  fireEvent.click(t.turn, { detail: 1 });
+  expect(clicks).toHaveBeenCalledOnce();
+
+  for (const pointerType of ['mouse', 'pen']) {
+    t.start(); t.move(100); t.end(100);
+    fireEvent.pointerDown(t.turn, { pointerType });
+    fireEvent.click(t.turn, { detail: 1 });
+  }
+  expect(clicks).toHaveBeenCalledTimes(3);
+});
+
 it('locks a vertical gesture out and prevents its release from becoming a page tap', () => {
   const t = setup(); const clicks = vi.fn(); t.turn.addEventListener('click', clicks);
   t.start(); t.move(390, 240); t.move(200, 250); t.end(200, 250);

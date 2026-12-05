@@ -1,10 +1,13 @@
 import { useEffect, useRef } from 'react';
 
 export interface HistoryGestureSession { active: boolean; direction: 'undo' | 'redo' | null; handled: boolean; finishedAt: number }
-const isDialog = (target: EventTarget | null) => target instanceof Element
-  && Boolean(target.closest('[role="dialog"], [aria-modal="true"]') && !target.closest('[data-preview-bar-editor]'));
+export function isHistoryBlockedByDialog(target: EventTarget | null) {
+  if (!(target instanceof Element)) return false;
+  const dialog = target.closest('[role="dialog"], [role="alertdialog"], [aria-modal="true"]');
+  return Boolean(dialog && !dialog.matches('[data-sidebar]') && !target.closest('[data-preview-bar-editor]'));
+}
 const isNativeText = (target: EventTarget | null) => target instanceof Element && (
-  isDialog(target)
+  isHistoryBlockedByDialog(target)
   || Boolean(target.closest('[data-personal-notes-layer], [data-personal-notes-tools]'))
   || Boolean(target.closest('input, textarea, select, [contenteditable]') && !target.closest('[data-song-history-input], [data-preview-chord-capture]'))
 );
@@ -45,7 +48,7 @@ export function useThreeFingerHistory({ enabled, onUndo, onRedo }: { enabled: bo
     const start = (event: TouchEvent) => {
       if (event.touches.length === 1 && !gesture) blocked = false;
       if (event.touches.length > 3) { reject(); return; }
-      if (blocked || gesture || event.touches.length !== 3 || isNativeText(event.target) || isDialog(document.activeElement)) return;
+      if (blocked || gesture || event.touches.length !== 3 || isNativeText(event.target) || isHistoryBlockedByDialog(document.activeElement)) return;
       // Reserve this dedicated gesture before Safari can latch onto native list
       // scrolling. Waiting for the 48px action threshold loses the touch stream.
       // One- and two-finger input, and gestures inside text fields, stay native.

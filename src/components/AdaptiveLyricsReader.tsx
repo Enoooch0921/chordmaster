@@ -48,7 +48,7 @@ function Rows({ section, start = 0, end = section.rows.length }: { section: Read
 
 const AdaptiveLyricsReader = React.forwardRef<LyricsReaderHandle, Props>(function AdaptiveLyricsReader({ song, identity, language, settings, number, songPicker, initialAnchor, onAnchorChange, onNextSong, onPreviousSong, onSizeChange, onFontSize, keyboard = true, hideHeading = false, gestures = true, practice, ...notes }, ref) {
   const zh = language === 'zh';
-  const sections = React.useMemo(() => prepareReadingSections(getLyricsBlocks(song.lyricsDoc), settings.language), [song.lyricsDoc, settings.language]);
+  const sections = React.useMemo(() => prepareReadingSections(getLyricsBlocks(song.lyricsDoc), settings.language, song.lyricsDoc?.sectionOrder), [song.lyricsDoc, settings.language]);
   const [layout, setLayout] = React.useState<Layout>({ pages: [], columns: 1, widths: [1], fontSize: settings.fontSize, sections, splits: 0, wraps: 0, imbalance: 0 });
   const [page, setPage] = React.useState(0);
   const reader = React.useRef<HTMLElement>(null);

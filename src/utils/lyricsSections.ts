@@ -46,7 +46,8 @@ export function compareLyricsSections(a: { marker: string }, b: { marker: string
   const left = readingKey(a.marker), right = readingKey(b.marker);
   return left && right ? left[0] - right[0] || left[1] - right[1] : left ? -1 : right ? 1 : 0;
 }
-export function sortLyricsSections<T extends { marker: string }>(blocks: readonly T[]): T[] {
+export function sortLyricsSections<T extends { marker: string }>(blocks: readonly T[], order?: 'manual'): T[] {
+  if (order === 'manual') return [...blocks];
   const sorted = blocks.filter(block => readingKey(block.marker)).sort(compareLyricsSections);
   let index = 0;
   return blocks.map(block => readingKey(block.marker) ? sorted[index++] : block);

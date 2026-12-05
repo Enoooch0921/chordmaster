@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import type { HistoryGestureSession } from './useThreeFingerHistory';
+import { isHistoryBlockedByDialog, type HistoryGestureSession } from './useThreeFingerHistory';
 
 interface SongHistoryShortcutsOptions {
   enabled: boolean;
@@ -15,7 +15,7 @@ export function useSongHistoryShortcuts({ enabled, onUndo, onRedo, gestureSessio
 
     const acceptsTarget = (target: EventTarget | null) => {
       const element = target instanceof HTMLElement ? target : null;
-      if (element?.closest('[role="dialog"], [aria-modal="true"]') && !element.closest('[data-preview-bar-editor]')) return false;
+      if (isHistoryBlockedByDialog(element)) return false;
       const isTextEntry = element?.isContentEditable || element?.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""]');
       return !isTextEntry || Boolean(element?.closest('[data-song-history-input], [data-preview-chord-capture]'));
     };

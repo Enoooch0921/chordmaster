@@ -10,6 +10,7 @@ import {
   pickAvailableSetlistSongId,
   reorderSetlistSongs,
   reorderSetlistSectionOrder,
+  deriveSetlistPreview,
   applySetlistSongOverrides
 } from './setlistUtils';
 
@@ -222,6 +223,17 @@ describe('setlist meter context', () => {
       { id: 'bridge', title: 'Bridge', bars: [{ id: 'b1', chords: ['Am'] }, { id: 'b2', chords: ['F'], timeSignature: '2/4' }] }
     ]
   };
+  it('reuses untouched chart bars while keeping editable setlist copies independent', () => {
+    const entry = { ...makeSetlistSong('meter', 0), sectionOrder: ['bridge', 'chorus', 'tag'] };
+    const list = makeSetlist('meter');
+    const preview = deriveSetlistPreview(source, list, entry);
+    expect(preview.sections[0]).toBe(source.sections[2]);
+    expect(preview.sections[1].bars[0]).not.toBe(source.sections[0].bars[0]);
+    expect(preview.sections[1].bars[1]).toBe(source.sections[0].bars[1]);
+    const copy = applySetlistSongOverrides(source, list, entry);
+    copy.sections[0].bars[0].chords.push('Em');
+    expect(source.sections[2].bars[0].chords).toEqual(['Am']);
+  });
   it('restores the original chorus meter after a reordered bridge without changing source or arrangement data', () => {
     const entry = { ...makeSetlistSong('meter', 0), sectionOrder: ['missing', 'bridge', 'chorus', 'tag'] };
     const snapshot = structuredClone([source, entry]);

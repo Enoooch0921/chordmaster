@@ -761,6 +761,62 @@ describe('ChordSheet preview input caret', () => {
     expect(container.querySelectorAll('[data-sheet-ending-bracket="1"]')[0]).toHaveClass('-top-[16px]');
   });
 
+  it.each([1, 2, 3] as const)('continues one second ending over two four-bar rows in %s-line mode without repeating its number', barRowCount => {
+    const source: Song = { ...song, barRowCount, sections: [{ ...song.sections[0], bars: Array.from({ length: 8 }, (_, index) => ({
+      id: `ending-${index}`, chords: ['C'], ending: '2'
+    })) }] };
+    const before = JSON.stringify(source);
+    const { container } = render(<ChordSheet song={source} language="zh" currentKey="C" />);
+    const brackets = container.querySelectorAll('[data-sheet-ending-bracket="2"]');
+    expect(brackets).toHaveLength(8);
+    expect(container.querySelectorAll('[data-sheet-ending-number="2"]')).toHaveLength(1);
+    expect(brackets[0]).toHaveClass('border-l-[2px]');
+    expect(brackets[3]).not.toHaveClass('border-r-[2px]');
+    expect(brackets[4]).not.toHaveClass('border-l-[2px]');
+    expect(brackets[7]).toHaveClass('border-r-[2px]');
+    expect(container).not.toHaveTextContent('續');
+    expect(JSON.stringify(source)).toBe(before);
+  });
+
+  it('continues an ending across printed pages with its number only at the original start', () => {
+    const source: Song = { ...song, barRowCount: 3, sections: [{ ...song.sections[0], bars: Array.from({ length: 48 }, (_, index) => ({
+      id: `page-ending-${index}`, chords: ['C'], ending: '2'
+    })) }] };
+    const { container } = render(<ChordSheet song={source} language="zh" currentKey="C" />);
+    const pages = container.querySelectorAll('[data-print-page]');
+    expect(pages.length).toBeGreaterThan(1);
+    expect(container.querySelectorAll('[data-sheet-ending-number="2"]')).toHaveLength(1);
+    const continuation = pages[1].querySelector('[data-sheet-ending-bracket="2"]');
+    expect(continuation).toBeInTheDocument();
+    expect(continuation).not.toHaveClass('border-l-[2px]');
+    expect(pages[1].querySelector('[data-sheet-ending-number="2"]')).toBeNull();
+  });
+
+  it('starts a new ending after a gap or a section boundary even when the number is the same', () => {
+    const source: Song = { ...song, sections: [
+      { id: 'first', title: 'Verse', bars: [
+        { id: 'a', chords: ['C'], ending: '2' }, { id: 'gap', chords: ['G'] },
+        ...Array.from({ length: 4 }, (_, index) => ({ id: `b-${index}`, chords: ['F'], ending: '2' }))
+      ] },
+      { id: 'second', title: 'Chorus', bars: [{ id: 'c', chords: ['G'], ending: '2' }] }
+    ] };
+    const { container } = render(<ChordSheet song={source} language="zh" currentKey="C" />);
+    expect(container.querySelectorAll('[data-sheet-ending-number="2"]')).toHaveLength(3);
+    expect(container.querySelector('[data-preview-clipboard-bar="b-1"] [data-sheet-ending-bracket]')).not.toHaveClass('border-r-[2px]');
+    expect(container.querySelector('[data-preview-clipboard-bar="b-2"] [data-sheet-ending-bracket]')).not.toHaveClass('border-l-[2px]');
+  });
+
+  it('closes an ending after the final covered measure of a merged rest', () => {
+    const source: Song = { ...song, sections: [{ ...song.sections[0], bars: Array.from({ length: 4 }, (_, index) => ({
+      id: `rest-ending-${index}`, chords: index === 0 ? ['|4|'] : [], ending: '2'
+    })) }] };
+    const { container } = render(<ChordSheet song={source} language="zh" currentKey="C" />);
+    const brackets = container.querySelectorAll('[data-sheet-ending-bracket="2"]');
+    expect(brackets).toHaveLength(1);
+    expect(brackets[0]).toHaveClass('border-l-[2px]', 'border-r-[2px]');
+    expect(container.querySelectorAll('[data-sheet-ending-number="2"]')).toHaveLength(1);
+  });
+
   it('shrinks multi-number repeat ending labels and offsets first-beat push markers', () => {
     const endingPushSong: Song = {
       ...song,

@@ -33,6 +33,19 @@ it('leaves gestures inside native text inputs and modals to the system',()=>{
  swipe(screen.getByLabelText('Search'),-80);swipe(screen.getByText('Invite'),-80);
  expect(options.onUndo).not.toHaveBeenCalled();
 });
+it('accepts workspace history on the mobile sidebar and leaves its input and child dialog alone', () => {
+  const options = props();
+  renderHook(() => { useThreeFingerHistory(options); useSongHistoryShortcuts(options); });
+  render(<aside role="dialog" aria-modal="true" data-sidebar>
+    <button>Reorder</button><input aria-label="Title" />
+    <section role="alertdialog"><button>Remove</button></section>
+  </aside>);
+  for (const target of [screen.getByText('Reorder'), screen.getByLabelText('Title'), screen.getByText('Remove')]) {
+    swipe(target, -70);
+    fireEvent.keyDown(target, { key: 'z', metaKey: true });
+  }
+  expect(options.onUndo).toHaveBeenCalledTimes(2);
+});
 it('reserves three-finger input before Safari can turn the first small move into a list scroll',()=>{
  const options=props();renderHook(()=>useThreeFingerHistory(options));
  expect(fireEvent.touchStart(window,{touches:points(200,100,1)})).toBe(true);

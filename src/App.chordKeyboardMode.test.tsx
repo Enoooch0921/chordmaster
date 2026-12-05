@@ -12,6 +12,10 @@ beforeAll(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   window.matchMedia = vi.fn().mockImplementation(() => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   HTMLElement.prototype.scrollIntoView = vi.fn(); HTMLElement.prototype.scrollTo = vi.fn();
+  if (!HTMLDialogElement.prototype.showModal) {
+    HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+    HTMLDialogElement.prototype.close = function () { this.open = false; };
+  }
 });
 beforeEach(() => {
   localStorage.clear();
@@ -28,6 +32,22 @@ async function openKeyboard() {
   fireEvent.click(document.querySelector('[data-preview-slot-index="0"]')!);
   return screen.findByRole('textbox', { name: '和弦直接輸入' });
 }
+it.each(['songs', 'setlists'])('recovers unfinished edits after reopening %s and clears the draft on completion', async mode => {
+  localStorage.setItem('chordmaster.workspace-mode.v1', mode);
+  const first = mount();
+  await openKeyboard();
+  fireEvent.click(screen.getByRole('button', { name: '切換為字母和弦' }));
+  fireEvent.change(screen.getByRole('textbox', { name: '和弦直接輸入' }), { target: { value: 'Cm' } });
+  fireEvent(window, new Event('pagehide'));
+  first.unmount();
+  mount();
+  const resume = await screen.findByRole('button', { name: '繼續編輯' });
+  fireEvent.click(resume);
+  expect(await screen.findByRole('textbox', { name: '和弦直接輸入' })).toHaveValue('Cm');
+  fireEvent.click(screen.getByRole('button', { name: '完成' }));
+  expect(Object.keys(localStorage).filter(key => key.startsWith('chordmaster.preview-draft.'))).toHaveLength(0);
+});
+
 it.each(['songs', 'setlists'])('keeps preview editing available with a retired false preference and exposes no full editor in %s', async mode => {
   localStorage.setItem('chordmaster.workspace-mode.v1', mode);
   localStorage.setItem('chordmaster.preview-quick-edit.v1', 'false');

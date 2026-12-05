@@ -3143,8 +3143,11 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                       leftNavigationText ||
                       rightNavigationText
                     );
-                    const isEndingStart = Boolean(bar?.ending) && (!row.bars[bIdx - 1] || row.bars[bIdx - 1].ending !== bar.ending);
-                    const isEndingEnd = Boolean(bar?.ending) && (!row.bars[bIdx + 1] || row.bars[bIdx + 1].ending !== bar.ending);
+                    // Ending ranges follow source measures, not rendered rows or
+                    // pages. A merged rest can cover several source measures.
+                    const endingBars = visibleSectionBars[row.sIdx];
+                    const isEndingStart = Boolean(bar?.ending) && endingBars?.[globalBarIndex - 1]?.ending !== bar?.ending;
+                    const isEndingEnd = Boolean(bar?.ending) && endingBars?.[globalBarIndex + restSpan]?.ending !== bar?.ending;
                     const isUnusedBar = !bar;
                     const showAddBarButton = Boolean(
                       isUnusedBar
@@ -3408,7 +3411,7 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                             data-sheet-ending-bracket={bar.ending}
                             className={`sheet-ending-bracket absolute ${endingTopClass} h-[12px] border-t-[2px] border-gray-950 z-10 pointer-events-none ${isEndingStart ? `${getEndingLeftOffsetClass(endingLeftBarlineType)} border-l-[2px]` : ENDING_LEFT_OFFSETS.normal} ${isEndingEnd ? `${getEndingRightOffsetClass(endingRightBarlineType)} border-r-[2px]` : ENDING_RIGHT_OFFSETS.normalMeasure}`}
                           >
-                             {(!row.bars[bIdx - 1] || row.bars[bIdx - 1].ending !== bar.ending) && (
+                             {isEndingStart && (
                                <span
                                  data-sheet-ending-number={bar.ending}
                                  data-sheet-ending-multiple={hasMultipleEndingNumbers ? true : undefined}

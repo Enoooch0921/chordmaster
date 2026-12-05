@@ -132,7 +132,8 @@ export default function SetlistLyricsWorkspace({ title, entries, language, selec
           {mode === 'reading' && current && <div className="slw-reading-title">{entries.length > 1
             ? <select aria-label={zh ? '目前歌曲' : 'Current song'} value={current.id} onChange={event => selectSong(event.target.value)}>{entries.map((entry, index) => <option key={entry.id} value={entry.id}>{index + 1}. {entry.song.title}</option>)}</select>
             : <h1><SongTitle title={current.song.title}/></h1>}<div className="slw-practice-position" ref={setFeedbackHost}/></div>}
-          {mode !== 'reading' && <strong className="slw-title" title={title}>{title || (zh ? '歌單歌詞' : 'Setlist lyrics')}</strong>}
+          {mode === 'edit' && <h1 className="slw-edit-heading"><Pencil size={17} aria-hidden="true"/>{zh ? '歌詞編輯' : 'Lyrics editor'}</h1>}
+          {mode === 'print' && <strong className="slw-title" title={title}>{title || (zh ? '歌單歌詞' : 'Setlist lyrics')}</strong>}
           {mode === 'reading' && (isFocused || phoneHandwritingButton) && notes.noteOwner && current && <button type="button" className="slw-icon" aria-label={zh ? '手寫筆記' : 'Handwriting'}
             title={zh ? '手寫筆記' : 'Handwriting'} aria-pressed={notes.notesOpen ?? false} onClick={() => notes.onNotesOpenChange?.(!notes.notesOpen)}><PenLine size={20}/></button>}
           {!isFocused && (mode === 'edit' ? <button type="button" className="slw-done" onClick={() => changeMode('reading')}><Check size={18} aria-hidden="true"/>{zh ? '完成編輯' : 'Done editing'}</button> : <>
@@ -175,9 +176,9 @@ export default function SetlistLyricsWorkspace({ title, entries, language, selec
         initialAnchor={anchors.get(current.id)} onAnchorChange={anchor => anchors.set(current.id, anchor)}
         onNextSong={currentIndex < entries.length - 1 ? () => selectSong(entries[currentIndex + 1].id) : undefined}
         onPreviousSong={currentIndex > 0 ? () => selectSong(entries[currentIndex - 1].id, true) : undefined}/>
-         : mode === 'print' ? <div className="slw-paper-area" ref={paperAreaRef}><div className="slw-paper-size" style={{ width: PAPER_WIDTH * paperSize.scale, height: paperSize.height * paperSize.scale }}><div ref={paperRef} className="slw-paper" data-print-preview style={{ width: PAPER_WIDTH, transform: `scale(${paperSize.scale})`, colorScheme: 'light' }}><LyricsBook title={title} entries={entries} language={language} settings={printSettings} hideControls /></div></div></div> : current && <div className="slw-editor" data-print-preview style={{ colorScheme: 'light' }}><LyricsSheet key={current.id} song={current.song} setlistSongNumber={currentIndex + 1} language={language} reading hideViewToggle onChange={onSongChange ? song => onSongChange(current.id, song.lyricsDoc) : undefined}/></div>}
+         : mode === 'print' ? <div className="slw-paper-area" ref={paperAreaRef}><div className="slw-paper-size" style={{ width: PAPER_WIDTH * paperSize.scale, height: paperSize.height * paperSize.scale }}><div ref={paperRef} className="slw-paper" data-print-preview style={{ width: PAPER_WIDTH, transform: `scale(${paperSize.scale})`, colorScheme: 'light' }}><LyricsBook title={title} entries={entries} language={language} settings={printSettings} hideControls /></div></div></div> : current && <div className="slw-editor"><LyricsSheet key={current.id} song={current.song} setlistSongNumber={currentIndex + 1} language={language} reading hideViewToggle onChange={onSongChange ? song => onSongChange(current.id, song.lyricsDoc) : undefined}/></div>}
     </div>
-    {mode === 'edit' && <div className="slw-navigation" role="group" aria-label={zh ? '切換歌曲' : 'Song navigation'}>
+    {mode === 'edit' && entries.length > 1 && <div className="slw-navigation" role="group" aria-label={zh ? '切換歌曲' : 'Song navigation'}>
       <button type="button" className="slw-icon" aria-label={zh ? '上一首' : 'Previous song'} disabled={!current || currentIndex === 0} onClick={() => selectSong(entries[currentIndex - 1].id)}><ChevronLeft size={22} aria-hidden="true"/></button>
       <select aria-label={zh ? '目前歌曲' : 'Current song'} value={currentId ?? ''} disabled={!current} onChange={event => selectSong(event.target.value)}>
         {!current && <option value="">{zh ? '尚無歌曲' : 'No songs'}</option>}

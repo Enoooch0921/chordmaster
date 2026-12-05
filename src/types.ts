@@ -204,6 +204,7 @@ export interface LyricsDoc {
   chinese: string;       // Serialized Chinese body including markers
   english?: string;      // Serialized English body including markers
   blocks?: LyricsBlock[];
+  sectionOrder?: 'manual';
   displayLanguage?: 'chinese' | 'english' | 'bilingual' | 'mixed';
   fontSize?: number;
   lineHeight?: number;

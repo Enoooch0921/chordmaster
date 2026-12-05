@@ -1,3 +1,5 @@
+import PreviewDraftRecovery, { type PreviewDraftRecoveryHandle } from './components/PreviewDraftRecovery';
+import { commitFocusedCreditName } from './components/CreditNameInput';
 import { useToolbarActionLabels } from './hooks/useToolbarActionLabels';
 import SongLibraryRow, { type SongLibraryAction, type SongLibraryActionMode } from './components/SongLibraryRow';
 import SongLibraryResults from './components/SongLibraryResults';
@@ -1529,7 +1531,13 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   const [activeBar, setActiveBar] = useState<{ sIdx: number; bIdx: number } | null>(null);
   const [previewMetaEditTarget, setPreviewMetaEditTarget] = useState<PreviewWysiwygTarget | null>(null);
   // Score entry always uses preview editors, including for former opt-out preferences.
-  const [previewEditSession, setPreviewEditSession] = useState<PreviewEditSession | null>(null);
+  const previewRecoveryRef = useRef<PreviewDraftRecoveryHandle>(null);
+  const [previewEditSession, updatePreviewEditSession] = useState<PreviewEditSession | null>(null);
+  // Closing an editor normally clears its recoverable draft; a crash or reload leaves it for recovery.
+  const setPreviewEditSession = React.useCallback((next: React.SetStateAction<PreviewEditSession | null>) => {
+    if (next === null) previewRecoveryRef.current?.clearActive();
+    updatePreviewEditSession(next);
+  }, []);
   const [preferredChordInputMode, setPreferredChordInputMode] = useState(loadChordInputPreference);
   const rememberChordInputMode = React.useCallback((mode: PreviewEditSession['chordInputMode']) => {
     setPreferredChordInputMode(mode);
@@ -2267,7 +2275,10 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   const mobileWorkspaceContentRef = useRef<HTMLDivElement>(null);
   useContentSwitchMotion(mobileActionsContentRef, mobileActionsSection, isPhoneViewport && isMobileActionsSheetOpen);
   useContentSwitchMotion(mobileWorkspaceContentRef, workspaceMode, isPhoneViewport && isMobileNavOpen);
-  const mobileMetadataMotion = useBottomSheetMotion(mobileMetadataRef, isPhoneViewport && isMobileMetadataOpen, () => setIsMobileMetadataOpen(false));
+  const mobileMetadataMotion = useBottomSheetMotion(mobileMetadataRef, isPhoneViewport && isMobileMetadataOpen, () => {
+    commitFocusedCreditName(mobileMetadataRef.current);
+    setIsMobileMetadataOpen(false);
+  });
   useModalFocus(isPhoneViewport && isMobileMetadataOpen && mobileMetadataMotion.mounted, mobileMetadataRef);
   useModalScrollLock(
     (isPhoneViewport && (isMobileActionsSheetOpen || isMobileMetadataOpen))
@@ -13697,6 +13708,13 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     return () => window.removeEventListener('keydown', stopEditingKeys, true);
   }, [isApplyingAppUpdate]);
 
+  const draftSource = isSetlistMode ? selectedSetlistSong?.songData ?? selectedSetlistSourceSong : song;
+  const draftScope = canOpenEditor && activePreviewIdentity && draftSource && !isRestoringWorkspace
+    && !usingStartupCache && !isLoadingCloudWorkspace && !isSwitchingLibrary && !teamDraft.pending
+    && (!authenticatedUser || (hasVerifiedAuth && activeLibraryId && workspaceOwnerId === authenticatedUser.id))
+    ? JSON.stringify([authenticatedUser?.id ?? null, activeLibraryId, isSetlistMode ? selectedSetlistId : null, activePreviewIdentity])
+    : null;
+
   return (
     <>
     <ShortcutTooltip language={language} />
@@ -13725,6 +13743,19 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         paddingRight: 'env(safe-area-inset-right)'
       }}
     >
+      {draftScope && draftSource && activePreviewIdentity && <PreviewDraftRecovery key={draftScope} recoveryRef={previewRecoveryRef} scope={draftScope}
+        identity={activePreviewIdentity} source={draftSource} session={activePreviewEditSession} language={language}
+        onRestore={draft => {
+          setIsLyricsMode(false);
+          setIsMobileNavOpen(false);
+          setPreviewMetaEditTarget(null);
+          setPreviewSectionActionTarget(null);
+          setActiveSectionId(draft.target.sectionId);
+          const bar = findSongBar(draft.draftSong, draft.target);
+          setActiveBar(bar ? { sIdx: bar.sectionIndex, bIdx: bar.barIndex } : null);
+          setPreviewEditSession(draft);
+          requestAnimationFrame(() => requestAnimationFrame(refreshPreviewEditAnchorRect));
+        }} />}
       <LegacyDraftRecovery userId={authenticatedUser?.id} libraryId={activeLibraryId} account={authenticatedUser?.email}
         enabled={!isTeamWorkspace && !isLoadingCloudWorkspace && !workspaceIsDirty && workspaceOwnerId === authenticatedUser?.id} />
       <TeamDraftRecovery draft={activeRetry ? null : teamDraft.pending} error={teamDraft.error} onDiscard={() => void (async () => {

@@ -1,3 +1,4 @@
+import CreditNameInput, { commitFocusedCreditName } from './CreditNameInput';
 import { applySongVersionText, getSongVersionText as getVersionValue } from '../lib/songCredits';
 import { motion, useIsPresent } from 'motion/react';
 import { useBottomSheetMotion } from '../hooks/useBottomSheetMotion';
@@ -326,13 +327,10 @@ export default function PreviewWysiwygEditor({
 }: PreviewWysiwygEditorProps) {
   const copy = getUiCopy(language);
   const zh = language === 'zh';
-  const editorInputId = React.useId();
   const panelRef = React.useRef<HTMLElement>(null);
   const cancelCloseRef = React.useRef(false);
   const finishedRef = React.useRef(false);
   const [titleDraft, setTitleDraft] = React.useState(song.title);
-  const [versionDraft, setVersionDraft] = React.useState(getVersionValue(song));
-  const [translatorDraft, setTranslatorDraft] = React.useState(song.translator ?? '');
   const [tempoDraft, setTempoDraft] = React.useState(formatTempoBpm(song.tempo));
   const [timeDraft, setTimeDraft] = React.useState(song.timeSignature);
   const [metadataDraft, setMetadataDraft] = React.useState(song);
@@ -376,8 +374,6 @@ export default function PreviewWysiwygEditor({
     cancelCloseRef.current = false;
     finishedRef.current = false;
     setTitleDraft(song.title);
-    setVersionDraft(getVersionValue(song));
-    setTranslatorDraft(song.translator ?? '');
     setTempoDraft(formatTempoBpm(song.tempo));
     setTimeDraft(song.timeSignature);
   }, [song.composer, song.lyricist, song.tempo, song.timeSignature, song.title, song.translator, target.anchorKey, target.field]);
@@ -444,6 +440,7 @@ export default function PreviewWysiwygEditor({
     }
     finishedRef.current = true;
     cancelCloseRef.current = true;
+    commitFocusedCreditName(panelRef.current);
     onClose();
   };
 
@@ -507,10 +504,13 @@ export default function PreviewWysiwygEditor({
     onClose();
   };
 
-  const commitCredits = () => {
+  const commitCredits = (form: HTMLFormElement) => {
     if (!markCommitted()) {
       return;
     }
+    const values = new FormData(form);
+    const versionDraft = String(values.get('version') ?? '');
+    const translatorDraft = String(values.get('translator') ?? '');
     const versionUnchanged = versionDraft.trim() === getVersionValue(song);
     let next = applySongVersionText(song, versionUnchanged ? versionDraft : formatInitialCaps(versionDraft).trim());
     if (translatorDraft.trim() !== (song.translator?.trim() ?? '')) {
@@ -603,8 +603,6 @@ export default function PreviewWysiwygEditor({
     lineHeight: `${valueOverlayHeight}px`
   };
   const valueOverlayShellClassName = 'h-full w-full rounded-[2px] bg-white/90 shadow-[0_0_0_1px_rgba(99,102,241,0.45),0_3px_10px_rgba(15,23,42,0.08)]';
-  const versionListId = metadataSuggestions?.versions.length ? `${editorInputId}-versions` : undefined;
-  const translatorListId = metadataSuggestions?.translators.length ? `${editorInputId}-translators` : undefined;
 
   const desktopPopoverMotion = (fullMetadata: boolean) => (!isTouchLayout && fullMetadata) ? {
     custom: uiMotion,
@@ -716,58 +714,37 @@ export default function PreviewWysiwygEditor({
       onMouseDown={(event) => event.stopPropagation()}
       onClick={(event) => event.stopPropagation()}
       onTouchStart={(event) => event.stopPropagation()}
-      onKeyDown={handleEscape}
-      onBlur={(event) => {
-        const nextTarget = event.relatedTarget as Node | null;
-        if (!nextTarget || !event.currentTarget.contains(nextTarget)) {
-          commitCredits();
+      onKeyDown={event => {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          commitCredits(event.currentTarget);
+        } else {
+          handleEscape(event);
         }
       }}
-      onSubmit={(event) => {
+      onBlur={event => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) commitCredits(event.currentTarget);
+      }}
+      onSubmit={event => {
         event.preventDefault();
-        commitCredits();
+        commitCredits(event.currentTarget);
       }}
     >
       <div className="min-w-0 flex-1">
-        <input
-          data-wysiwyg-autofocus
-          list={versionListId}
-          value={versionDraft}
-          onChange={(event) => setVersionDraft(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-              event.preventDefault();
-              commitCredits();
-            }
-          }}
-          className={`${inlineInputClassName} w-full text-[10px]`}
+        <CreditNameInput name="version" data-wysiwyg-autofocus
+          suggestions={metadataSuggestions?.versions} value={getVersionValue(song)}
+          className={`${inlineInputClassName} w-full text-[10px] focus-visible:ring-1 focus-visible:ring-indigo-500`}
           placeholder={zh ? '版本 / 詞曲' : 'Version / Credits'}
           aria-label={zh ? '版本 / 詞曲' : 'Version / Credits'}
         />
-        {versionListId ? (
-          <datalist id={versionListId}>
-            {metadataSuggestions?.versions.map((version) => (
-              <option key={version} value={version} />
-            ))}
-          </datalist>
-        ) : null}
       </div>
       <div className="min-w-0 flex-[0.72]">
-        <input
-          list={translatorListId}
-          value={translatorDraft}
-          onChange={(event) => setTranslatorDraft(event.target.value)}
-          className={`${inlineInputClassName} w-full text-[10px]`}
+        <CreditNameInput name="translator"
+          suggestions={metadataSuggestions?.translators} value={song.translator ?? ''}
+          className={`${inlineInputClassName} w-full text-[10px] focus-visible:ring-1 focus-visible:ring-indigo-500`}
           placeholder={zh ? '翻譯' : 'Translation'}
           aria-label={zh ? '翻譯' : 'Translation'}
         />
-        {translatorListId ? (
-          <datalist id={translatorListId}>
-            {metadataSuggestions?.translators.map((translator) => (
-              <option key={translator} value={translator} />
-            ))}
-          </datalist>
-        ) : null}
       </div>
     </form>
   );

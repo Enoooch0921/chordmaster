@@ -303,3 +303,26 @@ it.each(['tablet', 'phone'] as const)('preserves unchanged translator capitaliza
   fireEvent.blur(input);
   expect(latest).toEqual(original);
 });
+
+describe('credit name suggestions and drafts', () => {
+  it.each(['desktop', 'phone', 'tablet'] as const)('keeps typing local until confirmation on %s', deviceLayout => {
+    const onChange = vi.fn();
+    const { container } = render(<PreviewWysiwygEditor song={song} language="zh" target={makeTarget('credits')}
+      deviceLayout={deviceLayout} currentKey="C" currentCapo={0} originalKey="C"
+      metadataSuggestions={{ versions: [], translators: ['林', '林恩', '陳'] }}
+      onChange={onChange} onKeyChange={() => {}} onCapoChange={() => {}} onClose={() => {}} />);
+    const input = container.querySelector<HTMLInputElement>('input[name="translator"]')!;
+    input.focus();
+    fireEvent.compositionStart(input);
+    fireEvent.change(input, { target: { value: '林' } });
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+    expect(input).toHaveFocus();
+    expect(input.list).toBeNull();
+    fireEvent.compositionEnd(input);
+    expect(Array.from(input.list!.options, option => option.value)).toEqual(['林恩']);
+    fireEvent.change(input, { target: { value: '林恩' } });
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(onChange).toHaveBeenCalledExactlyOnceWith({ ...song, translator: '林恩' });
+  });
+});

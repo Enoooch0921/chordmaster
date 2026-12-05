@@ -5,8 +5,10 @@ interface Options {
   scopeKey: string;
   items?: readonly { id: string }[];
   onMove: (sourceId: string, targetId: string) => void;
-  onDraggingChange: (id: string | null) => void;
-  onTargetChange: (id: string | null) => void;
+  rowAttribute?: string;
+  scrollSelector?: string;
+  onDraggingChange?: (id: string | null) => void;
+  onTargetChange?: (id: string | null) => void;
 }
 
 interface DragRow {
@@ -59,6 +61,8 @@ function scrollVelocity(gesture: Gesture) {
 
 /** Capture the stationary pane; stage direct row feedback without changing song order. */
 export function useSetlistSongDrag(options: Options) {
+  const rowAttribute = options.rowAttribute ?? 'data-setlist-song-id';
+  const scrollSelector = options.scrollSelector ?? '[data-setlist-detail-scroll]';
   const latest = useRef(options);
   latest.current = options;
   const gesture = useRef<Gesture | null>(null);
@@ -102,8 +106,8 @@ export function useSetlistSongDrag(options: Options) {
       document.body.style.setProperty('-webkit-user-select', current.previousWebkitUserSelect);
       if (suppressClick) guardReleaseClick();
     }
-    latest.current.onDraggingChange(null);
-    latest.current.onTargetChange(null);
+    latest.current.onDraggingChange?.(null);
+    latest.current.onTargetChange?.(null);
   }, [guardReleaseClick]);
 
   const valid = useCallback((current: Gesture) => latest.current.enabled
@@ -159,9 +163,9 @@ export function useSetlistSongDrag(options: Options) {
     if (!current || current.activated) return;
     if (!latest.current.enabled || latest.current.scopeKey !== current.scopeKey || !current.container.isConnected) { finish(); return; }
     current.bounds = current.container.getBoundingClientRect();
-    current.rows = Array.from(current.container.querySelectorAll<HTMLElement>('[data-setlist-song-id]')).map(node => {
+    current.rows = Array.from(current.container.querySelectorAll<HTMLElement>(`[${rowAttribute}]`)).map(node => {
       const rect = node.getBoundingClientRect();
-      return { id: node.dataset.setlistSongId!, node, top: rect.top, height: rect.height,
+      return { id: node.getAttribute(rowAttribute)!, node, top: rect.top, height: rect.height,
         transform: node.style.transform, transition: node.style.transition, willChange: node.style.willChange };
     });
     current.sourceIndex = current.rows.findIndex(row => row.id === current.sourceId);
@@ -181,14 +185,14 @@ export function useSetlistSongDrag(options: Options) {
     current.previousWebkitUserSelect = document.body.style.getPropertyValue('-webkit-user-select');
     document.body.style.userSelect = 'none';
     document.body.style.setProperty('-webkit-user-select', 'none');
-    latest.current.onDraggingChange(current.sourceId);
-    latest.current.onTargetChange(null);
+    latest.current.onDraggingChange?.(current.sourceId);
+    latest.current.onTargetChange?.(null);
     scheduleFrame();
-  }, [finish, scheduleFrame]);
+  }, [finish, scheduleFrame, rowAttribute]);
 
   const onPointerDown = useCallback((event: ReactPointerEvent<HTMLButtonElement>, sourceId: string) => {
     if (!latest.current.enabled || event.button !== 0 || (event.pointerType === 'touch' && event.isPrimary === false)) return;
-    const container = event.currentTarget.closest<HTMLElement>('[data-setlist-detail-scroll]');
+    const container = event.currentTarget.closest<HTMLElement>(scrollSelector);
     if (!container) return;
     event.preventDefault(); event.stopPropagation();
     finish(); clearClickGuard();
@@ -212,7 +216,7 @@ export function useSetlistSongDrag(options: Options) {
       try {
         if (current.activated && valid(current)) {
           paint(current);
-          const rows = Array.from(container.querySelectorAll<HTMLElement>('[data-setlist-song-id]'));
+          const rows = Array.from(container.querySelectorAll<HTMLElement>(`[${rowAttribute}]`));
           const unchanged = rows.length === current.rows.length && rows.every((row, index) => row === current.rows[index].node);
           if (unchanged && current.targetIndex !== current.sourceIndex) {
             // Commit while the existing history group is still active; ending the
@@ -254,7 +258,7 @@ export function useSetlistSongDrag(options: Options) {
     try { container.setPointerCapture(event.pointerId); } catch { /* Continue through window listeners. */ }
     if (event.pointerType === 'touch' || event.pointerType === 'pen') current.holdId = window.setTimeout(activate, HOLD_MS);
     else activate();
-  }, [activate, clearClickGuard, finish, paint, scheduleFrame, valid]);
+  }, [activate, clearClickGuard, finish, paint, scheduleFrame, valid, rowAttribute, scrollSelector]);
 
   useLayoutEffect(() => () => { finish(); clearClickGuard(); }, [options.enabled, options.scopeKey, options.items, finish, clearClickGuard]);
   return { onPointerDown, cancel: finish };

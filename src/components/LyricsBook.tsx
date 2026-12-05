@@ -61,7 +61,7 @@ export default function LyricsBook({ title, entries, language, settings, onSetti
   const paired = settings.language === 'bilingual' || settings.language === 'mixed';
   const editable = Boolean(onSongChange) && !exportMode && !isReading;
   const blocks = React.useMemo<BookBlock[]>(() => entries.flatMap((entry, entryIndex) => {
-    const source = sortLyricsSections(getLyricsBlocks(entry.song.lyricsDoc));
+    const source = sortLyricsSections(getLyricsBlocks(entry.song.lyricsDoc), entry.song.lyricsDoc?.sectionOrder);
     const visible = source.filter(block => getLyricsFields(block, settings.language).some(field => block[field].trim()));
     const content = visible.length ? visible : [{ ...newLyricsBlock(), id: 'missing' }];
     return content.map((block, index) => ({ id: JSON.stringify([entry.id, block.id]), entry, songNumber: entryIndex + 1, block, first: index === 0, bookStart: entryIndex === 0 && index === 0, missing: !visible.length, formatted: { chinese: formatLyricsForDisplay(block.chinese), english: formatLyricsForDisplay(block.english) } }));

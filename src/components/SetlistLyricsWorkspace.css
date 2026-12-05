@@ -164,3 +164,11 @@
   .slw-reading-tools:has(.practice-section-rail) .slw-reading-title { position: static; }
   .slw-reading-tools:has(.practice-section-rail) > button { visibility: hidden; }
 }
+
+.slw-edit-heading { display: inline-flex; align-items: center; gap: 8px; margin-inline-end: auto; font-size: 15px; font-weight: 650; }
+.slw-edit-heading svg { color: var(--color-text-muted); }
+[data-lyrics-workspace-mode="edit"] .slw-scroll { padding: 16px clamp(8px, 2cqw, 24px); }
+[data-lyrics-workspace-mode="edit"] .slw-editor { max-width: 1080px; }
+@container lyrics-workspace (min-width: 700px) {
+  [data-lyrics-workspace-mode="edit"]:not(:has(.slw-navigation)) .slw-toolbar-top { padding-left: 0; }
+}

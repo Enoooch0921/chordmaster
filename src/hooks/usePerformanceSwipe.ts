@@ -2,7 +2,6 @@ import { useCallback, useLayoutEffect, useRef, type RefObject } from 'react';
 
 const INTENT_DISTANCE = 8;
 const TURN_DISTANCE = 44;
-const CLICK_GUARD_MS = 700;
 const GUIDE_KEY = 'chordmaster.performance-navigation-learned.v1';
 
 type Options = {
@@ -22,17 +21,17 @@ export function usePerformanceSwipe(options: Options) {
   const latest = useRef(options);
   latest.current = options;
   const reset = useRef<() => void>(() => {});
-  const suppressClickUntil = useRef(0);
+  const pendingTouchClick = useRef(false);
   const cancel = useCallback(() => reset.current(), []);
 
   useLayoutEffect(() => {
     const overlay = options.overlay.current;
     if (!options.enabled || !overlay) {
-      suppressClickUntil.current = 0;
+      pendingTouchClick.current = false;
       return;
     }
     let touch: { id: number; x: number; y: number; horizontal: boolean; turn: string | null } | null = null;
-    const guardClick = () => { suppressClickUntil.current = performance.now() + CLICK_GUARD_MS; };
+    const guardClick = () => { pendingTouchClick.current = true; };
     const abort = () => {
       if (touch?.horizontal) guardClick();
       touch = null;
@@ -41,7 +40,7 @@ export function usePerformanceSwipe(options: Options) {
     const selecting = () => latest.current.ignoreTextSelection && window.getSelection()?.isCollapsed === false;
     const start = (event: TouchEvent) => {
       if (event.touches.length !== 1) { guardClick(); abort(); return; }
-      suppressClickUntil.current = 0;
+      pendingTouchClick.current = false;
       touch = null;
       if (latest.current.lyricHandwriting && ((event.touches[0] as Touch & { touchType?: string }).touchType === 'stylus' || overlay.querySelector('[data-pen-contact]'))) {
         guardClick(); return;
@@ -100,14 +99,16 @@ export function usePerformanceSwipe(options: Options) {
     };
     const click = (event: MouseEvent) => {
       // Keyboard and assistive activation are intentional, never a touch compatibility click.
-      if (event.detail === 0) return;
-      if (performance.now() >= suppressClickUntil.current) return;
-      suppressClickUntil.current = 0;
+      // A busy main thread can deliver the compatibility click long after release.
+      // A new physical gesture clears the pending click in start/pointer.
+      if (event.detail === 0 || !pendingTouchClick.current) return;
+      pendingTouchClick.current = false;
       event.preventDefault(); event.stopPropagation();
     };
     const pointer = (event: PointerEvent) => {
-      if (event.pointerType === 'pen' && latest.current.lyricHandwriting) { abort(); guardClick(); }
-      if (event.pointerType === 'mouse') { suppressClickUntil.current = 0; abort(); }
+      if (event.pointerType !== 'mouse' && event.pointerType !== 'pen') return;
+      abort();
+      pendingTouchClick.current = event.pointerType === 'pen' && Boolean(latest.current.lyricHandwriting);
     };
     overlay.addEventListener('touchstart', start, { passive: true });
     overlay.addEventListener('touchmove', move, { passive: false });

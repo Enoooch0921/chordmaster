@@ -15,8 +15,8 @@ export interface ReadingSegment { section: number; start: number; end: number; c
 export type ReadingPage = ReadingSegment[][];
 
 /** Source sentences (or corresponding sentence pairs) are indivisible page units. */
-export function prepareReadingSections(blocks: LyricsBlock[], language: LyricsLanguage): ReadingSection[] {
-  return sortLyricsSections(blocks).map(block => {
+export function prepareReadingSections(blocks: LyricsBlock[], language: LyricsLanguage, order?: 'manual'): ReadingSection[] {
+  return sortLyricsSections(blocks, order).map(block => {
     const fields = getLyricsFields(block, language);
     const text = { chinese: formatLyricsForDisplay(block.chinese).text, english: formatLyricsForDisplay(block.english).text };
     const layout = getLyricsPairLayout(block, language);
