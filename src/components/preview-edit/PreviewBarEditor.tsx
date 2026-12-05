@@ -143,7 +143,7 @@ import {
 } from './NotationKeyGlyphs';
 import BeatSlashGlyph from '../BeatSlashGlyph';
 import BarRepeatGlyph from '../BarRepeatGlyph';
-import { usePreviewKeyboardPosition } from '../../hooks/usePreviewKeyboardPosition';
+import { PREVIEW_KEYBOARD_LAYOUT_EVENT, usePreviewKeyboardPosition } from '../../hooks/usePreviewKeyboardPosition';
 import { usePreviewKeyboardScale, MIN_KEYBOARD_SCALE, MAX_KEYBOARD_SCALE, KEYBOARD_SCALE_STEP } from '../../hooks/usePreviewKeyboardScale';
 
 type KeyboardMode = 'common' | 'advanced' | 'symbols' | 'text';
@@ -1855,6 +1855,20 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
   // A focused field means the phone's keyboard is up even when the viewport doesn't say so
   // (third-party keyboards pan the page instead of shrinking the visual viewport).
   const textTyping = phone && mode === 'text' && (textFieldFocused || keyboardOffset > 120);
+  // The phone keyboard leaves little score visible: name the bar being edited inside the panel,
+  // and re-reveal it once the keyboard has settled.
+  const textTargetBarNumber = located
+    ? session.draftSong.sections.slice(0, located.sectionIndex).reduce((count, item) => count + item.bars.length, 0) + located.barIndex + 1
+    : null;
+  const textTargetChords = currentBarText.replace(/(?:\s*·)+\s*$/, '').trim();
+  const textTargetLabel = [section?.title?.trim(), textTargetBarNumber ? (language === 'zh' ? `第 ${textTargetBarNumber} 小節` : `Bar ${textTargetBarNumber}`) : null]
+    .filter(Boolean).join(' · ');
+  React.useEffect(() => {
+    if (!textTyping) return;
+    const publish = () => window.dispatchEvent(new Event(PREVIEW_KEYBOARD_LAYOUT_EVENT));
+    const timers = [80, 360, 700].map(delay => window.setTimeout(publish, delay));
+    return () => timers.forEach(window.clearTimeout);
+  }, [textTyping, session.target.barId]);
   const compactHardwareMode = notationMode === 'chords' && deviceLayout === 'desktop' && !desktopKeysVisible && mode === 'common';
   const panelStyle: React.CSSProperties = deviceLayout === 'phone'
     ? {
@@ -3000,6 +3014,10 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
               const next = event.relatedTarget;
               if (!(next instanceof HTMLInputElement || next instanceof HTMLTextAreaElement) || !event.currentTarget.contains(next)) setTextFieldFocused(false);
             }}>
+            {textTyping && bar && <p data-text-target className="bar-text-target">
+              <span className="bar-text-target-where">{textTargetLabel}</span>
+              {textTargetChords && <span className="bar-text-target-chords" translate="no">{textTargetChords}</span>}
+            </p>}
             <div className="bar-text-fields">
               {fields.map(field => {
                 const value = valueOf(field.key);

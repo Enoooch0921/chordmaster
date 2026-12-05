@@ -1155,3 +1155,17 @@
 }
 [data-dock-caption][data-reason] { color: #b45309; }
 .dark [data-dock-caption][data-reason] { color: #fbbf24; }
+
+/* Typing on a phone: say which bar the text goes to, since the score is mostly hidden. */
+.bar-text-target {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 2px;
+  font-size: 12px;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+.bar-text-target-where { flex: none; font-weight: 700; color: var(--keyboard-text); }
+.bar-text-target-chords { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--keyboard-muted); font-weight: 600; }
