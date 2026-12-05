@@ -75,21 +75,47 @@ it.each(['owner', 'viewer'] as const)('removes empty team-setlist chrome and per
   expect(localStorage.getItem('chordmaster.personal-setlist-display-modes.v1:user:review-user')).toContain('nashville-number-system');
 }, 15000);
 
-it.each(['refresh', 'presence', 'editor'])('keeps meaningful %s notices and removes the row after recovery', async issue => {
+it.each(['presence', 'editor'])('keeps meaningful %s notices and removes the row after recovery', async issue => {
   state.role = 'owner';
   localStorage.setItem('chordmaster.workspace-mode.v1', 'songs');
-  if (issue === 'refresh') state.refresh.mockReturnValue(true);
   if (issue === 'presence') state.presenceFailed = true;
   if (issue === 'editor') state.editors = [{ sessionId: 'session', userId: 'other', name: '測試團員', songId: 'song', updatedAt: Date.now() }];
   const content = () => <MemoryRouter><ToastProvider><App /></ToastProvider></MemoryRouter>;
   const { rerender } = render(content());
   await waitFor(() => expect((state.refresh.mock.calls.at(-1) as unknown as [{ libraryId: string; enabled: boolean }])[0]).toMatchObject({ libraryId: 'team', enabled: true }));
   const notice = document.querySelector('[data-library-live-status]');
-  expect(notice).toHaveTextContent(issue === 'refresh' ? '雲端更新暫時中斷' : issue === 'presence' ? '編輯狀態暫時中斷' : '測試團員 正在編輯這首歌');
-  state.refresh.mockReturnValue(false); state.presenceFailed = false; state.editors = [];
+  expect(notice).toHaveTextContent(issue === 'presence' ? '編輯狀態暫時中斷' : '測試團員 正在編輯這首歌');
+  state.presenceFailed = false; state.editors = [];
   rerender(content());
   await waitFor(() => expect(document.querySelector('[data-library-live-status]')).toBeNull());
   expect(document.querySelector('[data-main-panel]')?.firstElementChild).toBe(document.querySelector('[data-topbar]'));
+}, 15000);
+
+it('shows one quiet toast on the third consecutive cloud read failure without adding a banner', async () => {
+  state.role = 'owner';
+  state.refresh.mockReturnValue(true);
+  localStorage.setItem('chordmaster.workspace-mode.v1', 'songs');
+  render(<MemoryRouter><ToastProvider><App /></ToastProvider></MemoryRouter>);
+  type RefreshOptions = Parameters<typeof import('./hooks/useLibraryWorkspaceRefresh').useLibraryWorkspaceRefresh>[0];
+  const currentRefresh = () => (state.refresh.mock.calls.at(-1) as unknown as [RefreshOptions] | undefined)?.[0];
+  await waitFor(() => expect(currentRefresh()).toMatchObject({ libraryId: 'team', enabled: true }));
+  const fail = (count: number) => act(() => currentRefresh()!.onRefreshFailure!(count));
+  const message = '稍後會再檢查雲端內容。';
+  fail(1);
+  fail(2);
+  expect(screen.queryByText(message)).toBeNull();
+  expect(document.querySelector('[data-library-live-status]')).toBeNull();
+  expect(document.querySelector('[data-connection-mode="offline"]')).toBeNull();
+
+  fail(3);
+  const notice = screen.getByText(message).closest('[data-ui-toast]');
+  expect(notice).toHaveAttribute('role', 'status');
+  expect(notice?.closest('[aria-live]')).toHaveAttribute('aria-live', 'polite');
+  expect(document.querySelector('[data-main-panel]')?.firstElementChild).toBe(document.querySelector('[data-topbar]'));
+  fireEvent.click(within(notice as HTMLElement).getByRole('button', { name: 'Dismiss notification' }));
+  await waitFor(() => expect(screen.queryByText(message)).toBeNull());
+  fail(4);
+  expect(screen.queryByText(message)).toBeNull();
 }, 15000);
 
 it('keeps score-version notices inside the preview overlay instead of resizing the content area', async () => {

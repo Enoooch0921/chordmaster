@@ -11,6 +11,7 @@ interface Options extends JoinedWorkspace {
   enabled: boolean;
   paused: boolean;
   onUpdate: (workspace: JoinedWorkspace) => void;
+  onRefreshFailure?: (consecutiveFailures: number) => void;
 }
 
 export const useJoinedWorkspaceRefresh = (options: Options) => {
@@ -63,7 +64,11 @@ export const useJoinedWorkspaceRefresh = (options: Options) => {
         }
         version = update.version;
       } catch {
-        if (!cancelled) { failures += 1; setRefreshFailed(true); }
+        if (!cancelled) {
+          failures += 1;
+          setRefreshFailed(true);
+          latest.current.onRefreshFailure?.(failures);
+        }
       } finally {
         inFlight = false;
         if (!cancelled && canRefresh()) {

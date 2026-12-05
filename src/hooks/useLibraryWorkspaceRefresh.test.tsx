@@ -28,11 +28,11 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
-const setup = (load = vi.fn().mockResolvedValue(updated())) => {
+const setup = (load = vi.fn().mockResolvedValue(updated()), onRefreshFailure = vi.fn()) => {
   const repository = { loadLibraryContent: load } as unknown as WorkspaceRepository;
   const onUpdate = vi.fn();
   const options: Parameters<typeof useLibraryWorkspaceRefresh>[0] = { repository, scope: 'same-user:personal', libraryId: 'personal', enabled: true,
-    paused: false, workspace: initial, canApply: () => true, onUpdate };
+    paused: false, workspace: initial, canApply: () => true, onUpdate, onRefreshFailure };
   return { ...renderHook((props) => useLibraryWorkspaceRefresh(props), { initialProps: options }), options, load, onUpdate };
 };
 
@@ -308,6 +308,23 @@ describe('owned library cross-device updates', () => {
     expect(load).toHaveBeenCalledOnce();
     await tick(1);
     expect(result.current).toBe(false);
+    expect(onUpdate).toHaveBeenCalledOnce();
+  });
+
+  it('counts consecutive failed reads and restarts the count after a successful read', async () => {
+    const error = new Error('Network');
+    const load = vi.fn().mockRejectedValueOnce(error).mockRejectedValueOnce(error)
+      .mockResolvedValueOnce(updated()).mockRejectedValue(error);
+    const { options, onUpdate } = setup(load);
+    await flush();
+    await tick(10000);
+    await tick(20000);
+    expect(options.onRefreshFailure).toHaveBeenCalledTimes(2);
+    expect(onUpdate).toHaveBeenCalledOnce();
+    await tick();
+    await tick(10000);
+    await tick(20000);
+    expect(vi.mocked(options.onRefreshFailure!).mock.calls).toEqual([[1], [2], [1], [2], [3]]);
     expect(onUpdate).toHaveBeenCalledOnce();
   });
 

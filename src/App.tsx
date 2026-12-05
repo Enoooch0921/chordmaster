@@ -340,6 +340,7 @@ const SELECTED_SETLIST_STORAGE_KEY = 'chordmaster.selected-setlist-id.v1';
 const SELECTED_SETLIST_SONG_STORAGE_KEY = 'chordmaster.selected-setlist-song-id.v1';
 const SETLIST_SORT_STORAGE_KEY = 'chordmaster.setlist-sort.v1';
 const CLOUD_SETLIST_SONG_REMOVAL_LIMIT = 50;
+const CLOUD_REFRESH_NOTICE_FAILURES = 3;
 const LIBRARY_SORT_STORAGE_KEY = 'chordmaster.library-sort.v1';
 const WORKSPACE_MODE_STORAGE_KEY = 'chordmaster.workspace-mode.v1';
 const GOOGLE_SESSION_STORAGE_KEY = 'chordmaster.google-session.v1';
@@ -1555,6 +1556,12 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   const [language, setLanguage] = useState<AppLanguage>('zh');
   const { mode: themeMode, setMode: setThemeMode } = useThemeMode();
   const toast = useToast();
+  const notifyCloudRefreshFailure = (consecutiveFailures: number) => {
+    if (consecutiveFailures !== CLOUD_REFRESH_NOTICE_FAILURES) return;
+    toast.info(language === 'zh' ? '稍後會再檢查雲端內容。' : 'We’ll retry checking for updates shortly.', {
+      id: 'cloud-workspace-refresh'
+    });
+  };
   const uiMotion = useUiMotion();
   const previousReducedMotion = useRef(uiMotion.reduced);
   const reducedPreferenceChanged = previousReducedMotion.current !== uiMotion.reduced;
@@ -2175,6 +2182,8 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       || Boolean(previewEditSession?.dirty) || Boolean(draggingSetlistSongId)
       || (isTeamWorkspace && !teamDraft.ready) || Boolean(teamDraft.pending) || Boolean(teamDraft.error),
     workspace: { songs, setlists, projects },
+    onRefreshFailure: !isTeamWorkspace || (workspaceMode === 'songs' && !teamLibraryUpdatePending)
+      ? notifyCloudRefreshFailure : undefined,
     canApply: () => {
       if (workspacePersistenceInFlightRef.current || cloudMutationCountRef.current > 0
           || libraryTransitionOwnerRef.current || workspaceIsDirtyRef.current
@@ -2454,7 +2463,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   useEffect(() => { setEditingPerformance(null); }, [scopedListKey, canChangeSetlistEntries, setlistPanelView]);
   const editingJoinedSongInformation = isSetlistMode && canArrangeJoinedSetlist
     && previewMetaEditTarget?.field === 'metadata';
-  const joinedWorkspaceRefreshFailed = useJoinedWorkspaceRefresh({
+  useJoinedWorkspaceRefresh({
     repository: cloudRepositoryRef.current,
     scope: `${authenticatedUser?.id ?? ''}:${activeLibraryId ?? ''}`,
     enabled: isCloudMode && !usingStartupCache && !isTeamWorkspace && !isLoadingCloudWorkspace && !isSwitchingLibrary,
@@ -2465,6 +2474,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       || Boolean(leavingSharedSetlistId) || Boolean(leavingSharedProjectId),
     joinedSetlists,
     joinedProjects,
+    onRefreshFailure: isJoinedSetlist ? notifyCloudRefreshFailure : undefined,
     onUpdate: (workspace) => applyJoinedWorkspace(workspace)
   });
   const canEditSelectedSetlistKey = canEditSelectedSetlist || canArrangeJoinedSetlist;
@@ -2643,9 +2653,8 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   const backendConnection = useBackendConnection(
     hasVerifiedAuth ? cloudRepositoryRef.current?.checkConnection : undefined, authenticatedUser?.id ?? ''
   );
-  // Cache verification and save failures are not evidence of a disconnected service.
-  const fallbackConnection = authStatus === 'offline' || cacheConnectionError || libraryWorkspaceRefreshFailed
-    || (isJoinedSetlist && joinedWorkspaceRefreshFailed) ? 'offline'
+  // A failed background read does not establish that the service is unreachable.
+  const fallbackConnection = authStatus === 'offline' || cacheConnectionError ? 'offline'
     : usingStartupCache ? 'checking' : 'online';
   const connectionMode = !networkOnline ? 'offline' : backendConnection === 'unknown' ? fallbackConnection : backendConnection;
   const isOfflineMode = connectionMode === 'offline';
@@ -14259,15 +14268,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
           </div>
         )}
 
-        {!isTeamWorkspace && (libraryWorkspaceRefreshFailed || (joinedWorkspaceRefreshFailed && isJoinedSetlist)) ? (
-          <p role="status" className="shrink-0 border-b border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 sm:px-6">
-            {language === 'zh'
-              ? '雲端更新暫時中斷，目前保留上次載入的內容；稍後會自動重試。'
-              : 'Cloud updates are interrupted. Showing the last loaded version and retrying automatically.'}
-          </p>
-        ) : null}
-
-        {isTeamWorkspace && (teamLibraryUpdatePending || (workspaceMode === 'songs' && (libraryWorkspaceRefreshFailed || songPresence.failed || songEditorsById.has(song.id)))) ? (
+        {isTeamWorkspace && (teamLibraryUpdatePending || (workspaceMode === 'songs' && (songPresence.failed || songEditorsById.has(song.id)))) ? (
           <div className="shrink-0 border-b border-gray-200" data-library-live-status>
             {teamLibraryUpdatePending ? (
               <div className="flex flex-wrap items-center gap-3 bg-amber-50 px-3 py-2 text-amber-800 sm:px-6">
@@ -14291,9 +14292,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
 
             {!teamLibraryUpdatePending && workspaceMode === 'songs' ? (
               <div className="flex items-center px-3 py-2 text-xs text-gray-500 sm:px-6">
-                {libraryWorkspaceRefreshFailed
-                  ? (language === 'zh' ? '雲端更新暫時中斷，保留目前內容並自動重試' : 'Cloud updates interrupted. Keeping the current score and retrying.')
-                  : songPresence.failed
+                {songPresence.failed
                   ? (language === 'zh' ? '編輯狀態暫時中斷，正在重新連線' : 'Editor status unavailable. Reconnecting.')
                   : songEditorsById.has(song.id)
                     ? <SongEditingNotice editors={songEditorsById.get(song.id)!} language={language} compact />

@@ -25,6 +25,7 @@ interface Options {
   // Check synchronous mutation/storage guards too, before React has rerendered.
   canApply: () => boolean;
   onUpdate: (content: LibraryContent) => void;
+  onRefreshFailure?: (consecutiveFailures: number) => void;
 }
 
 /** Same-account devices need the owned library, not the joined-share RPCs. */
@@ -101,7 +102,11 @@ export const useLibraryWorkspaceRefresh = (options: Options) => {
           projects: retainUnchangedRows(current.workspace.projects, remote.projects)
         });
       } catch {
-        if (!cancelled) { failures += 1; setRefreshFailed(true); }
+        if (!cancelled) {
+          failures += 1;
+          setRefreshFailed(true);
+          latest.current.onRefreshFailure?.(failures);
+        }
       } finally {
         clearTimeout(timeout);
         inFlight = false;

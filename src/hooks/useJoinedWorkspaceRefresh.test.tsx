@@ -45,10 +45,10 @@ describe('joined setlist updates', () => {
     expect(next.joinedProjects?.[0].setlists[0].songs[1].overrideKey).toBe('D');
   });
 
-  const setup = (load = vi.fn().mockResolvedValue(remote)) => {
+  const setup = (load = vi.fn().mockResolvedValue(remote), onRefreshFailure = vi.fn()) => {
     const repository = { loadJoinedWorkspace: load } as unknown as WorkspaceRepository;
     const onUpdate = vi.fn();
-    const options = { ...initial, repository, onUpdate, scope: 'account:library', enabled: true, paused: false };
+    const options = { ...initial, repository, onUpdate, onRefreshFailure, scope: 'account:library', enabled: true, paused: false };
     const hook = renderHook((props) => useJoinedWorkspaceRefresh(props), { initialProps: options });
     return { ...hook, options, load, onUpdate };
   };
@@ -148,6 +148,23 @@ describe('joined setlist updates', () => {
     expect(result.current).toBe(false);
     expect(load).toHaveBeenCalledTimes(2);
     expect(onUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  it('counts consecutive failed reads and restarts the count after a successful read', async () => {
+    const error = new Error('Network');
+    const load = vi.fn().mockRejectedValueOnce(error).mockRejectedValueOnce(error)
+      .mockResolvedValueOnce(remote).mockRejectedValue(error);
+    const { options, onUpdate } = setup(load);
+    await flush();
+    await tick(10000);
+    await tick(20000);
+    expect(options.onRefreshFailure).toHaveBeenCalledTimes(2);
+    expect(onUpdate).toHaveBeenCalledOnce();
+    await tick();
+    await tick(10000);
+    await tick(20000);
+    expect(options.onRefreshFailure.mock.calls).toEqual([[1], [2], [1], [2], [3]]);
+    expect(onUpdate).toHaveBeenCalledOnce();
   });
 
   it('does not apply an old account response after switching scope', async () => {
