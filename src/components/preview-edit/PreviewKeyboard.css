@@ -904,3 +904,105 @@
 @media (hover: hover) { .chord-audition-settings .audition-advanced .audition-delay:hover { background: transparent; } }
 .chord-audition-settings .audition-switches .chord-audition-click-option { margin-top: 0; border-top: 0; }
 .chord-audition-settings .reader-start-picker { padding-inline: 4px; } .chord-audition-settings .reader-start-picker > label:first-child select { width: 100%; }
+
+/* Bar text keyboard: every position on one compact grid, shared quick chips for the field in focus */
+.bar-text-panel {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.bar-text-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-areas: "annotation annotation" "leftText rightText" "label label";
+  gap: 6px;
+}
+.bar-text-field {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  min-width: 0;
+  min-height: 42px;
+  border: 1px solid var(--keyboard-border, #d5dfd6);
+  border-radius: 12px;
+  background: var(--keyboard-key, #fff);
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+.bar-text-field[data-field="annotation"] { grid-area: annotation; }
+.bar-text-field[data-field="leftText"] { grid-area: leftText; }
+.bar-text-field[data-field="rightText"] { grid-area: rightText; }
+.bar-text-field[data-field="label"] { grid-area: label; }
+.bar-text-field[data-active] {
+  border-color: var(--keyboard-active, #285e41);
+  box-shadow: 0 0 0 1px var(--keyboard-active, #285e41);
+}
+.bar-text-field-tag {
+  flex: none;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  padding-inline: 10px 6px;
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--keyboard-muted, #516353);
+  cursor: pointer;
+  user-select: none;
+}
+.bar-text-field[data-active] .bar-text-field-tag { color: var(--keyboard-active, #285e41); }
+.bar-text-field input,
+.bar-text-field textarea {
+  flex: 1 1 auto;
+  min-width: 0;
+  align-self: stretch;
+  border: 0;
+  background: transparent;
+  color: var(--keyboard-text, #283b2c);
+  font-size: 16px; /* 16px keeps iOS Safari from zooming on focus */
+  font-weight: 600;
+  line-height: 1.35;
+  padding: 10px 32px 10px 0;
+  outline: none;
+  resize: none;
+}
+.bar-text-field textarea { display: block; }
+.bar-text-field input::placeholder,
+.bar-text-field textarea::placeholder { color: var(--keyboard-muted, #516353); opacity: 0.45; font-weight: 500; }
+.bar-text-clear {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin-top: -14px;
+  border-radius: 999px;
+  color: var(--keyboard-muted, #516353);
+}
+.bar-text-field[data-field="annotation"] .bar-text-clear { top: 21px; }
+.bar-text-clear:active { background: var(--keyboard-pressed, #d3dfd4); }
+.bar-text-suggest { display: flex; flex-direction: column; gap: 5px; }
+.bar-text-suggest-title {
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--keyboard-muted, #516353);
+}
+.bar-text-chips.keyboard-quick-chips { flex-wrap: wrap; overflow: visible; }
+.bar-text-note {
+  margin-top: auto;
+  font-size: 10px;
+  color: var(--keyboard-muted, #516353);
+  opacity: 0.8;
+}
+[data-keyboard-refined] [data-keyboard-surface] .bar-text-clear {
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 999px !important;
+  box-shadow: none !important;
+  color: var(--keyboard-muted) !important;
+}
+[data-keyboard-refined] [data-keyboard-surface] .bar-text-clear:active { background: var(--keyboard-pressed) !important; }

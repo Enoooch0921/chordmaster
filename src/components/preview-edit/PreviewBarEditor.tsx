@@ -218,6 +218,8 @@ const RHYTHM_PATTERNS: ReadonlyArray<{ label: string; zh: string; en: string; to
   { label: '𝅘𝅥𝅯 𝅘𝅥𝅯 ♪', zh: '兩個十六分接八分音符', en: 'Two 16ths + 8th', tokens: ['s', 's', 'e'] }
 ];
 const QUICK_BAR_LABELS = ['Pno', 'EG', 'AG', 'Bass', 'Dr', 'Keys', 'Band', 'All', 'Vocal'] as const;
+const QUICK_BAR_SIDE_TEXT = ['x2', 'x3', 'x4', 'To Coda', 'D.S. al Coda', 'D.C. al Fine', 'Fine'] as const;
+type BarTextField = 'annotation' | 'leftText' | 'rightText' | 'label';
 const QUICK_BAR_ANNOTATIONS = ['Kick in', 'Drums in', 'All in', 'Build', 'Diamond', 'Breakdown', 'Soft', 'Tacet', 'Rit.', 'A tempo'] as const;
 const DIATONIC_WORSHIP_DEGREES = ['1/3', '5/7', '4/6', '6m7', '2m7', '4maj7', '5sus4'] as const;
 const CHORD_FUNCTION_KEYS = new Map<string, string>(Object.values(CHORD_FUNCTION_SHORTCUTS)
@@ -492,6 +494,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
   const multiRestInputRef = React.useRef<HTMLInputElement>(null);
   const multiRestFocusRequested = React.useRef(false);
   const keepTextModeRef = React.useRef(false);
+  const [textField, setTextField] = React.useState<BarTextField>('annotation');
 
   const located = findSongBar(session.draftSong, session.target);
   const bar = located?.bar;
@@ -577,6 +580,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
   const quickText = React.useMemo(() => {
     const labels = new Set<string>();
     const annotations = new Set<string>();
+    const sides = new Set<string>();
     if (mode === 'text') {
       for (const section of session.draftSong.sections) {
         for (const bar of section.bars) {
@@ -587,13 +591,20 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
             const cue = line.trim();
             if (cue && cue.length <= 36 && !/待(?:檢查|確認)/.test(cue)) annotations.add(cue);
           }
+          for (const side of [bar.leftText, bar.rightText]) {
+            const text = side?.trim();
+            if (text && text.length <= 24) sides.add(text);
+          }
         }
       }
     }
+    const navigation = [...new Set([...sides, ...QUICK_BAR_SIDE_TEXT])].slice(0, 10);
     return {
-      labels: [...new Set([...labels, ...QUICK_BAR_LABELS])].slice(0, 12),
-      annotations: [...new Set([...annotations, ...QUICK_BAR_ANNOTATIONS])].slice(0, 12)
-    };
+      label: [...new Set([...labels, ...QUICK_BAR_LABELS])].slice(0, 12),
+      annotation: [...new Set([...annotations, ...QUICK_BAR_ANNOTATIONS])].slice(0, 12),
+      leftText: navigation,
+      rightText: navigation
+    } satisfies Record<BarTextField, string[]>;
   }, [mode, session.draftSong.sections]);
 
   React.useLayoutEffect(() => {
@@ -1170,6 +1181,11 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
   }
 
   function navigateNotation(direction: 'previous' | 'next') {
+    if (mode === 'text') {
+      keepTextModeRef.current = true;
+      onNavigate(direction, undefined, { bar: true });
+      return;
+    }
     if (notationMode === 'rhythm') {
       const result = applyRhythmAction({ type: 'move', direction: direction === 'previous' ? -1 : 1 });
       if (result.cursor.cursorUnit === rhythmCursor.cursorUnit) onNavigate(direction);
@@ -2809,68 +2825,82 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
         </div>
       )}
 
-      {mode === 'text' && (
-        <div className="flex flex-1 flex-col gap-2 overflow-y-auto" data-text-fields-view="all">
-          <div className="flex shrink-0 items-center gap-2">
-            <button type="button" className={utilityKeyClass} onClick={() => { setMode('common'); setActivePicker(null); }} aria-keyshortcuts={NOTATION_MODE_SHORTCUTS[notationMode]} aria-label={language === 'zh' ? `返回${notationMode === 'chords' ? '和弦' : notationMode === 'rhythm' ? '節奏' : '簡譜'}鍵盤` : 'Back to notation keyboard'}>{language === 'zh' ? '返回鍵盤' : 'Back'}</button>
-            <span className="text-xs font-black text-slate-600">{language === 'zh' ? '小節文字位置' : 'Bar text positions'}</span>
-            <span className="ml-auto hidden text-[10px] text-slate-500 sm:inline">{language === 'zh' ? 'Enter 返回 · ⌘/Ctrl+Enter 下一小節' : 'Enter back · ⌘/Ctrl+Enter next bar'}</span>
+      {mode === 'text' && (() => {
+        const onTextKeyDown = (event: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+          if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || event.key !== 'Enter') return;
+          if (event.currentTarget.tagName === 'TEXTAREA' && event.shiftKey) return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (event.metaKey || event.ctrlKey) {
+            keepTextModeRef.current = true;
+            onNavigate('next', undefined, { bar: true });
+          } else {
+            setMode('common');
+            setActivePicker(null);
+          }
+        };
+        const zh = language === 'zh';
+        const fields: ReadonlyArray<{ key: BarTextField; short: string; full: string; hint: string }> = [
+          { key: 'annotation', short: zh ? '上方' : 'Above', full: zh ? '上方註記' : 'Annotation', hint: zh ? '樂器進出、力度…' : 'Cues, dynamics…' },
+          { key: 'leftText', short: zh ? '左側' : 'Left', full: zh ? '左側文字' : 'Left text', hint: zh ? '反覆次數…' : 'Repeats…' },
+          { key: 'rightText', short: zh ? '右側' : 'Right', full: zh ? '右側文字' : 'Right text', hint: zh ? '跳記號…' : 'Jumps…' },
+          { key: 'label', short: zh ? '標籤' : 'Label', full: zh ? '小節標籤' : 'Label', hint: zh ? '樂器、聲部…' : 'Instrument, part…' }
+        ];
+        const valueOf = (key: BarTextField) => sourceBar?.[key] ?? '';
+        const setField = (key: BarTextField, value: string) => updateFields({ [key]: value || undefined }, `${key}:${bar.id}`);
+        const activeField = fields.find(field => field.key === textField) ?? fields[0];
+        const chips = quickText[textField];
+        const chipPressed = (chip: string) => textField === 'annotation'
+          ? Boolean(sourceBar?.annotation?.split('\n').some(line => line.trim() === chip))
+          : valueOf(textField) === chip;
+        const toggleChip = (chip: string) => textField === 'annotation'
+          ? setField('annotation', toggleAnnotationCue(sourceBar?.annotation, chip) ?? '')
+          : setField(textField, valueOf(textField) === chip ? '' : chip);
+        return (
+          <div className="bar-text-panel" data-text-fields-view="all">
+            <div className="bar-text-fields">
+              {fields.map(field => {
+                const value = valueOf(field.key);
+                const common = {
+                  id: `preview-text-${field.key}`,
+                  name: field.key,
+                  autoComplete: 'off',
+                  spellCheck: false,
+                  'aria-label': field.full,
+                  placeholder: field.hint,
+                  value,
+                  onKeyDown: onTextKeyDown,
+                  onFocus: () => setTextField(field.key),
+                  onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setField(field.key, event.target.value)
+                };
+                return (
+                  <div key={field.key} className="bar-text-field" data-field={field.key} data-active={textField === field.key || undefined}
+                    onClick={() => setTextField(field.key)}>
+                    <span className="bar-text-field-tag" aria-hidden="true">{field.short}</span>
+                    {field.key === 'annotation'
+                      ? <textarea {...common} rows={Math.min(3, Math.max(1, value.split('\n').length))} />
+                      : <input {...common} />}
+                    {value && <button type="button" className="bar-text-clear" tabIndex={-1}
+                      aria-label={zh ? `清除${field.full}` : `Clear ${field.full}`}
+                      onClick={(event) => { event.stopPropagation(); setTextField(field.key); setField(field.key, ''); }}>
+                      <X size={14} aria-hidden="true" />
+                    </button>}
+                  </div>
+                );
+              })}
+            </div>
+            <div className="bar-text-suggest">
+              <span className="bar-text-suggest-title">{zh ? `常用・${activeField.full}` : `Quick · ${activeField.full}`}</span>
+              <div className="keyboard-quick-chips bar-text-chips" role="group" aria-label={zh ? `常用${activeField.full}` : `Quick ${activeField.full}`}>
+                {chips.map(chip => (
+                  <button key={chip} type="button" aria-pressed={chipPressed(chip)} onClick={() => toggleChip(chip)}>{chip}</button>
+                ))}
+              </div>
+            </div>
+            <p className="bar-text-note">{zh ? '文字套用到目前小節，由所有聲部共用。' : 'Text applies to the current bar and is shared by all voices.'}</p>
           </div>
-          {(() => {
-            const onTextKeyDown = (event: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-              if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || event.key !== 'Enter') return;
-              event.preventDefault();
-              event.stopPropagation();
-              if (event.metaKey || event.ctrlKey) {
-                keepTextModeRef.current = true;
-                onNavigate('next', undefined, { bar: true });
-              } else {
-                setMode('common');
-                setActivePicker(null);
-              }
-            };
-            return <div className="flex flex-1 flex-col gap-2">
-              <div className="space-y-1">
-                <label className="block text-[10px] font-bold text-slate-600" htmlFor="preview-text-annotation">{language === 'zh' ? '上方註記' : 'Annotation'}</label>
-                <textarea rows={2} id="preview-text-annotation" name="annotation" autoComplete="off" className={`${fieldClass} w-full min-h-10 text-sm`} value={sourceBar?.annotation || ''} onKeyDown={onTextKeyDown} onChange={(event) => updateFields({ annotation: event.target.value || undefined }, `annotation:${bar.id}`)} />
-                <div className="keyboard-quick-chips" role="group" aria-label={language === 'zh' ? '常用上方註記' : 'Quick annotations'}>
-                  {quickText.annotations.map(chip => (
-                    <button key={chip} type="button" aria-pressed={Boolean(sourceBar?.annotation?.split('\n').some(line => line.trim() === chip))}
-                      onClick={() => updateFields({ annotation: toggleAnnotationCue(sourceBar?.annotation, chip) }, `annotation:${bar.id}`)}>
-                      {chip}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <label className="flex min-h-0 flex-col gap-1 text-[10px] font-bold text-slate-600" htmlFor="preview-text-leftText">
-                  <span>{language === 'zh' ? '左側文字' : 'Left text'}</span>
-                  <input id="preview-text-leftText" name="leftText" autoComplete="off" className={`${fieldClass} min-h-10 text-sm`} value={sourceBar?.leftText || ''} onKeyDown={onTextKeyDown} onChange={(event) => updateFields({ leftText: event.target.value || undefined }, `leftText:${bar.id}`)} />
-                </label>
-                <label className="flex min-h-0 flex-col gap-1 text-[10px] font-bold text-slate-600" htmlFor="preview-text-rightText">
-                  <span>{language === 'zh' ? '右側文字' : 'Right text'}</span>
-                  <input id="preview-text-rightText" name="rightText" autoComplete="off" className={`${fieldClass} min-h-10 text-sm`} value={sourceBar?.rightText || ''} onKeyDown={onTextKeyDown} onChange={(event) => updateFields({ rightText: event.target.value || undefined }, `rightText:${bar.id}`)} />
-                </label>
-              </div>
-              <div className="space-y-1">
-                <label className="flex min-h-0 flex-col gap-1 text-[10px] font-bold text-slate-600" htmlFor="preview-text-label">
-                  <span>{language === 'zh' ? '小節標籤' : 'Label'}</span>
-                  <input id="preview-text-label" name="label" autoComplete="off" className={`${fieldClass} min-h-10 text-sm`} value={sourceBar?.label || ''} onKeyDown={onTextKeyDown} onChange={(event) => updateFields({ label: event.target.value || undefined }, `label:${bar.id}`)} />
-                </label>
-                <div className="keyboard-quick-chips" role="group" aria-label={language === 'zh' ? '常用小節標籤' : 'Quick bar labels'}>
-                  {quickText.labels.map(chip => (
-                    <button key={chip} type="button" aria-pressed={sourceBar?.label === chip}
-                      onClick={() => updateFields({ label: sourceBar?.label === chip ? undefined : chip }, `label:${bar.id}`)}>
-                      {chip}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>;
-          })()}
-          <p className="text-[11px] text-[color:var(--color-text-muted)]">{language === 'zh' ? '文字套用到目前小節，由所有聲部共用。' : 'Text applies to the current bar and is shared by all voices.'}</p>
-        </div>
-      )}
+        );
+      })()}
       {!compactLandscapeKeyboard && tempoControls}
     </div>
   );
@@ -2900,12 +2930,16 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
   const footerBeatCount = notationMode === 'chords' ? beatCount : notationMeter.beats;
   const footerPositionLabel = language === 'zh' ? `第 ${footerBeatPosition} 拍` : `Beat ${footerBeatPosition}`;
   const footerPositionValue = language === 'zh' ? `共 ${footerBeatCount} 拍` : `of ${footerBeatCount}`;
-  const previousLabel = notationMode === 'chords'
+  const previousLabel = mode === 'text'
+    ? (language === 'zh' ? '上一小節' : 'Previous bar')
+    : notationMode === 'chords'
     ? (language === 'zh' ? '上一拍' : 'Previous beat')
     : notationMode === 'rhythm'
       ? (language === 'zh' ? '上一音' : 'Previous rhythm event')
       : (language === 'zh' ? '上一音' : 'Previous note');
-  const nextLabel = notationMode === 'chords'
+  const nextLabel = mode === 'text'
+    ? (language === 'zh' ? '下一小節' : 'Next bar')
+    : notationMode === 'chords'
     ? (language === 'zh' ? '下一拍' : 'Next beat')
     : notationMode === 'rhythm'
       ? (language === 'zh' ? '下一音' : 'Next rhythm event')

@@ -1340,7 +1340,7 @@ describe('PreviewBarEditor', () => {
     expect(screen.getByText('文字套用到目前小節，由所有聲部共用。')).toBeVisible();
     fireEvent.change(screen.getByRole('textbox', { name: '上方註記' }), { target: { value: '漸強' } });
     expect(onApplyDraft.mock.calls.at(-1)?.[0].sections[0].bars[0]).toEqual({ ...source.sections[0].bars[0], annotation: '漸強' });
-    await user.click(screen.getByRole('button', { name: `返回${field === 'chords' ? '和弦' : field === 'rhythm' ? '節奏' : '簡譜'}鍵盤` }));
+    await user.click(screen.getByRole('button', { name: `切換到${field === 'chords' ? '和弦' : field === 'rhythm' ? '節奏' : '簡譜'}` }));
     expect(screen.queryByRole('textbox', { name: '上方註記' })).toBeNull();
     expect(screen.getByRole('button', { name: '文字欄位' })).toBeVisible();
   });
@@ -2662,8 +2662,23 @@ describe('PreviewBarEditor', () => {
     expect(screen.getByRole('textbox', { name: '左側文字' })).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: '右側文字' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '上方註記' })).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: '返回和弦鍵盤' }));
+    await user.click(screen.getByRole('button', { name: '切換到和弦' }));
     expect(screen.getByRole('button', { name: '選擇小節拍號' })).toBeInTheDocument();
+  });
+
+  it('points the quick text chips at the field in focus and steps by bar', async () => {
+    const user = userEvent.setup();
+    const { onApplyDraft, onNavigate } = renderEditor({ deviceLayout: 'phone' });
+    await user.click(screen.getByRole('button', { name: '文字欄位' }));
+    expect(screen.getByRole('group', { name: '常用上方註記' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('textbox', { name: '右側文字' }));
+    const sideChips = screen.getByRole('group', { name: '常用右側文字' });
+    await user.click(within(sideChips).getByRole('button', { name: 'To Coda' }));
+    expect((onApplyDraft.mock.calls.at(-1)?.[0] as Song).sections[0].bars[0].rightText).toBe('To Coda');
+
+    await user.click(screen.getByRole('button', { name: '下一小節' }));
+    expect(onNavigate).toHaveBeenLastCalledWith('next', undefined, { bar: true });
   });
 
   it('normalizes typed roots before writing the draft', () => {
@@ -3595,6 +3610,7 @@ describe('input fluency upgrades across rhythm, chords, jianpu, and text', () =>
     await user.click(screen.getByRole('button', { name: '文字欄位' }));
     await user.click(screen.getByRole('button', { name: 'Kick in' }));
     expect((onApplyDraft.mock.calls.at(-1)?.[0] as Song).sections[0].bars[0].annotation).toBe('Kick in');
+    await user.click(screen.getByRole('textbox', { name: '小節標籤' }));
     await user.click(screen.getByRole('button', { name: 'Pno' }));
     expect((onApplyDraft.mock.calls.at(-1)?.[0] as Song).sections[0].bars[0].label).toBe('Pno');
 
