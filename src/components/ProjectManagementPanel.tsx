@@ -9,6 +9,7 @@ import { AnimatedPopover } from './ui/InteractionMotion';
 import { useAnchoredPortalPanel } from './useAnchoredPortalPanel';
 import ScopedManagerAppointment, { type ScopedManagerAppointmentActions } from './ScopedManagerAppointment';
 import './ProjectManagementPanel.css';
+import { compareNaturalNames } from '../utils/naturalNameCompare';
 
 type Action = { label: string; icon: ReactNode; run: () => void; danger?: boolean; disabled?: boolean };
 export function ManagementActions({ label, actions, disabled = false, triggerContent, triggerClassName }: { label: string; actions: Action[]; disabled?: boolean; triggerContent?: ReactNode; triggerClassName?: string }) {
@@ -188,7 +189,7 @@ function SharedMemberRow({ language, kind, id, member, canManage, appointmentAcc
         : leadSource
           ? <div className="pm-member-source"><span>{sourceName(leadSource)}</span>{roleBadge(roles[leadSource.kind][leadSource.role], leadSource.role)}</div>
           : kind === 'project' && remainingSources.length > 0
-            ? <div className="pm-member-source"><span>{zh ? '專案' : 'Project'}</span>{roleBadge(zh ? '部分歌單' : 'Some setlists', 'viewer')}</div>
+            ? <div className="pm-member-source"><span className="sr-only">{zh ? '專案' : 'Project'}</span>{roleBadge(zh ? '部分歌單' : 'Some setlists', 'viewer')}</div>
             : null;
   const details = wholeTeam ? null : <>
     {member.teamRole && <div className="pm-member-source">
@@ -293,6 +294,24 @@ export function MemberRoster({ language, kind, id, participants, canManage, appo
   }).sort((a, b) => a.rank - b.rank || a.index - b.index);
   const managers = ranked.filter(entry => entry.rank < 3).map(entry => entry.member);
   const members = ranked.filter(entry => entry.rank === 3).map(entry => entry.member);
+  // On a project, members reach it through the whole project or through particular
+  // setlists; list each kind of access together so the mix is easy to read.
+  const memberAccessGroups = (() => {
+    if (kind !== 'project') return [{ key: 'all', label: '', members }];
+    const groups = new Map<string, { key: string; label: string; members: ShareParticipant[]; order: number }>();
+    for (const member of members) {
+      const setlists = (member.sources ?? []).filter(source => source.kind === 'setlist')
+        .map(source => source.name || (zh ? '未命名歌單' : 'Untitled setlist')).sort(compareNaturalNames);
+      const wholeProject = directShareRole(member, 'project', id) !== null;
+      const key = wholeProject ? 'project' : setlists.length ? 'setlists:' + setlists.join('\u0000') : 'other';
+      const label = wholeProject ? (zh ? '整個專案' : 'Whole project')
+        : setlists.length ? setlists.join(zh ? '、' : ', ') : (zh ? '其他' : 'Other');
+      const group = groups.get(key) ?? { key, label, members: [], order: wholeProject ? 0 : setlists.length ? 1 : 2 };
+      group.members.push(member);
+      groups.set(key, group);
+    }
+    return [...groups.values()].sort((a, b) => a.order - b.order || compareNaturalNames(a.label, b.label));
+  })();
   const changeRole = async (member: ShareParticipant, role: SharedMemberRole) => {
     if (!pinnedGroups.has(member.userId)) setPinnedGroups(current => new Map(current).set(member.userId, managerRank(member) < 3));
     setPending(true);
@@ -323,7 +342,12 @@ export function MemberRoster({ language, kind, id, participants, canManage, appo
         <h4>{zh ? '成員' : 'Members'}<span>{members.length}</span></h4>
       </div>
       <p className='pm-permission-note'>{zh ? '點身份標籤即可調整。' : 'Tap a role to change it.'}</p>
-      {renderMembers(members)}
+      {memberAccessGroups.length > 1 || (memberAccessGroups[0] && memberAccessGroups[0].label)
+        ? memberAccessGroups.map(group => <section key={group.key} className='pm-member-subgroup' aria-label={group.label}>
+            <h5>{group.label}<span>{group.members.length}</span></h5>
+            {renderMembers(group.members)}
+          </section>)
+        : renderMembers(members)}
     </div>}
   </>;
 }
@@ -346,9 +370,10 @@ export function MembersPanel({ language, kind, id, name, meta, actions, backLabe
   const canManage = canManageShareMembers(memberStatus, allowLegacyManagement && canShare);
   useLayoutEffect(() => { heading.current?.focus({ preventScroll: true }); }, [id]);
   return <div lang={zh ? 'zh-Hant' : 'en'} className="project-manager" data-project-management={kind === 'project' || undefined}>
-    <header className="pm-header">
-      <button type="button" className="pm-back" onClick={onBack}><ChevronLeft size={17}/>{backLabel}</button>
-      <div className="pm-title-row"><h2 ref={heading} tabIndex={-1}>{name}</h2>
+    <header className="pm-header" data-compact-header>
+      <div className="pm-title-row">
+        <button type="button" className="pm-back-icon ui-press" onClick={onBack} aria-label={backLabel} title={backLabel}><ChevronLeft size={22} aria-hidden="true"/></button>
+        <h2 ref={heading} tabIndex={-1}>{name}</h2>
         <ManagementActions label={kind === 'project' ? (zh ? '更多專案操作' : 'More project actions') : (zh ? '更多歌單操作' : 'More setlist actions')} actions={actions}/>
       </div>
       <p className="pm-header-note">{meta}</p>
@@ -447,9 +472,10 @@ export default function ProjectManagementPanel(props: Props) {
     membersError={membersError} sharing={props.sharing} onRefresh={() => props.onRefreshMembers(project.id)} onShare={() => props.onShare(project)}
     onRoleChange={(member, role) => props.onRoleChange(project, member, role)} onRemove={member => props.onRemoveMember(project, member)}/>;
   return <div lang={zh ? 'zh-Hant' : 'en'} className='project-manager' data-project-management>
-    <header className='pm-header'>
-      <button type='button' className='pm-back' onClick={props.onBack}><ChevronLeft size={17}/>{props.indexBackLabel ?? (zh ? '返回專案與歌單' : 'Back to projects and setlists')}</button>
+    <header className='pm-header' data-compact-header>
       <div className='pm-title-row'>
+        <button type='button' className='pm-back-icon ui-press' onClick={props.onBack} aria-label={props.indexBackLabel ?? (zh ? '返回專案與歌單' : 'Back to projects and setlists')}
+          title={props.indexBackLabel ?? (zh ? '返回專案與歌單' : 'Back to projects and setlists')}><ChevronLeft size={22} aria-hidden="true"/></button>
         <h2 ref={heading} tabIndex={-1}>{props.archivedOnly ? (zh ? '已歸檔專案' : 'Archived projects') : (zh ? '專案管理' : 'Project management')}</h2>
         {props.canCreate && !props.archivedOnly && <button type='button' className='pm-new-button' onClick={props.onCreate}><Plus size={16}/>{zh ? '新增' : 'New'}</button>}
       </div>

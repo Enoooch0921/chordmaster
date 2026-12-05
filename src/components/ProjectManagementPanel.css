@@ -320,3 +320,14 @@
 .pm-members>li{animation:tm-row-in 280ms var(--ease-ui-out) both;animation-delay:calc(min(var(--i, 0), 12) * 22ms)}
 @keyframes tm-row-in{from{opacity:0;transform:translateY(6px)}}
 @media(prefers-reduced-motion:reduce){.pm-confirm,.pm-members>li{animation:none}}
+/* Back arrow beside the title: one row instead of two, more room for the list. */
+.pm-header[data-compact-header]{padding:4px 12px 8px}
+[data-compact-header] .pm-title-row{align-items:center;gap:4px;min-height:44px}
+[data-compact-header] .pm-title-row h2{flex:1;margin:0}
+[data-compact-header] .pm-header-note{margin:0 0 0 32px;line-height:1.4}
+.pm-back-icon{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;width:36px;height:44px;margin-left:-8px;border-radius:8px;color:var(--color-text-muted)}
+.pm-back-icon:hover{background:var(--color-surface-sunken);color:var(--color-text)}
+.pm-back-icon:focus-visible{outline:2px solid var(--color-indigo-600);outline-offset:-2px}
+.pm-member-subgroup+.pm-member-subgroup{margin-top:14px}
+.pm-member-subgroup>h5{display:flex;align-items:center;gap:6px;margin:0 2px 6px;font-size:12px;font-weight:650;color:var(--color-text-muted);overflow-wrap:anywhere}
+.pm-member-subgroup>h5>span{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:color-mix(in srgb,var(--color-text-muted) 14%,transparent);font-size:11px;font-weight:600;font-variant-numeric:tabular-nums}

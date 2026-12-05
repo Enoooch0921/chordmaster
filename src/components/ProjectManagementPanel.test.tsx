@@ -251,3 +251,14 @@ it('changes a listed member into a manager from their role badge', async () => {
   await waitFor(() => expect(onAppointManager).toHaveBeenCalledWith('project', 'la', 'anna'));
   expect(screen.getByRole('menuitem', { name:'移除專案分享權限', hidden:true })).toBeInTheDocument();
 });
+it('groups project members by the setlists they can open',()=>{
+ const via=(userId:string,name:string,setlist:string|null)=>({userId,name,email:'',role:'viewer' as const,joinedAt:'',
+  sources:setlist?[{kind:'setlist' as const,id:setlist,name:setlist,role:'viewer' as const}]:[{kind:'project' as const,id:'la',name:'洛杉磯烈火',role:'viewer' as const}]});
+ const participants=[via('a','陳詠聖','禱告會歌單'),via('b','孫志偉','主日歌單'),via('c','游仁傑','禱告會歌單'),via('d','林小明',null)];
+ render(<ProjectManagementPanel {...props({project,memberStatus:{activeToken:null,activeCreatedAt:null,participantCount:4,participants,canManageMembers:true}})}/>);
+ const members=document.querySelector<HTMLElement>('[data-member-group="members"]')!;
+ const groups=within(members).getAllByRole('region');
+ expect(groups.map(group=>group.getAttribute('aria-label'))).toEqual(['整個專案','主日歌單','禱告會歌單']);
+ expect(within(groups[2]).getByText('陳詠聖')).toBeVisible();expect(within(groups[2]).getByText('游仁傑')).toBeVisible();
+ expect(within(groups[1]).getByText('孫志偉')).toBeVisible();expect(within(groups[0]).getByText('林小明')).toBeVisible();
+});
