@@ -76,7 +76,9 @@ export default function ChordAuditionSettings({ children, open: controlled, hidd
         if (event.key === 'Escape') { event.preventDefault(); returnFocus(); }
         // Move out of the portal in the editor's own tab order.
         const first = panel.current?.querySelector(firstControl);
-        const last = panel.current?.querySelector('input[name="audition-delay"]');
+        const focusable = [...(panel.current?.querySelectorAll<HTMLElement>('button:enabled, select:enabled, input:enabled, summary') ?? [])]
+          .filter(element => !element.closest('details:not([open]) > :not(summary)'));
+        const last = focusable[focusable.length - 1];
         if (event.key === 'Tab' && (event.shiftKey ? event.target === first : event.target === last)) {
           if (event.shiftKey) event.preventDefault();
           returnFocus();
@@ -88,32 +90,39 @@ export default function ChordAuditionSettings({ children, open: controlled, hidd
           <X size={18} aria-hidden="true" />
         </button>
       </div>}
-      {children}
-      {scope !== 'practice' && <fieldset>
-        <legend>{zh ? '試聽範圍' : 'Audition range'}</legend>
-        {(['chord', 'bar', 'section', 'song', 'map'] as const).map(value =>
-          <label className="chord-audition-option" key={value}>
-            <input type="radio" name={id} checked={scope === value} value={value} onChange={() => setScope(value)}
-              onClick={event => { if (scope === value) setScope(value); if (event.detail > 0) returnFocus(); }}
-              onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); setScope(value); returnFocus(); } }} />
-            <span>{labels[value]}</span>
-            {scope === value && <Check size={16} aria-hidden="true" />}
-          </label>)}
+      {scope !== 'practice' && <fieldset className="audition-range">
+        <legend>{zh ? '播放範圍' : 'Range'}</legend>
+        <div className="audition-range-chips">
+          {(['chord', 'bar', 'section', 'song', 'map'] as const).map(value =>
+            <label className="chord-audition-option" key={value} data-range={value}>
+              <input type="radio" name={id} checked={scope === value} value={value} onChange={() => setScope(value)}
+                onClick={event => { if (scope === value) setScope(value); if (event.detail > 0 && !toolbarButton) returnFocus(); }}
+                onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); setScope(value); returnFocus(); } }} />
+              {scope === value && <Check size={14} aria-hidden="true" />}
+              <span>{labels[value]}</span>
+            </label>)}
+        </div>
       </fieldset>}
-      <label className="chord-audition-click-option">
-        <span>{zh ? '連播節拍器' : 'Playback metronome'}</span>
-        <input name="audition-metronome" type="checkbox" checked={metronome} onChange={event => setMetronome(event.target.checked)} />
-      </label>
-      <label className="chord-audition-melody-option">
-        <span>{zh ? '旋律（簡譜）' : 'Melody (jianpu)'}</span>
-        <input name="audition-melody" type="checkbox" checked={melody} onChange={event => setMelody(event.target.checked)} />
-      </label>
-      <label className="audition-delay">
-        <span>{zh ? '畫面延遲' : 'Visual delay'} <output className="tabular-nums">{visualDelayMs} ms</output></span>
-        <input name="audition-delay" type="range" min="-500" max="1000" step="25" value={visualDelayMs}
-          aria-label={zh ? '畫面延遲' : 'Visual delay'} aria-valuetext={`${visualDelayMs} ms`}
-          onChange={event => setVisualDelayMs(Number(event.target.value))}/>
-      </label>
+      {children}
+      <div className="audition-switches">
+        <label className="chord-audition-click-option">
+          <span>{zh ? '節拍器' : 'Metronome'}</span>
+          <input name="audition-metronome" type="checkbox" role="switch" checked={metronome} onChange={event => setMetronome(event.target.checked)} />
+        </label>
+        <label className="chord-audition-melody-option">
+          <span>{zh ? '旋律（簡譜）' : 'Melody (jianpu)'}</span>
+          <input name="audition-melody" type="checkbox" role="switch" checked={melody} onChange={event => setMelody(event.target.checked)} />
+        </label>
+      </div>
+      <details className="audition-advanced ui-details">
+        <summary>{zh ? '進階' : 'Advanced'}{visualDelayMs !== 0 && <span className="tabular-nums">{zh ? `畫面延遲 ${visualDelayMs} ms` : `Visual delay ${visualDelayMs} ms`}</span>}</summary>
+        <label className="audition-delay">
+          <span>{zh ? '畫面延遲' : 'Visual delay'} <output className="tabular-nums">{visualDelayMs} ms</output></span>
+          <input name="audition-delay" type="range" min="-500" max="1000" step="25" value={visualDelayMs}
+            aria-label={zh ? '畫面延遲' : 'Visual delay'} aria-valuetext={`${visualDelayMs} ms`}
+            onChange={event => setVisualDelayMs(Number(event.target.value))}/>
+        </label>
+      </details>
     </AnimatedPopover>, document.body)}
   </>;
 }

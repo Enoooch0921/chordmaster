@@ -56,3 +56,28 @@ it('handles Escape even when a WebKit pointer click left focus outside the menu'
   expect(trigger).toHaveAttribute('aria-expanded', 'false'); expect(trigger).toHaveFocus();
   expect(outerEscape).not.toHaveBeenCalled(); document.removeEventListener('keydown', outerEscape);
 });
+
+it('slides the highlight before a touch tap switches the heavy workspace', () => {
+  vi.useFakeTimers();
+  try {
+    document.documentElement.dataset.uiInput = 'pointer';
+    const onSongs = vi.fn(), onSetlists = vi.fn();
+    const props = { logoSrc:'/logo.svg',songsLabel:'歌曲',setlistsLabel:'歌單',aboutLabel:'關於',helpLabel:'說明',doneLabel:'完成',moreLabel:'更多',onSongs,onSetlists,onAbout:vi.fn(),onHelp:vi.fn(),onClose:vi.fn() };
+    const t = render(<MobileSidebarNavigation {...props} active="songs"/>);
+    const marker = t.container.querySelector<HTMLElement>('.ui-sliding-selection')!;
+    fireEvent.click(screen.getByRole('button',{name:'歌單'}));
+    expect(marker.style.transform).toContain('100%');
+    expect(onSetlists).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(200);
+    expect(onSetlists).toHaveBeenCalledOnce();
+    // A second tap during the slide replaces the pending switch.
+    t.rerender(<MobileSidebarNavigation {...props} active="setlists"/>);
+    fireEvent.click(screen.getByRole('button',{name:'歌曲'}));
+    fireEvent.click(screen.getByRole('button',{name:'歌單'}));
+    vi.advanceTimersByTime(200);
+    expect(onSongs).not.toHaveBeenCalled(); expect(marker.style.transform).toContain('100%');
+  } finally {
+    delete document.documentElement.dataset.uiInput;
+    vi.useRealTimers();
+  }
+});

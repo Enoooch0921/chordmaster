@@ -281,3 +281,13 @@
 .dark [class~="active:bg-gray-300"]:not([class*="dark:active:bg-"]):not([data-print-preview], [data-print-preview] *):active {
   background-color: var(--color-border);
 }
+
+/* State variants (aria-current / aria-pressed / disabled) are not covered by the plain
+   class overrides above, so a selected row kept its light mint fill under light text. */
+.dark :is([class~="aria-current:bg-indigo-50"], [class~="aria-current:bg-indigo-50/60"])[aria-current]:not([aria-current="false"]):not([class*="dark:aria-current:bg-"]),
+.dark [class~="aria-pressed:bg-indigo-50"][aria-pressed="true"]:not([class*="dark:aria-pressed:bg-"]) { background-color: var(--color-indigo-950); }
+.dark [class~="aria-current:text-indigo-700"][aria-current]:not([aria-current="false"]):not([class*="dark:aria-current:text-"]),
+.dark [class~="aria-pressed:text-indigo-700"][aria-pressed="true"]:not([class*="dark:aria-pressed:text-"]) { color: var(--color-indigo-200); }
+.dark [class~="aria-pressed:border-indigo-300"][aria-pressed="true"]:not([class*="dark:aria-pressed:border-"]) { border-color: var(--color-indigo-700); }
+.dark :is([class~="disabled:bg-gray-50"], [class~="disabled:bg-slate-100"], [class~="disabled:bg-gray-200"]):disabled:not([class*="dark:disabled:bg-"]):not([data-print-preview] *) { background-color: var(--color-surface-muted); }
+.dark [class~="disabled:bg-gray-300"]:disabled:not([class*="dark:disabled:bg-"]) { background-color: var(--color-border-strong); }

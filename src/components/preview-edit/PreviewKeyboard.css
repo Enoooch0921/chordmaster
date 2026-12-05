@@ -839,3 +839,68 @@
 
 [data-phone-note-dock] [data-chord-key-row="modifiers"] button { padding-inline: 0; }
 [data-phone-note-dock] [data-picker-trigger="quality"] { white-space: nowrap; }
+
+/* Audition settings: one group per question, compact controls, rarely used tuning folded away. */
+.chord-audition-settings:has(.reader-start-fieldset), .chord-audition-settings:has(.audition-range) { width: min(20rem, calc(100vw - 1rem)); }
+.chord-audition-settings > :is(fieldset, .practice-tuning, .audition-switches, .audition-advanced) { padding: 8px 4px 10px; border-bottom: 1px solid var(--keyboard-border); }
+.chord-audition-settings > :last-child { border-bottom: 0; }
+.chord-audition-settings > fieldset > legend, .chord-audition-settings .practice-tuning :is(legend, label) {
+  float: left; width: 100%; margin: 0 0 6px; padding: 0 4px; font-size: 12px; font-weight: 600; color: var(--keyboard-muted);
+}
+.audition-range-chips { clear: both; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.chord-audition-settings .audition-range-chips .chord-audition-option {
+  justify-content: center; gap: 4px; min-height: 40px; padding: 4px 6px; text-align: center;
+  border: 1px solid var(--keyboard-border); border-radius: 8px; background: var(--keyboard-key); font-size: 14px;
+}
+.audition-range-chips .chord-audition-option[data-range="map"] { grid-column: 1 / -1; }
+.chord-audition-settings .audition-range-chips .chord-audition-option:has(:checked) {
+  border-color: var(--keyboard-active); background: var(--keyboard-pressed); color: var(--keyboard-text); font-weight: 650;
+}
+.audition-range-chips .chord-audition-option svg { flex: none; color: var(--keyboard-active); }
+@media (pointer: coarse) { .chord-audition-settings .audition-range-chips .chord-audition-option { min-height: 44px; font-size: 15px; } }
+
+/* Start point: section, bar and beat on one line. */
+.chord-audition-settings .reader-start-picker { clear: both; grid-template-columns: minmax(0, 1fr) auto minmax(3.5rem, auto); gap: 6px; margin: 0; }
+.chord-audition-settings .reader-start-picker > label:first-child { grid-column: auto; }
+.chord-audition-settings .reader-start-picker label, .chord-audition-settings .reader-bar-field { gap: 2px; padding: 0; min-height: 0; font-size: 11px; }
+@media (hover: hover) { .chord-audition-settings .reader-start-picker label:hover { background: transparent; } }
+
+/* Key and tempo side by side. */
+.chord-audition-settings .practice-tuning { grid-template-columns: 1fr 1fr; gap: 6px 8px; padding-inline: 4px; }
+.chord-audition-settings .practice-tuning > :is(fieldset, div) { min-width: 0; }
+.chord-audition-settings .practice-tuning .practice-hint { grid-column: 1 / -1; font-size: 11px; }
+.chord-audition-settings .practice-tuning .practice-stepper { grid-template-columns: 36px minmax(0, 1fr) 36px; }
+.chord-audition-settings .practice-tuning .practice-stepper button { min-height: 40px; }
+@media (pointer: coarse) { .chord-audition-settings .practice-tuning .practice-stepper button { min-height: 44px; } }
+
+/* On/off options as switches. */
+.audition-switches { display: grid; padding-block: 4px !important; }
+.chord-audition-settings .audition-switches label { border-radius: 8px; padding-inline: 6px; }
+.chord-audition-settings input[role="switch"] {
+  appearance: none; position: relative; width: 40px; height: 24px; flex: none; margin: 0; border-radius: 999px;
+  background: var(--keyboard-border); cursor: pointer; transition: background-color var(--ui-release-duration, 160ms) var(--ease-ui-out, ease-out);
+}
+.chord-audition-settings input[role="switch"]::after {
+  content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%;
+  background: white; box-shadow: 0 1px 2px #0003; transition: transform var(--ui-release-duration, 160ms) var(--ease-ui-out, ease-out);
+}
+.chord-audition-settings input[role="switch"]:checked { background: var(--keyboard-active); }
+.chord-audition-settings input[role="switch"]:checked::after { transform: translateX(16px); }
+@media (prefers-reduced-motion: reduce) { .chord-audition-settings input[role="switch"], .chord-audition-settings input[role="switch"]::after { transition: none; } }
+
+/* Advanced: visual delay. */
+.audition-advanced { padding-block: 0 !important; }
+.audition-advanced > summary {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 40px; padding: 0 6px;
+  font-size: 13px; color: var(--keyboard-muted); cursor: pointer; list-style: none; border-radius: 8px;
+}
+.audition-advanced > summary::-webkit-details-marker { display: none; }
+.audition-advanced > summary::after { content: "›"; font-size: 18px; line-height: 1; transition: transform var(--ui-release-duration, 160ms) var(--ease-ui-out, ease-out); }
+.audition-advanced[open] > summary::after { transform: rotate(90deg); }
+.audition-advanced > summary span { margin-inline-start: auto; font-size: 12px; }
+.audition-advanced > summary:focus-visible { outline: 2px solid var(--color-focus-ring, #548367); outline-offset: -2px; }
+@media (pointer: coarse) { .audition-advanced > summary { min-height: 44px; } }
+.chord-audition-settings .audition-advanced .audition-delay { padding: 0 6px 10px; cursor: default; }
+@media (hover: hover) { .chord-audition-settings .audition-advanced .audition-delay:hover { background: transparent; } }
+.chord-audition-settings .audition-switches .chord-audition-click-option { margin-top: 0; border-top: 0; }
+.chord-audition-settings .reader-start-picker { padding-inline: 4px; } .chord-audition-settings .reader-start-picker > label:first-child select { width: 100%; }

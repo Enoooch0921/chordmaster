@@ -54,8 +54,9 @@ it('switches both mobile tabs with feedback while retaining the covered chart, t
     for (const label of ['歌曲', '專案與歌單', '歌曲']) {
       const button = within(nav).getByRole('button', { name: label });
       fireEvent.pointerDown(button, { pointerType: 'touch' }); fireEvent.click(button);
+      // A tap slides the highlight first; the workspace switches once it has moved.
+      await waitFor(() => expect(button).toHaveAttribute('aria-pressed', 'true'));
       await settle();
-      expect(button).toHaveAttribute('aria-pressed', 'true');
       expect(document.querySelector('[data-covered-preview]')).toHaveAttribute('inert');
       expect(document.querySelector('[data-testid="chart-entry-first"]')).toBe(chart);
       expect(state.renders).toHaveLength(0);

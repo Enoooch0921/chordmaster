@@ -21,6 +21,9 @@ interface Props {
   onClose: () => void;
 }
 
+/** Matches --ui-release-duration, the sliding highlight's transition. */
+const SLIDE_MS = 170;
+
 export default function MobileSidebarNavigation(props: Props) {
   const menuRef = useRef<HTMLDivElement>(null);
   const menuButton = useRef<HTMLButtonElement>(null);
@@ -50,8 +53,25 @@ export default function MobileSidebarNavigation(props: Props) {
     const frame = requestAnimationFrame(() => panel.current?.querySelector<HTMLButtonElement>('button')?.focus());
     return () => cancelAnimationFrame(frame);
   }, [menuOpen]);
-  const lastTab = useRef(props.active ?? 'songs');
-  if (props.active) lastTab.current = props.active;
+  // A tab switch re-renders the whole workspace, which can block the main thread for
+  // longer than the slide. Move the highlight first, then switch once it has painted.
+  const [pendingTab, setPendingTab] = useState<'songs' | 'setlists' | null>(null);
+  const switchFrame = useRef(0);
+  useEffect(() => () => window.clearTimeout(switchFrame.current), []);
+  useEffect(() => { if (pendingTab && props.active === pendingTab) setPendingTab(null); }, [props.active, pendingTab]);
+  const chooseTab = (tab: 'songs' | 'setlists') => {
+    const run = tab === 'songs' ? props.onSongs : props.onSetlists;
+    window.clearTimeout(switchFrame.current);
+    const animate = tab !== props.active && document.documentElement.dataset.uiInput === 'pointer'
+      && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (!animate) { setPendingTab(null); run(); return; }
+    setPendingTab(tab);
+    // Let the slide finish on an idle main thread; the heavy re-render follows it.
+    switchFrame.current = window.setTimeout(() => { switchFrame.current = 0; run(); }, SLIDE_MS);
+  };
+  const shownTab = pendingTab ?? props.active;
+  const lastTab = useRef(shownTab ?? 'songs');
+  if (shownTab) lastTab.current = shownTab;
   useEffect(() => {
     const closeOutside = (event: PointerEvent) => {
       const menu = menuRef.current;
@@ -70,11 +90,11 @@ export default function MobileSidebarNavigation(props: Props) {
       <img src={props.logoSrc} alt="ChordMaster" className="h-7 w-7 shrink-0 rounded-lg" />
       <nav aria-label="ChordMaster" className="relative flex min-w-0 flex-1 gap-1 rounded-xl bg-gray-50 p-1 dark:bg-[color:var(--color-surface-sunken)]">
         <SlidingSelection index={lastTab.current === 'setlists' ? 1 : 0} count={2} inset="0.25rem" gap="0.25rem"
-          visible={props.active !== null} className="bg-indigo-600 shadow-sm" style={{ borderRadius: 8 }}/>
-        <button type="button" onClick={props.onSongs} aria-pressed={props.active === 'songs'} className={tabClass(props.active === 'songs')}>
+          visible={shownTab !== null} className="bg-indigo-600 shadow-sm" style={{ borderRadius: 8 }}/>
+        <button type="button" onClick={() => chooseTab('songs')} aria-pressed={props.active === 'songs'} className={tabClass(shownTab === 'songs')}>
           {props.songsLabel}
         </button>
-        <button type="button" onClick={props.onSetlists} aria-pressed={props.active === 'setlists'} className={tabClass(props.active === 'setlists')}>
+        <button type="button" onClick={() => chooseTab('setlists')} aria-pressed={props.active === 'setlists'} className={tabClass(shownTab === 'setlists')}>
           {props.setlistsLabel}
         </button>
       </nav>
