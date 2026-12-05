@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+vi.mock('./useAnchoredPortalPanel',()=>({useAnchoredPortalPanel:()=>({panelStyle:{position:'fixed',top:0,left:0},placement:'bottom',isPositioned:true,transformOrigin:'top right'})}));
 import TeamManagementDialog from './TeamManagementDialog';
 import type { ComponentProps } from 'react';
 
@@ -274,8 +275,8 @@ describe('Team permissions dashboard', () => {
     open.focus(); await user.keyboard('{Enter}');
     expect(await screen.findByRole('heading',{name:'早堂'})).toHaveFocus();
     expect(dashboard.loadRoster).toHaveBeenCalledWith('setlist','s');
-    expect(await screen.findByText('專案管理員 · 繼承自禱告會')).toBeInTheDocument();
-    expect(screen.queryByRole('button',{name:'解除樹的管理職務'})).toBeNull();
+    expect(await screen.findByText('繼承自專案 · 禱告會')).toBeInTheDocument();
+    expect(screen.queryByRole('button',{name:'樹的歌單管理職務'})).toBeNull();
     const managerRow=screen.getByText('雙重職務').closest('li')!;
     expect(within(managerRow).getByText('歌曲庫管理員')).toBeVisible();
     expect(within(managerRow).getByText('歌單管理員')).toBeVisible();
@@ -283,19 +284,22 @@ describe('Team permissions dashboard', () => {
       await user.click(await screen.findByRole('button',{name:'任命歌單管理員'}));
       await user.selectOptions(await screen.findByLabelText('選擇成員'),id);
       await user.click(screen.getByRole('button',{name:'確認任命'}));
-      await screen.findByRole('button',{name:'解除'+name+'的管理職務'});
+      await screen.findByRole('button',{name:name+'的歌單管理職務'});
       expect(dashboard.onAppointManager).toHaveBeenCalledWith('setlist','s',id);
     }
-    const remove=screen.getByRole('button',{name:'解除晨光的管理職務'});
+    // Same flow as every member page: tap the role badge, choose revoke, confirm in the row.
+    const remove=screen.getByRole('button',{name:'晨光的歌單管理職務'});
     await user.click(remove);
+    await user.click(await screen.findByRole('menuitem',{name:'解除歌單管理員'}));
     expect(screen.getByRole('button',{name:'取消'})).toHaveFocus();
     await user.keyboard('{Enter}'); await waitFor(()=>expect(remove).toHaveFocus());
     expect(dashboard.onRevokeManager).not.toHaveBeenCalled();
-    await user.click(remove); await user.click(screen.getByRole('button',{name:'確認解除'}));
+    await user.click(remove); await user.click(await screen.findByRole('menuitem',{name:'解除歌單管理員'}));
+    await user.click(within(screen.getByRole('group',{name:'解除晨光的歌單管理員？'})).getByRole('button',{name:'解除歌單管理員'}));
     await screen.findByText('已解除晨光在「早堂」的管理職務。');
     expect(dashboard.onRevokeManager).toHaveBeenCalledWith('setlist','s','first');
-    expect(await screen.findByRole('button',{name:'解除小溪的管理職務'})).toBeVisible();
-    expect(screen.queryByRole('button',{name:'解除晨光的管理職務'})).toBeNull();
+    expect(await screen.findByRole('button',{name:'小溪的歌單管理職務'})).toBeVisible();
+    await waitFor(()=>expect(screen.queryByRole('button',{name:'晨光的歌單管理職務'})).toBeNull());
     await user.click(screen.getByRole('button',{name:'返回專案與歌單'}));
     expect(screen.getByRole('button',{name:'早堂 · 禱告會'})).toHaveFocus();
   });
@@ -336,7 +340,8 @@ describe('Team permissions dashboard', () => {
     await screen.findByRole('alert');
     finish(previous);
     await user.click(screen.getByRole('button',{name:'Retry'}));
-    await screen.findByText('Team Owner · Entire team');
+    await waitFor(()=>expect(screen.getAllByText('Team Owner').length).toBeGreaterThan(0));
+    expect(screen.getByText('Whole team')).toBeInTheDocument();
     expect(screen.queryByRole('button',{name:'Appoint a setlist manager'})).toBeNull();
     expect(dashboard.loadRoster).toHaveBeenLastCalledWith('setlist','other');
   });

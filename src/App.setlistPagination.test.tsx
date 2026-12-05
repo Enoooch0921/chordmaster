@@ -31,7 +31,7 @@ it('uses the setlist arrangement for every preview before and after selection ch
   fireEvent.click(wrapper('entry-b').querySelector('[data-preview-slot-index="0"]')!);
   await screen.findByRole('dialog', { name: '預覽快捷編輯' });
   expect(counts()).toEqual([3, 2]);
-  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  fireEvent.click(screen.getByRole('button', { name: '取消編輯' }));
   fireEvent.click(wrapper('entry-a').querySelector('[data-preview-slot-index="0"]')!);
   await screen.findByRole('dialog', { name: '預覽快捷編輯' });
   expect(counts()).toEqual([3, 2]);

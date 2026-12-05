@@ -47,7 +47,7 @@ describe('preview-first collaboration activity', () => {
     fireEvent.change(chord, { target: { value: 'Dm' } });
     expectProtected(); expect(chord).toHaveValue('Dm');
     expect(latestRefresh().workspace.songs.find(song => song.id === 'preview-song')!.sections[0].bars[0].chords).toEqual(['C']);
-    fireEvent.click(screen.getByRole('button', { name: /^Cancel$/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^取消編輯$/ }));
     expect(latestPresence().editingSongId).toBeNull();
   });
 

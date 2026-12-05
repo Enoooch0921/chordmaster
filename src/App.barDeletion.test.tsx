@@ -194,6 +194,6 @@ it('applies context clearing inside the active draft and undoes it without losin
   expect(screen.getByRole('textbox', { name: '和弦直接輸入' })).toHaveFocus();
   fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
   expect(batchBar(0)).toHaveTextContent('Em7');
-  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  fireEvent.click(screen.getByRole('button', { name: '取消編輯' }));
   expect(batchBar(0)).toHaveTextContent('C');
 });

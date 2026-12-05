@@ -43,7 +43,7 @@ export default function PickupPreview({ pickup, readerAudition, meter, language,
   const anchor = (mode: string) => `${previewIdentity}|${PICKUP_EDITOR_SECTION_ID}|${PICKUP_EDITOR_BAR_ID}|${mode}|all`;
   if (!pickup || !display || !showNotation) {
     if (!onSelect) return null;
-    return <button type="button" data-preview-only-control="true"
+    return <button type="button" data-preview-only-control="true" data-preview-add-pickup
       data-preview-edit-anchor={anchor('jianpu')}
       className="mt-2 min-h-6 touch-manipulation self-center whitespace-nowrap rounded border border-dashed border-gray-200 px-2 py-1 text-[9px] text-slate-500 hover:border-emerald-400 hover:text-emerald-700 active:bg-emerald-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 print:hidden"
       aria-label={pickup

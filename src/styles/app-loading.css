@@ -34,6 +34,11 @@
 
 .app-loading--error .app-loading__logo { animation: none; }
 
+.app-loading--slow {
+  align-content: center;
+  gap: 24px;
+}
+
 .app-loading__recovery {
   max-width: 32rem;
   color: var(--color-text-muted, #4b5563);

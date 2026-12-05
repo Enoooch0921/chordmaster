@@ -144,9 +144,12 @@ export default memo(function SongLibraryRow({
             <button type="button" className="song-library-favorite" aria-pressed={isFavorite} aria-label={language === 'zh' ? `${isFavorite ? '取消收藏' : '收藏'}：${title}` : `${isFavorite ? 'Unfavorite' : 'Favorite'}: ${title}`} onClick={event => {
               const star = event.currentTarget.querySelector('svg');
               for (const animation of star?.getAnimations?.() ?? []) animation.cancel();
-              if (!isFavorite && event.detail > 0 && window.matchMedia?.('(prefers-reduced-motion: no-preference)').matches) {
-                star?.animate?.([{ transform: 'scale(1)' }, { transform: 'scale(1.12)' }, { transform: 'scale(1)' }], {
-                  duration: 150, easing: `cubic-bezier(${UI_EASE_OUT.join(',')})`
+              if (window.matchMedia?.('(prefers-reduced-motion: no-preference)').matches) {
+                // Favouriting pops the star; unfavouriting gives a short settle.
+                star?.animate?.(isFavorite
+                  ? [{ transform: 'scale(1)' }, { transform: 'scale(0.72)' }, { transform: 'scale(1)' }]
+                  : [{ transform: 'scale(1) rotate(0deg)' }, { transform: 'scale(1.45) rotate(-14deg)', offset: 0.4 }, { transform: 'scale(0.92) rotate(4deg)', offset: 0.75 }, { transform: 'scale(1) rotate(0deg)' }], {
+                  duration: isFavorite ? 220 : 420, easing: `cubic-bezier(${UI_EASE_OUT.join(',')})`
                 });
               }
               onAction('toggle-favorite', item.id);

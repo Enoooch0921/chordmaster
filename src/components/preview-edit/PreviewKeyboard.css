@@ -194,9 +194,10 @@
 [data-keyboard-refined] [data-jianpu-accidental-mark] { font-size: 18px !important; }
 [data-keyboard-refined] [data-key-emphasis="delete"] {
   gap: 8px;
-  background: var(--color-danger-soft) !important;
-  color: var(--color-danger) !important;
+  background: var(--keyboard-utility) !important;
+  color: var(--keyboard-text) !important;
 }
+[data-keyboard-refined] [data-key-emphasis="delete"] > svg { color: var(--color-danger); }
 [data-keyboard-refined] [data-keyboard-common-actions] > [data-keyboard-edit-action] {
   display: inline-flex;
   align-items: center;
@@ -212,8 +213,8 @@
   white-space: nowrap;
 }
 [data-keyboard-refined] [data-keyboard-common-actions] > button[data-key-emphasis="delete"] {
-  background: var(--color-danger-soft) !important;
-  color: var(--keyboard-danger-text) !important;
+  background: var(--keyboard-utility) !important;
+  color: var(--keyboard-text) !important;
 }
 /* Keep the action/navigation rows reachable when the viewport is short. */
 [data-keyboard-refined] > [data-keyboard-disclosure] { flex-shrink: 1 !important; overflow-y: auto; }

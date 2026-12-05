@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Users, CloudAlert, Archive, ArchiveRestore, ChevronDown, ChevronLeft, ChevronRight, Edit3, ExternalLink, MoreHorizontal, Pin, PinOff, Plus, RefreshCw, Share2, Trash2 } from 'lucide-react';
+import { Users, CloudAlert, Archive, ArchiveRestore, ChevronDown, ChevronLeft, ChevronRight, Edit3, ExternalLink, MoreHorizontal, Pin, PinOff, Plus, RefreshCw, Share2, ShieldCheck, ShieldOff, Trash2 } from 'lucide-react';
 import type { AppLanguage, JoinedProject, Project, SharedMemberRole, ProjectShareStatus, Setlist, ShareParticipant } from '../types';
 import { getTeamRoleLabel } from '../constants/teamRoles';
 import { isTeamAdministrator } from '../lib/teamPermissions';
@@ -11,11 +11,14 @@ import ScopedManagerAppointment, { type ScopedManagerAppointmentActions } from '
 import './ProjectManagementPanel.css';
 
 type Action = { label: string; icon: ReactNode; run: () => void; danger?: boolean; disabled?: boolean };
-export function ManagementActions({ label, actions, disabled = false, triggerContent }: { label: string; actions: Action[]; disabled?: boolean; triggerContent?: ReactNode }) {
+export function ManagementActions({ label, actions, disabled = false, triggerContent, triggerClassName }: { label: string; actions: Action[]; disabled?: boolean; triggerContent?: ReactNode; triggerClassName?: string }) {
   const [open, setOpen] = useState(false);
   // A large library has hundreds of unused menus. Mount their motion/presence
   // subscribers only on first use, then retain them for the closing animation.
   const [hasOpened, setHasOpened] = useState(false);
+  // Inside a modal <dialog> everything outside it is inert, so the menu must
+  // render within that dialog rather than on <body>.
+  const [portalHost, setPortalHost] = useState<HTMLElement | null>(null);
   const trigger = useRef<HTMLButtonElement>(null), panel = useRef<HTMLDivElement>(null);
   const id = useId();
   const close = useCallback(() => setOpen(false), []);
@@ -30,7 +33,7 @@ export function ManagementActions({ label, actions, disabled = false, triggerCon
   if (actions.length === 0) return null;
   const firstDangerIndex = actions.findIndex(action => action.danger);
   return <>
-    <button ref={trigger} type='button' className={triggerContent ? 'pm-new-button ui-press' : 'pm-icon-button ui-press'} disabled={disabled} aria-label={label} aria-haspopup='menu' aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => { setHasOpened(true); setOpen(value => !value); }}>{triggerContent ?? <MoreHorizontal size={19} />}</button>
+    <button ref={trigger} type='button' className={triggerClassName ?? (triggerContent ? 'pm-new-button ui-press' : 'pm-icon-button ui-press')} disabled={disabled} aria-label={label} aria-haspopup='menu' aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => { setPortalHost(trigger.current?.closest('dialog') ?? document.body); setHasOpened(true); setOpen(value => !value); }}>{triggerContent ?? <MoreHorizontal size={19} />}</button>
     {hasOpened && createPortal(<AnimatedPopover animateOnMount open={open} ready={isPositioned} origin={transformOrigin} panelRef={panel} id={id} role='menu' aria-label={label} data-placement={placement} style={panelStyle} className='pm-actions-menu'
       onKeyDown={event => {
         const buttons = Array.from(panel.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? []);
@@ -47,7 +50,7 @@ export function ManagementActions({ label, actions, disabled = false, triggerCon
         {index > 0 && index === firstDangerIndex && <div role='separator' className='pm-menu-separator' />}
         <button type='button' role='menuitem' disabled={action.disabled} className={'pm-menu-item ui-press' + (action.danger ? ' danger' : '')} onClick={() => { close(); trigger.current?.focus({ preventScroll: true }); action.run(); }}>{action.icon}<span>{action.label}</span></button>
       </span>)}
-    </AnimatedPopover>, document.body)}
+    </AnimatedPopover>, portalHost ?? document.body)}
   </>;
 }
 
@@ -62,14 +65,15 @@ const sharingRoleLabels = {
   },
 };
 
-function SharedMemberRow({ language, kind, id, member, canManage, appointmentAccess, busy, onRoleChange, onRevokeManager, onRemove }: {
+function SharedMemberRow({ language, kind, id, member, canManage, appointmentAccess, busy, onRoleChange, onRevokeManager, onAppointManager, onRemove }: {
   language: AppLanguage;
   kind: 'project' | 'setlist';
   id: string;
   member: ShareParticipant;
   canManage: boolean;
   appointmentAccess?: boolean;
-  onRevokeManager?: () => void;
+  onRevokeManager?: () => void | Promise<void>;
+  onAppointManager?: () => Promise<void>;
   busy: boolean;
   onRoleChange: (role: SharedMemberRole) => Promise<void>;
   onRemove: () => void;
@@ -77,7 +81,15 @@ function SharedMemberRow({ language, kind, id, member, canManage, appointmentAcc
   const zh = language === 'zh';
   const name = member.name || member.email || (zh ? '共享成員' : 'Shared member');
   const [pendingRole, setPendingRole] = useState<SharedMemberRole | null>(null);
-  const disabled = busy || pendingRole !== null;
+  const [appointError, setAppointError] = useState(false);
+  const [confirmingRevoke, setConfirmingRevoke] = useState(false);
+  const [revoking, setRevoking] = useState(false);
+  const [revokeError, setRevokeError] = useState(false);
+  const confirmCancel = useRef<HTMLButtonElement>(null);
+  const rowRef = useRef<HTMLDivElement>(null);
+  const confirmId = useId();
+  useLayoutEffect(() => { if (confirmingRevoke) confirmCancel.current?.focus({ preventScroll: true }); }, [confirmingRevoke]);
+  const disabled = busy || pendingRole !== null || revoking;
   const roles = sharingRoleLabels[language];
   const directRole = directShareRole(member, kind, id);
   const otherSources = member.sources?.filter(source => source.kind !== kind || source.id !== id) ?? [];
@@ -92,6 +104,24 @@ function SharedMemberRow({ language, kind, id, member, canManage, appointmentAcc
   const scope = kind === 'project' ? (zh ? '專案' : 'project') : (zh ? '歌單' : 'setlist');
   const directScope = kind === 'project' ? (zh ? '直接加入專案' : 'Joined project directly') : (zh ? '直接加入歌單' : 'Joined setlist directly');
   const canRevoke = appointmentAccess === true && directRole === 'manager' && !inheritedManager && onRevokeManager;
+  // Team members without a manager role can be promoted right from their row.
+  const canAppoint = appointmentAccess === true && !wholeTeam && !inheritedManager && directRole !== 'manager' && onAppointManager;
+  const appoint = async () => {
+    if (!canAppoint) return;
+    setAppointError(false);
+    setPendingRole('manager');
+    try { await onAppointManager(); }
+    catch { setAppointError(true); }
+    finally { setPendingRole(null); }
+  };
+  const revoke = async () => {
+    if (!canRevoke || revoking) return;
+    setRevoking(true);
+    setRevokeError(false);
+    try { await onRevokeManager(); setConfirmingRevoke(false); }
+    catch { setRevokeError(true); }
+    finally { setRevoking(false); }
+  };
   const scopeLabelId = useId();
   const changeRole = async (role: SharedMemberRole) => {
     if (!canEdit || role === directRole) return;
@@ -100,8 +130,30 @@ function SharedMemberRow({ language, kind, id, member, canManage, appointmentAcc
     finally { setPendingRole(null); }
   };
 
+  const roleActions: Action[] = [
+    ...(canAppoint ? [{ label: zh ? '設為' + scope + '管理員' : 'Make ' + scope + ' manager', icon: <ShieldCheck size={16}/>, run: () => void appoint() }] : []),
+    ...(canRevoke ? [{ label: zh ? '解除' + scope + '管理員' : 'Revoke ' + scope + ' manager role', icon: <ShieldOff size={16}/>, danger: true, run: () => { setRevokeError(false); setConfirmingRevoke(true); } }] : []),
+    ...(canRemove && !canEdit ? [{ label: zh ? '移除' + scope + '分享權限' : 'Remove direct ' + scope + ' sharing access', icon: <Trash2 size={16}/>, danger: true, run: onRemove }] : []),
+  ];
+  const menuLabel = canRevoke
+    ? (zh ? name + '的' + scope + '管理職務' : scope + ' manager actions for ' + name)
+    : (zh ? name + '的' + scope + '分享操作' : 'Direct ' + scope + ' sharing actions for ' + name);
+  // The role badge itself opens the role menu: tap who someone is to change it.
+  const roleBadge = (text: string, tone: string) => roleActions.length > 0
+    ? <span data-swipe-ignore className="pm-role-menu"><ManagementActions label={menuLabel} disabled={disabled} actions={roleActions}
+        triggerClassName="pm-role-chip pm-role-trigger ui-press"
+        triggerContent={<><span data-tone={tone}>{pendingRole === 'manager' && canAppoint ? (zh ? '任命中…' : 'Appointing…') : text}</span><ChevronDown size={12} aria-hidden="true"/></>}/></span>
+    : <span className="pm-role-chip" data-tone={tone}>{text}</span>;
+  // Personal shares keep the native role picker; removal sits beside it.
+  const removeAction = !wholeTeam && canEdit && canRemove && <span className="pm-member-actions" data-swipe-ignore>
+    <ManagementActions label={menuLabel} disabled={disabled}
+      actions={[{ label: zh ? '移除' + scope + '分享權限' : 'Remove direct ' + scope + ' sharing access', icon: <Trash2 size={16}/>, danger:true, run:onRemove }]}/>
+  </span>;
+  const sourceName = (source: NonNullable<ShareParticipant['sources']>[number]) => (source.kind === 'project' ? (zh ? '繼承自專案' : 'From project') : (zh ? '個別歌單' : 'Setlist access'))
+    + ' · ' + (source.name || (source.kind === 'project' ? (zh ? '未命名專案' : 'Untitled project') : (zh ? '未命名歌單' : 'Untitled setlist')));
+
   const directSharingRow = directRole && <div className="pm-member-grant">
-      <span id={scopeLabelId}>{teamScope && directRole === 'manager' ? (zh ? '直接指派' : 'Direct appointment') : directScope}</span>
+      <span id={scopeLabelId}>{teamScope && directRole === 'manager' ? (zh ? '已任命' : 'Appointed') : directScope}</span>
       {canEdit ? <span className="pm-role-control" lang={zh ? 'zh-Hant' : 'en'} data-swipe-ignore>
         <select aria-label={zh ? name + '的' + scope + '分享權限' : 'Direct ' + scope + ' sharing role for ' + name} aria-describedby={scopeLabelId}
           value={pendingRole ?? directRole} disabled={disabled}
@@ -110,58 +162,78 @@ function SharedMemberRow({ language, kind, id, member, canManage, appointmentAcc
           <option value="manager">{roles[kind].manager}</option>
         </select>
         <ChevronDown size={12} aria-hidden="true"/>
-      </span> : <span>{roles[kind][directRole]}</span>}
+      </span> : roleBadge(roles[kind][directRole], directRole)}
     </div>;
-  const otherSharingRows = otherSources.filter(source => source !== projectManagerSource).map(source => <div key={source.kind + ':' + source.id} className="pm-member-source">
-      <span>{source.kind === 'project' ? (zh ? '繼承自專案' : 'From project') : (zh ? '個別歌單' : 'Setlist access')} · {source.name || (source.kind === 'project' ? (zh ? '未命名專案' : 'Untitled project') : (zh ? '未命名歌單' : 'Untitled setlist'))}</span>
-      <span>{roles[source.kind][source.role]}</span>
+  const remainingSources = otherSources.filter(source => source !== projectManagerSource);
+  // Without a grant of its own here, a setlist row leads with the access it inherits.
+  const leadSource = !wholeTeam && !inheritedManager && !directRole && kind === 'setlist' ? remainingSources[0] : undefined;
+  const otherSharingRows = remainingSources.filter(source => source !== leadSource).map(source => <div key={source.kind + ':' + source.id} className="pm-member-source">
+      <span>{sourceName(source)}</span>
+      <span className="pm-role-chip" data-tone={source.role}>{roles[source.kind][source.role]}</span>
     </div>);
-  const shareActions = (canRemove || canRevoke) && <span data-swipe-ignore>
-    <ManagementActions label={canRevoke
-      ? (zh ? name + '的' + scope + '管理職務' : scope + ' manager actions for ' + name)
-      : (zh ? name + '的' + scope + '分享操作' : 'Direct ' + scope + ' sharing actions for ' + name)} disabled={disabled}
-      actions={canRevoke
-        ? [{ label: zh ? '解除' + scope + '管理員' : 'Revoke ' + scope + ' manager role', icon: <Trash2 size={16}/>, danger:true, run:onRevokeManager }]
-        : [{ label: zh ? '移除' + scope + '分享權限' : 'Remove direct ' + scope + ' sharing access', icon: <Trash2 size={16}/>, danger:true, run:onRemove }]}/>
-  </span>;
-  return <div className="pm-member" aria-busy={disabled}>
+
+  // One primary line (label + role badge) on the right; everything else is detail below.
+  const primary = wholeTeam
+    ? <div className="pm-member-source pm-team-authority">
+        <span>{zh ? '全團隊' : 'Whole team'}</span>
+        <span className="pm-role-chip" data-tone="team">{getTeamRoleLabel(member.teamRole, language)}</span>
+      </div>
+    : inheritedManager
+      ? <div className="pm-member-source pm-team-authority">
+          <span>{projectManagerSource ? (zh ? '繼承自專案 · ' : 'From project · ') + projectManagerSource.name : (zh ? '繼承自專案' : 'From project')}</span>
+          <span className="pm-role-chip" data-tone="manager">{roles.project.manager}</span>
+        </div>
+      : directSharingRow
+        ? directSharingRow
+        : leadSource
+          ? <div className="pm-member-source"><span>{sourceName(leadSource)}</span>{roleBadge(roles[leadSource.kind][leadSource.role], leadSource.role)}</div>
+          : kind === 'project' && remainingSources.length > 0
+            ? <div className="pm-member-source"><span>{zh ? '專案' : 'Project'}</span>{roleBadge(zh ? '部分歌單' : 'Some setlists', 'viewer')}</div>
+            : null;
+  const details = wholeTeam ? null : <>
+    {member.teamRole && <div className="pm-member-source">
+      <span>{zh ? '團隊曲庫' : 'Team library'}</span><span className="pm-role-chip" data-tone="library">{getTeamRoleLabel(member.teamRole, language)}</span>
+    </div>}
+    {inheritedManager
+      ? !teamScope && directRole && <details className="pm-additional-sharing">
+          <summary><ChevronRight size={14} aria-hidden="true"/>{zh ? '個別歌單分享設定' : 'Direct setlist sharing settings'}</summary>
+          <p>{zh ? '此成員可透過專案管理這份歌單。' : 'This member can manage the setlist through the project.'}</p>
+          {directSharingRow}
+          {removeAction}
+        </details>
+      : kind === 'project' && directRole === 'manager' && otherSharingRows.length > 0
+        ? <details className="pm-additional-sharing"><summary><ChevronRight size={14} aria-hidden="true"/>{zh ? '個別歌單分享紀錄' : 'Individual setlist sharing records'}</summary>{otherSharingRows}</details>
+        : otherSharingRows}
+  </>;
+  return <div ref={rowRef} className="pm-member" aria-busy={disabled}>
     {member.picture
-      ? <img className="pm-avatar" src={member.picture} alt="" width={24} height={24} loading="lazy"/>
+      ? <img className="pm-avatar" src={member.picture} alt="" width={36} height={36} loading="lazy"/>
       : <span className="pm-avatar" aria-hidden="true">{name.slice(0, 1)}</span>}
-    <div className="pm-member-info">
+    <div className="pm-member-identity">
       <strong>{name}</strong>
       {member.email && member.email !== name && <span className="pm-member-email" title={member.email}>{member.email}</span>}
-      {wholeTeam ? <>
-        <div className="pm-member-source pm-team-authority">
-          <span>{getTeamRoleLabel(member.teamRole, language)}</span>
-          <span>{kind === 'setlist'
-            ? (zh ? '可管理這份歌單' : 'Can manage this setlist')
-            : (zh ? '可管理這個專案' : 'Can manage this project')}</span>
-        </div>
-      </> : <>
-        {member.teamRole && <div className="pm-member-source">
-          <span>{zh ? '團隊曲庫' : 'Team library'}</span><span>{getTeamRoleLabel(member.teamRole, language)}</span>
-        </div>}
-        {inheritedManager ? <>
-          <div className="pm-member-source pm-team-authority">
-            <span>{projectManagerSource ? (zh ? '繼承自專案 · ' : 'From project · ') + projectManagerSource.name : (zh ? '繼承自專案' : 'From project')}</span>
-            <span>{roles.project.manager}</span>
-          </div>
-          {!teamScope && directRole && <details className="pm-additional-sharing">
-            <summary><ChevronRight size={14} aria-hidden="true"/>{zh ? '個別歌單分享設定' : 'Direct setlist sharing settings'}</summary>
-            <p>{zh ? '此成員可透過專案管理這份歌單。' : 'This member can manage the setlist through the project.'}</p>
-            {directSharingRow}
-            {shareActions}
-          </details>}
-        </> : <>
-          {directSharingRow}
-          {kind === 'project' && directRole === 'manager' && otherSources.length > 0
-            ? <details className="pm-additional-sharing"><summary><ChevronRight size={14} aria-hidden="true"/>{zh ? '個別歌單分享紀錄' : 'Individual setlist sharing records'}</summary>{otherSharingRows}</details>
-            : otherSharingRows}
-        </>}
-      </>}
     </div>
-    {!wholeTeam && !inheritedManager && shareActions}
+    <div className="pm-member-primary">
+      {primary}
+      {!inheritedManager && removeAction}
+    </div>
+    <div className="pm-member-details">
+      {details}
+      {confirmingRevoke && <div role="group" aria-labelledby={confirmId} className="pm-confirm">
+        <p id={confirmId}>{zh ? '解除' + name + '的' + scope + '管理員？' : 'Remove ' + name + ' as ' + scope + ' manager?'}</p>
+        {revokeError && <p role="alert" className="pm-member-error">{zh ? '解除失敗，請再試一次。' : 'Could not remove the role. Try again.'}</p>}
+        <div>
+          <button ref={confirmCancel} type="button" className="pm-text-button ui-press" disabled={revoking} onClick={() => {
+            setConfirmingRevoke(false);
+            rowRef.current?.querySelector<HTMLButtonElement>('.pm-role-trigger')?.focus({ preventScroll: true });
+          }}>{zh ? '取消' : 'Cancel'}</button>
+          <button type="button" className="pm-danger-button ui-press" disabled={revoking} onClick={() => void revoke()}>
+            {revoking ? (zh ? '解除中…' : 'Removing…') : (zh ? '解除' + scope + '管理員' : 'Revoke ' + scope + ' manager role')}
+          </button>
+        </div>
+      </div>}
+      {appointError && <p role="alert" className="pm-member-error">{zh ? '任命失敗，這位成員可能不符合資格。請重新整理後再試。' : 'Appointment failed. This member may not be eligible. Refresh and try again.'}</p>}
+    </div>
   </div>;
 }
 
@@ -184,29 +256,95 @@ export function MembersButton({ language, kind, status, loading, error, onClick 
   </button>;
 }
 
+type RosterProps = ScopedManagerAppointmentActions & {
+  language: AppLanguage; kind: 'project' | 'setlist'; id: string; participants: ShareParticipant[];
+  canManage: boolean; appointmentAccess?: boolean; busy: boolean;
+  onRoleChange: (member: ShareParticipant, role: SharedMemberRole) => Promise<void>;
+  onRemove: (member: ShareParticipant) => void;
+  onRevokeManager?: (member: ShareParticipant) => void | Promise<void>;
+};
+
+/**
+ * The one member list used everywhere (project/setlist pages and the team
+ * permissions dashboard): managers, then members; each person's role badge
+ * is where you change it, and “＋ 任命” adds someone not listed yet.
+ */
+export function MemberRoster({ language, kind, id, participants, canManage, appointmentAccess, busy, onRoleChange, onRemove, onRevokeManager, loadManagerCandidates, onAppointManager }: RosterProps) {
+  const zh = language === 'zh';
+  const [pendingHere, setPending] = useState(false);
+  // A row stays in the group it was in when its role was edited here, so the
+  // control under the user's finger never jumps away mid-edit.
+  const [pinnedGroups, setPinnedGroups] = useState<ReadonlyMap<string, boolean>>(() => new Map());
+  const canAppoint = appointmentAccess === true && Boolean(loadManagerCandidates && onAppointManager);
+  // Managers first (team owner, then administrators, then scoped managers), then everyone else.
+  function managerRank(member: ShareParticipant) {
+    if (member.teamRole === 'owner') return 0;
+    if (member.teamRole && isTeamAdministrator(member.teamRole)) return 1;
+    if (directShareRole(member, kind, id) === 'manager') return 2;
+    const fromProject = kind === 'setlist' && (member.sources
+      ? member.sources.some(source => source.kind === 'project' && source.role === 'manager')
+      : member.inheritsProjectManager);
+    return fromProject ? 2 : 3;
+  }
+  const ranked = participants.map((member, index) => {
+    const pinned = pinnedGroups.get(member.userId);
+    const rank = managerRank(member);
+    return { member, index, rank: pinned === undefined ? rank : pinned ? Math.min(rank, 2) : 3 };
+  }).sort((a, b) => a.rank - b.rank || a.index - b.index);
+  const managers = ranked.filter(entry => entry.rank < 3).map(entry => entry.member);
+  const members = ranked.filter(entry => entry.rank === 3).map(entry => entry.member);
+  const changeRole = async (member: ShareParticipant, role: SharedMemberRole) => {
+    if (!pinnedGroups.has(member.userId)) setPinnedGroups(current => new Map(current).set(member.userId, managerRank(member) < 3));
+    setPending(true);
+    try { await onRoleChange(member, role); } finally { setPending(false); }
+  };
+  const renderMembers = (list: ShareParticipant[]) => <ul className='pm-members'>{list.map((member, index) =>
+    <li key={member.userId} style={{ '--i': index } as CSSProperties}>
+      <SharedMemberRow language={language} kind={kind} id={id} canManage={canManage} appointmentAccess={appointmentAccess} member={member} busy={busy || pendingHere}
+        onRevokeManager={onRevokeManager ? () => onRevokeManager(member) : undefined}
+        onAppointManager={appointmentAccess === true && onAppointManager ? () => onAppointManager(kind, id, member.userId) : undefined}
+        onRoleChange={role => changeRole(member, role)} onRemove={() => onRemove(member)}/>
+    </li>
+  )}</ul>;
+  return <>
+    {(participants.length > 0 || canAppoint) && <div className='pm-member-group' data-member-group='managers'>
+      <div className='pm-member-group-heading'>
+        <h4>{zh ? '管理者' : 'Managers'}<span>{managers.length}</span></h4>
+        {canAppoint && <ScopedManagerAppointment key={kind + id} resourceId={id} kind={kind} language={language}
+          loadManagerCandidates={loadManagerCandidates!} onAppointManager={onAppointManager!}/>}
+      </div>
+      <p className='pm-permission-note'>{kind === 'project'
+        ? (zh ? '可管理專案內的所有歌單。' : 'Can manage every setlist in this project.')
+        : (zh ? '可調整這份歌單的歌曲、順序與調性。' : 'Can change this setlist’s songs, order and keys.')}</p>
+      {managers.length > 0 && renderMembers(managers)}
+    </div>}
+    {members.length > 0 && <div className='pm-member-group' data-member-group='members'>
+      <div className='pm-member-group-heading'>
+        <h4>{zh ? '成員' : 'Members'}<span>{members.length}</span></h4>
+      </div>
+      <p className='pm-permission-note'>{zh ? '點身份標籤即可調整。' : 'Tap a role to change it.'}</p>
+      {renderMembers(members)}
+    </div>}
+  </>;
+}
+
 export function MembersPanel({ language, kind, id, name, meta, actions, backLabel, onBack, canViewMembers,
   canShare, memberStatus, membersLoading, membersError, sharing, allowLegacyManagement = true, onRefresh, onShare, onRoleChange, onRemove, loadManagerCandidates, onAppointManager, onRevokeManager }: ScopedManagerAppointmentActions & {
   language: AppLanguage; kind: 'project' | 'setlist'; id: string; name: string; meta: string; actions: Action[];
   backLabel: string; onBack: () => void; canViewMembers: boolean; canShare: boolean; memberStatus: ProjectShareStatus | null;
   membersLoading: boolean; membersError: boolean; sharing: boolean; allowLegacyManagement?: boolean; onRefresh: () => void; onShare: () => void;
   onRoleChange: (member: ShareParticipant, role: SharedMemberRole) => Promise<void>; onRemove: (member: ShareParticipant) => void;
-  onRevokeManager?: (kind: 'project' | 'setlist', id: string, member: ShareParticipant) => void;
+  onRevokeManager?: (kind: 'project' | 'setlist', id: string, member: ShareParticipant) => void | Promise<void>;
 }) {
   const zh = language === 'zh';
   const heading = useRef<HTMLHeadingElement>(null);
   const headingId = useId();
-  const [pendingHere, setPending] = useState(false);
   const participants = memberStatus?.participants ?? [];
   const appointmentAccess = managerAppointmentAccess(memberStatus, kind);
   const sectionTitle = kind === 'project' ? (zh ? '專案成員與權限' : 'Project members and permissions')
     : (zh ? '歌單成員與權限' : 'Setlist members and permissions');
-  const includesTeamManagers = participants.some(member => member.teamRole && isTeamAdministrator(member.teamRole));
   const canManage = canManageShareMembers(memberStatus, allowLegacyManagement && canShare);
   useLayoutEffect(() => { heading.current?.focus({ preventScroll: true }); }, [id]);
-  const changeRole = async (member: ShareParticipant, role: SharedMemberRole) => {
-    setPending(true);
-    try { await onRoleChange(member, role); } finally { setPending(false); }
-  };
   return <div lang={zh ? 'zh-Hant' : 'en'} className="project-manager" data-project-management={kind === 'project' || undefined}>
     <header className="pm-header">
       <button type="button" className="pm-back" onClick={onBack}><ChevronLeft size={17}/>{backLabel}</button>
@@ -217,32 +355,19 @@ export function MembersPanel({ language, kind, id, name, meta, actions, backLabe
     </header>
     <div className="pm-scroll" data-project-scroll>
       <div data-project-management-detail={kind === 'project' ? id : undefined} data-members-detail={kind}>
-        <section className='pm-section' aria-labelledby={headingId} data-project-sharing-id={kind === 'project' ? id : undefined} aria-busy={membersLoading || pendingHere}>
+        <section className='pm-section' aria-labelledby={headingId} data-project-sharing-id={kind === 'project' ? id : undefined} aria-busy={membersLoading}>
           <div className='pm-section-heading'><h3 id={headingId}>{sectionTitle}{canViewMembers && <span>{membersLoading && !memberStatus ? '…' : participants.length}</span>}</h3>
-            <div className='pm-section-actions'>{canViewMembers && <button type='button' className='pm-icon-button' aria-label={zh ? '重新整理成員' : 'Refresh members'} disabled={membersLoading || pendingHere} onClick={onRefresh}><RefreshCw size={16} /></button>}{canShare && <button type='button' className='pm-text-button ui-press' disabled={sharing} onClick={onShare}><Share2 size={15} />{sharing ? (zh ? '準備中…' : 'Preparing…') : (zh ? '邀請' : 'Invite')}</button>}</div>
+            <div className='pm-section-actions'>{canViewMembers && <button type='button' className='pm-icon-button' aria-label={zh ? '重新整理成員' : 'Refresh members'} disabled={membersLoading} onClick={onRefresh}><RefreshCw size={16} /></button>}{canShare && <button type='button' className='pm-text-button ui-press' disabled={sharing} onClick={onShare}><Share2 size={15} />{sharing ? (zh ? '準備中…' : 'Preparing…') : (zh ? '邀請' : 'Invite')}</button>}</div>
           </div>
-          {canViewMembers && <p className="pm-roster-note">{kind === 'project'
-            ? (zh ? '專案分享涵蓋所有歌單，個別分享適用於列出的歌單。' : 'Project sharing covers every setlist. Individual grants apply to the listed setlists.')
-            : (zh ? '共享權限來自這份歌單或所屬專案。' : 'Shared access comes from this setlist or its parent project.')}
-            {includesTeamManagers && (zh ? ' 團隊擁有者和總管理員可管理全團隊的專案與歌單。' : ' Team owners and administrators can manage all projects and setlists in their team.')}</p>}
-          {canViewMembers && !membersError && appointmentAccess === true
-            && loadManagerCandidates && onAppointManager && <ScopedManagerAppointment key={kind + id} resourceId={id} kind={kind} language={language}
-              loadManagerCandidates={loadManagerCandidates} onAppointManager={onAppointManager}/>}
           {!canViewMembers ? <p className='pm-message'>{zh ? '目前無法查看共享成員。' : 'Shared members are unavailable.'}</p>
             : membersError ? <p role='alert' className='pm-message pm-error'>{zh ? '無法載入成員。請重新整理再試。' : 'Members could not be loaded. Refresh to retry.'}</p>
             : membersLoading && !memberStatus ? <div role='status' className='pm-loading'>{zh ? '正在載入成員…' : 'Loading members…'}</div>
             : <>
-              {participants.length > 0 ? <ul className='pm-members'>{participants.map(member =>
-                <li key={member.userId}>
-                  <SharedMemberRow language={language} kind={kind} id={id} canManage={canManage} appointmentAccess={appointmentAccess} member={member} busy={membersLoading || pendingHere}
-                    onRevokeManager={onRevokeManager ? () => onRevokeManager(kind, id, member) : undefined}
-                    onRoleChange={role => changeRole(member, role)} onRemove={() => onRemove(member)}/>
-                </li>
-              )}</ul> : <p className='pm-message'>{zh ? (kind === 'project' ? '尚無共享成員。邀請團員加入，一起使用專案歌單。' : '尚無共享成員。邀請團員加入這份歌單。') : (kind === 'project' ? 'No shared members yet. Invite your team to use this project’s setlists.' : 'No shared members yet. Invite your team to this setlist.')}</p>}
-              {participants.length > 0 && <p className='pm-permission-note'>{kind === 'project'
-                ? (zh ? '專案管理員可建立、編輯及刪除專案內的歌單。' : 'Project managers can create, edit and delete setlists in this project.')
-                  + (appointmentAccess === undefined ? '' : (zh ? '也能任免這些歌單的管理員。' : ' They can also appoint and remove managers for those setlists.'))
-                : (zh ? '歌單管理員可從歌曲庫選歌、增減曲目，並調整這場演出的歌序、調性與備註。' : 'Setlist managers can add songs from the library, remove songs, and change song order, keys and performance notes here.')}</p>}
+              <MemberRoster language={language} kind={kind} id={id} participants={participants} canManage={canManage} appointmentAccess={appointmentAccess}
+                busy={membersLoading} onRoleChange={onRoleChange} onRemove={onRemove}
+                onRevokeManager={onRevokeManager ? member => onRevokeManager(kind, id, member) : undefined}
+                loadManagerCandidates={loadManagerCandidates} onAppointManager={onAppointManager}/>
+              {participants.length === 0 && <p className='pm-message'>{zh ? (kind === 'project' ? '尚無共享成員。邀請團員加入，一起使用專案歌單。' : '尚無共享成員。邀請團員加入這份歌單。') : (kind === 'project' ? 'No shared members yet. Invite your team to use this project’s setlists.' : 'No shared members yet. Invite your team to this setlist.')}</p>}
             </>}
         </section>
       </div>

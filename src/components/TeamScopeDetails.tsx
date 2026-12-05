@@ -1,7 +1,9 @@
+import { ChevronRight } from 'lucide-react';
 import { getTeamRoleDescription, getTeamRoleLabel } from '../constants/teamRoles';
 import { getTeamScopeSummary } from '../lib/teamScope';
 import { isTeamAdministrator } from '../lib/teamPermissions';
 import type { AppLanguage, LibraryRole, TeamManagementScope } from '../types';
+import './TeamManagementDialog.css';
 
 interface TeamScopeDetailsProps {
   language: AppLanguage;
@@ -21,10 +23,11 @@ export default function TeamScopeDetails({ language, role, scope, className = ''
     ? { created: '自己建立', assigned: '歌單管理員', project: '專案繼承', administrator: '全團隊' }
     : { created: 'Created', assigned: 'Setlist manager', project: 'Via project', administrator: 'Team access' };
   return (
-    <details onToggle={event => onOpenChange?.(event.currentTarget.open)} className={`ui-details text-xs leading-5 text-stone-600 ${className}`}>
-      <summary className="cursor-pointer py-1 marker:text-stone-400 hover:text-stone-700">
-        {summaryLabel ?? getTeamScopeSummary(role, scope, language)}
-        {!summaryLabel ? <span className="ml-2 text-stone-500">{zh ? '查看範圍' : 'View scope'}</span> : null}
+    <details onToggle={event => onOpenChange?.(event.currentTarget.open)} className={`ui-details tm-scope text-xs leading-5 text-stone-600 ${className}`}>
+      <summary>
+        <ChevronRight size={13} aria-hidden="true"/>
+        <span className="min-w-0 truncate">{summaryLabel ?? getTeamScopeSummary(role, scope, language)}</span>
+        {!summaryLabel ? <span className="tm-scope-more shrink-0">{zh ? '查看範圍' : 'View scope'}</span> : null}
       </summary>
       <div className="space-y-2 pb-2 pt-1">
         <p className="font-medium text-stone-600">{getTeamRoleLabel(role, language)}</p>

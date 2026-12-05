@@ -29,7 +29,7 @@ it('shows explicit role choices without duplicating the project setlist list',as
  expect(screen.queryByRole('button',{name:/聚會一/})).toBeNull();
  fireEvent.change(screen.getByRole('combobox',{name:'安娜的專案分享權限'}),{target:{value:'manager'}});
  await waitFor(()=>expect(options.onRoleChange).toHaveBeenCalledWith(project,member,'manager'));
- expect(screen.getByText('專案管理員可建立、編輯及刪除專案內的歌單。')).toBeVisible();
+ expect(screen.getByText('可管理專案內的所有歌單。')).toBeVisible();
 });
 it('keeps project destruction in a menu and honors management permissions',async()=>{
  const options=props({project});const view=render(<ProjectManagementPanel {...options}/>);
@@ -92,17 +92,17 @@ it.each(['owner','admin'] as const)('shows team %s as the only effective role wi
   const options = props({project, memberStatus:status});
   const view = render(<ProjectManagementPanel {...options}/>);
   const label = teamRole === 'owner' ? '團隊擁有者' : '總管理員';
-  expect(screen.getByText(label).parentElement).toHaveTextContent('可管理這個專案');
+  expect(screen.getByText(label).parentElement).toHaveTextContent('全團隊');
   const direct = {...manager, sources:[{kind:'project' as const, id:project.id, name:project.name, role:'viewer' as const},
     {kind:'setlist' as const,id:list.id,name:list.name,role:'manager' as const}]};
   view.rerender(<ProjectManagementPanel {...options} memberStatus={{...status,participants:[direct]}}/>);
-  expect(screen.getByText(label).parentElement).toHaveTextContent('可管理這個專案');
+  expect(screen.getByText(label).parentElement).toHaveTextContent('全團隊');
   expect(screen.queryByRole('combobox')).toBeNull();
   expect(screen.queryByText('專案唯讀')).toBeNull();
   expect(screen.queryByText('歌單管理員')).toBeNull();
   expect(screen.queryByRole('button',{name:'安娜的專案分享操作'})).toBeNull();
   view.rerender(<ProjectManagementPanel {...options} language="en" memberStatus={{...status,canManageMembers:false,participants:[direct]}}/>);
-  expect(screen.getByText(teamRole === 'owner' ? 'Team Owner' : 'Team Admin').parentElement).toHaveTextContent('Can manage this project');
+  expect(screen.getByText(teamRole === 'owner' ? 'Team Owner' : 'Team Admin').parentElement).toHaveTextContent('Whole team');
   expect(screen.queryByText('Project viewer')).toBeNull();
 });
 
@@ -203,10 +203,12 @@ it('delegates only this setlist even when the actor cannot administer sharing, a
   expect(inheritedRow.queryByRole('button')).toBeNull();
   const editorRow = within(screen.getByText(editor.name).closest('li')!);
   expect(editorRow.getByText('團隊曲庫').parentElement).toHaveTextContent('管理員');
-  expect(editorRow.getByText('直接指派').parentElement).toHaveTextContent('歌單管理員');
+  expect(editorRow.getByText('已任命').parentElement).toHaveTextContent('歌單管理員');
   fireEvent.click(editorRow.getByRole('button',{name:'編輯同工的歌單管理職務'}));
   fireEvent.click(await screen.findByRole('menuitem',{name:'解除歌單管理員'}));
-  expect(revoke).toHaveBeenCalledWith('setlist',list.id,editor);
+  expect(revoke).not.toHaveBeenCalled();
+  fireEvent.click(within(screen.getByRole('group',{name:'解除編輯同工的歌單管理員？'})).getByRole('button',{name:'解除歌單管理員'}));
+  await waitFor(()=>expect(revoke).toHaveBeenCalledWith('setlist',list.id,editor));
   expect(opts.onRemove).not.toHaveBeenCalled();
   const button=screen.getByRole('button',{name:'任命歌單管理員'});
   fireEvent.click(button);
@@ -235,4 +237,17 @@ it('uses the actual return destination for the index, archived projects and proj
   view.rerender(<ProjectManagementPanel {...opts} project={project} projectBackLabel="Sunday setlists"/>);
   fireEvent.click(screen.getByRole('button',{name:'Sunday setlists'}));
   expect(opts.onInspect).toHaveBeenCalledTimes(2);
+});
+
+it('changes a listed member into a manager from their role badge', async () => {
+  const viewer = { ...member, teamRole:'editor' as const, sources:[{ kind:'project' as const, id:project.id, name:project.name, role:'viewer' as const }] };
+  const onAppointManager = vi.fn().mockResolvedValue(undefined);
+  render(<ProjectManagementPanel {...props({ project, onAppointManager, loadManagerCandidates: vi.fn().mockResolvedValue([]),
+    memberStatus:{ activeToken:null, activeCreatedAt:null, canManageMembers:true, canAppointProjectManagers:true, participantCount:1, participants:[viewer] } })}/>);
+  const badge = screen.getByRole('button', { name:'安娜的專案分享操作' });
+  expect(badge).toHaveTextContent('專案唯讀');
+  fireEvent.click(badge);
+  fireEvent.click(await screen.findByRole('menuitem', { name:'設為專案管理員' }));
+  await waitFor(() => expect(onAppointManager).toHaveBeenCalledWith('project', 'la', 'anna'));
+  expect(screen.getByRole('menuitem', { name:'移除專案分享權限', hidden:true })).toBeInTheDocument();
 });

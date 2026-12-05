@@ -492,7 +492,7 @@ it('inserts before a bar inside a draft without losing input and supports draft 
   fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
   expect(document.querySelectorAll('[data-preview-clipboard-bar]')).toHaveLength(8);
   expect(bar(0)).toHaveTextContent('Em7');
-  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  fireEvent.click(screen.getByRole('button', { name: '取消編輯' }));
   expect(bar(0).querySelector('[data-chord-root]')?.textContent).toBe('C');
 }, 15000);
 

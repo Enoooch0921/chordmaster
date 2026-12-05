@@ -273,6 +273,8 @@
     min-width: 0;
     touch-action: manipulation;
   }
+  /* No double-tap-to-zoom delay, so rapid repeated taps each register. */
+  :where(button, [role="button"], a[href], summary) { touch-action: manipulation; }
 
   body {
     @apply antialiased;
@@ -672,7 +674,6 @@ body.exporting-pdf [data-pdf-capture-root] [data-print-page] {
 [data-ui-input="pointer"] [data-native-dialog-motion] button {
   transition: transform var(--ui-press-duration) var(--ease-ui-out), background-color var(--ui-release-duration) var(--ease-ui-out), color var(--ui-release-duration) var(--ease-ui-out);
 }
-[data-ui-input="pointer"] [data-native-dialog-motion] button:active:not(:disabled) { transform: scale(0.97); }
 .ui-details::details-content {
   opacity: 0;
   transition: opacity var(--ui-release-duration) var(--ease-ui-out), content-visibility var(--ui-release-duration) allow-discrete;
@@ -763,7 +764,7 @@ body.exporting-pdf [data-pdf-capture-root] [data-print-page] {
   .source-sync-close,
   .drummer-entry
 ):active:not(:disabled):not(.drummer-tap):not(.drummer-play):not(.reference-tap):not([data-performance-turn-area]) {
-  transform: scale(0.97);
+  /* Press scale now comes from src/lib/pressFeedback.ts (all buttons). */
   transition-duration: var(--ui-press-duration);
 }
 [data-ui-disclosure][data-disclosure-expand="true"] {
@@ -945,6 +946,30 @@ body.exporting-pdf [data-pdf-capture-root] [data-print-page] {
 .song-info-map-visibility > button { display:flex; flex-direction:row-reverse; justify-content:space-between; width:100%; min-height:44px; padding:6px 0; border:0; border-radius:0; background:transparent; }
 .song-info-map-visibility > button > span:last-child { font-size:14px; font-weight:600; }
 @media print { .chart-map-edit, .chart-map-settings { display:none; } }
+
+/* Touch: the A4 sheet is scaled down to fit narrow screens, which shrinks the
+   on-chart edit chips to ~10px. Grow their invisible hit area toward 44 screen
+   px, capped (in sheet px) so neighbouring bars keep their own taps. */
+@media (pointer: coarse) {
+  [data-print-preview] :is([data-preview-add-section-after], [data-preview-section-title], [data-preview-section-split], [data-preview-add-pickup]) {
+    --hit-cap-y: 14px;
+    --hit-cap-x: 6px;
+    position: relative;
+  }
+  [data-print-preview] [data-preview-add-section-after] { --hit-cap-y: 18px; }
+  [data-print-preview] :is([data-preview-add-section-after], [data-preview-section-title], [data-preview-section-split], [data-preview-add-pickup])::after {
+    content: '';
+    position: absolute;
+    inset-block: max(calc(-1 * var(--hit-cap-y)), min(0px, calc((100% - 44px / var(--preview-scale, 1)) / 2)));
+    inset-inline: max(calc(-1 * var(--hit-cap-x)), min(0px, calc((100% - 44px / var(--preview-scale, 1)) / 2)));
+  }
+  [data-print-preview] .chart-map-settings select {
+    inset: max(-16px, min(0px, calc((100% - 44px / var(--preview-scale, 1)) / 2))) max(-12px, min(0px, calc((100% - 44px / var(--preview-scale, 1)) / 2)));
+    height: auto;
+    width: auto;
+  }
+}
+
 
 /* Keep parenthetical song subtitles secondary without changing the title row. */
 .song-title-subtitle { font-size: 0.72em; font-weight: 600; }

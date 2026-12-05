@@ -1,12 +1,14 @@
 import { useNativeDialogMotion } from '../hooks/useNativeDialogMotion';
-import { useContentSwitchMotion } from '../hooks/useContentSwitchMotion';
-import { useId, useRef, useState, type ReactNode } from 'react';
+import { useSlidingIndicator } from '../hooks/useSlidingIndicator';
+import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowLeft, Check, ChevronDown, Copy, LoaderCircle, Search, UserMinus, UserPlus, X } from 'lucide-react';
+import { ArrowLeft, Check, ChevronDown, Copy, LoaderCircle, Mail, Search, UserMinus, UserPlus, X } from 'lucide-react';
 import { EDITABLE_TEAM_ROLES, TEAM_ROLES, canManageTeamMember, getAssignableTeamRoles, getTeamRoleDescription, getTeamRoleLabel } from '../constants/teamRoles';
 import type { AppLanguage, LibraryRole, TeamInvite, TeamManagementSnapshot, TeamMember } from '../types';
 import TeamScopeDetails from './TeamScopeDetails';
+import ScopeAssignments from './ScopeAssignments';
 import TeamPermissionDashboard, { type ResourceSelection, type TeamPermissionDashboardData } from './TeamPermissionDashboard';
+import './TeamManagementDialog.css';
 
 type DashboardSection = 'people' | 'permissions' | 'invites' | 'owner';
 
@@ -81,6 +83,8 @@ export default function TeamManagementDialog(props: TeamManagementDialogProps) {
     props.initialView === 'people' || !props.initialView ? 'members' : props.initialView
   );
   const [selectedResource, setSelectedResource] = useState<ResourceSelection | null>(null);
+  // Whose scope picker opens on its own (just made a setlist manager).
+  const [assigningUserId, setAssigningUserId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState<DirectoryRole | 'all'>('all');
   const [pendingActionId, setPendingActionId] = useState<string | null>(null);
@@ -112,7 +116,16 @@ export default function TeamManagementDialog(props: TeamManagementDialogProps) {
 
   useNativeDialogMotion(dialogRef, 'modal');
   const viewRef = useRef<HTMLDivElement>(null);
-  useContentSwitchMotion(viewRef, view, true);
+  const sectionNav = useRef<HTMLElement>(null);
+  const directoryTabs = useRef<HTMLElement>(null);
+  const section = showingPermissions ? 'permissions' : showingOwner ? 'owner' : 'directory';
+  const sectionThumb = useSlidingIndicator(sectionNav, section);
+  const tabBar = useSlidingIndicator(directoryTabs, view);
+  // Panels slide in from the side of the tab you moved toward.
+  const sectionOrder = ['directory', 'permissions', 'owner'];
+  const lastSection = useRef(section);
+  const sectionDirection = sectionOrder.indexOf(section) < sectionOrder.indexOf(lastSection.current) ? 'back' : 'forward';
+  useLayoutEffect(() => { lastSection.current = section; }, [section]);
 
   const runAction = async (id: string, action: () => Promise<void>) => {
     if (actionInFlight.current || busy || loading) return;
@@ -148,18 +161,18 @@ export default function TeamManagementDialog(props: TeamManagementDialogProps) {
         <header className="flex shrink-0 items-center gap-3 px-4 pb-2 pt-4 sm:px-6">
           <div className="min-w-0 flex-1">
             <h2 id={titleId} className="truncate text-xl font-semibold tracking-tight" title={teamName}>{teamName}</h2>
-            <p className="mt-1 text-xs text-stone-500">{dashboardAvailable ? (zh ? '權限儀表板 · ' : 'Permissions dashboard · ') : (zh ? '你是' : 'Your role: ')}{getTeamRoleLabel(currentUserRole, language)}{canManage ? (zh ? ' · 全團隊管理' : ' · Team-wide access') : ''}</p>
+            <p className="mt-1 text-xs text-stone-500">{zh ? '你的身份：' : 'Your role: '}<span className="font-medium text-stone-700">{getTeamRoleLabel(currentUserRole, language)}</span>{canManage ? (zh ? ' · 可管理全團隊' : ' · Manages the whole team') : ''}</p>
           </div>
           <button type="button" onClick={onClose} disabled={busy} autoFocus aria-label={zh ? '關閉團隊管理' : 'Close team management'} className="ui-press flex size-11 shrink-0 items-center justify-center rounded-full text-stone-400 transition-colors hover:bg-stone-100 hover:text-stone-700 disabled:opacity-40"><X size={19} /></button>
         </header>
 
-        {(dashboardAvailable || ownerAvailable) && <nav aria-label={zh ? '權限儀表板導覽' : 'Permissions dashboard navigation'} className="mx-4 mb-1 flex shrink-0 flex-wrap gap-1 rounded-xl bg-stone-100 p-1 sm:mx-6">
+        {(dashboardAvailable || ownerAvailable) && <nav ref={sectionNav} aria-label={zh ? '權限儀表板導覽' : 'Permissions dashboard navigation'} className="tm-segmented mx-4 mb-2 shrink-0 sm:mx-6">
+          <span ref={sectionThumb} className="tm-thumb" aria-hidden="true"/>
           {([
             ['members', zh ? '人員與邀請' : 'People and invites', showingDirectory],
             ...(dashboardAvailable ? [['permissions', zh ? '專案與歌單' : 'Projects and setlists', showingPermissions] as const] : []),
             ...(ownerAvailable ? [['owner', zh ? '擁有者設定' : 'Owner settings', showingOwner] as const] : []),
           ] as const).map(([target, label, active]) => <button type="button" key={target} aria-pressed={active} disabled={busy}
-            className={`ui-press min-h-11 flex-1 rounded-lg px-2 text-xs font-semibold focus-visible:outline-indigo-600 sm:text-sm ${active ? 'bg-white text-stone-900 shadow-sm' : 'text-stone-600 hover:text-stone-900'}`}
             onClick={() => setView(target)}>{label}</button>)}
         </nav>}
 
@@ -168,81 +181,88 @@ export default function TeamManagementDialog(props: TeamManagementDialogProps) {
           {error ? <button type="button" onClick={onRetry} disabled={loading || busy} className="min-h-11 font-medium underline">{zh ? '重新載入' : 'Try again'}</button> : null}
         </div> : null}
 
+        <div key={section} className="tm-panel flex min-h-0 flex-1 flex-col" data-direction={sectionDirection}>
         {showingPermissions && props.dashboard && <TeamPermissionDashboard language={language} data={props.dashboard} selection={selectedResource} onSelect={setSelectedResource}/>}
         {showingOwner && <section aria-label={zh ? '擁有者設定' : 'Owner settings'} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-5 sm:px-6">{props.ownerSettings}</section>}
         {showingDirectory && <><section aria-label={zh ? '團隊名單' : 'Team directory'} className={`${view === 'invite' ? 'hidden' : 'flex'} min-h-0 flex-auto flex-col`}>
           <div className="flex shrink-0 items-center justify-between gap-2 px-4 sm:px-6">
-            <nav aria-label={zh ? '名單分類' : 'Directory views'} className="flex gap-5">
+            <nav ref={directoryTabs} aria-label={zh ? '名單分類' : 'Directory views'} className="tm-tabs">
+              <span ref={tabBar} className="tm-tab-bar" aria-hidden="true"/>
               {(['members', 'invites'] as const).map((tab) => <button key={tab} type="button" aria-pressed={view === tab}
                 onClick={() => { setView(tab); if (tab === 'invites' && roleFilter !== 'viewer' && roleFilter !== 'editor') setRoleFilter('all'); }}
-                className={`flex min-h-12 items-center gap-1.5 border-b-2 text-[13px] transition-colors ${view === tab ? 'border-indigo-700 font-semibold text-indigo-800' : 'border-transparent text-stone-500 hover:text-stone-800'}`}>
-                {tab === 'members' ? (zh ? '成員' : 'Members') : (zh ? '待接受' : 'Pending')}<span className="text-[11px] font-normal tabular-nums text-stone-400">{tab === 'members' ? members.length : invites.length}</span>
+                className="ui-press">
+                {tab === 'members' ? (zh ? '成員' : 'Members') : (zh ? '待接受' : 'Pending')}<span>{tab === 'members' ? members.length : invites.length}</span>
               </button>)}
             </nav>
-            <button type="button" onClick={() => setView('invite')} disabled={busy || loading || !canManage} className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg px-3 text-sm font-medium text-indigo-800 hover:bg-indigo-50 disabled:opacity-40"><UserPlus size={15} />{zh ? '邀請' : 'Invite'}</button>
+            <button type="button" onClick={() => setView('invite')} disabled={busy || loading || !canManage} className="ui-press inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-full bg-indigo-600 px-3.5 text-[13px] font-semibold text-white shadow-sm transition-colors hover:bg-indigo-700 disabled:opacity-40"><UserPlus size={15} />{zh ? '邀請' : 'Invite'}</button>
           </div>
 
-          <div className="flex min-h-12 shrink-0 items-center gap-2 border-y border-stone-100 bg-stone-50/60 px-4 sm:px-6">
-            <div className="flex min-w-0 flex-1 items-center gap-2">
-              <Search size={15} className="shrink-0 text-stone-400" />
-              <input aria-label={zh ? '搜尋成員或邀請' : 'Search members or invitations'} value={query} onChange={(event) => setQuery(event.target.value)} placeholder={zh ? '搜尋姓名、信箱' : 'Search name or email'} className="h-11 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-stone-400" />
-              {query ? <button type="button" aria-label={zh ? '清除搜尋' : 'Clear search'} onClick={() => setQuery('')} className="flex h-11 w-7 shrink-0 items-center justify-center text-stone-400 hover:text-stone-700"><X size={13} /></button> : null}
-            </div>
-            <div className="relative ml-1 w-32 max-w-[45%] shrink-0 border-l border-stone-200 pl-2">
-              <select aria-label={zh ? '權限篩選' : 'Filter by role'} value={roleFilter} onChange={(event) => setRoleFilter(event.target.value as DirectoryRole | 'all')} className="h-11 w-full appearance-none truncate bg-transparent pl-1 pr-5 text-xs text-stone-600 outline-none focus-visible:rounded focus-visible:ring-1 focus-visible:ring-stone-400">
+          <div className="shrink-0 px-4 pb-1 pt-2 sm:px-6"><div className="tm-search">
+              <Search size={16} className="shrink-0 text-stone-400" />
+              <input aria-label={zh ? '搜尋成員或邀請' : 'Search members or invitations'} value={query} onChange={(event) => setQuery(event.target.value)} placeholder={zh ? '搜尋姓名、信箱' : 'Search name or email'} />
+              {query ? <button type="button" aria-label={zh ? '清除搜尋' : 'Clear search'} onClick={() => setQuery('')} className="flex size-8 shrink-0 items-center justify-center rounded-full text-stone-400 hover:bg-stone-200/60 hover:text-stone-700"><X size={14} /></button> : null}
+            <div className="tm-filter">
+              <select aria-label={zh ? '權限篩選' : 'Filter by role'} value={roleFilter} onChange={(event) => setRoleFilter(event.target.value as DirectoryRole | 'all')}>
                 <option value="all">{zh ? '全部權限' : 'All roles'} ({directoryEntries.length})</option>
                 {directoryRoles.map((role) => <option key={role} value={role}>{directoryLabel(role)} ({view === 'invites' ? invites.filter(entry => entry.role === role).length : members.filter(entry => memberDirectoryRoles(entry).includes(role)).length})</option>)}
               </select>
-              <ChevronDown size={12} className="pointer-events-none absolute right-0 top-1/2 -translate-y-1/2 text-stone-400" />
+              <ChevronDown size={12} />
             </div>
-          </div>
+          </div></div>
 
           <div className="min-h-0 flex-auto overflow-y-auto overscroll-contain px-4 sm:px-6">
             {loading && !snapshot ? <div role="status" className="flex items-center justify-center gap-2 py-10 text-sm text-stone-500"><LoaderCircle size={16} className="animate-spin" />{zh ? '載入成員…' : 'Loading members…'}</div> : null}
             {snapshot && ((view === 'invites' && invites.length > 0 && visibleInvites.length === 0) || (view === 'members' && visibleMembers.length === 0)) ? <div className="py-8 text-center text-xs text-stone-500"><p>{zh ? '沒有符合的成員或邀請' : 'No matching members or invitations'}</p>{hasDirectoryFilter ? <button type="button" onClick={() => { setQuery(''); setRoleFilter('all'); }} className="mt-1 min-h-11 px-3 text-stone-800 underline underline-offset-4">{zh ? '清除篩選' : 'Clear filters'}</button> : null}</div> : null}
-            {snapshot && view === 'members' ? <ul className="divide-y divide-stone-100">
-              {visibleMembers.map((member) => {
+            {snapshot && view === 'members' ? <ul className="tm-list">
+              {visibleMembers.map((member, index) => {
                 const editable = canManageTeamMember(currentUserRole, member.role);
                 const updating = updatingUserId === member.userId || pendingActionId === member.userId;
                 const scopedRoles = memberDirectoryRoles(member).filter(role => role === 'project_manager' || role === 'setlist_manager');
                 const name = member.name || member.email;
-                return <li key={member.userId} className="py-2">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-full bg-stone-100 text-[13px] font-medium text-stone-500">{name.slice(0, 1).toLocaleUpperCase()}</span>
-                    <div className="min-w-0 flex-1 py-1">
-                      <p className="truncate text-[13px] font-medium text-stone-800" title={name}>{name}</p>
+                return <li key={member.userId} className="tm-row" style={{ '--i': index } as CSSProperties}>
+                  <div className="flex min-w-0 items-center gap-3">
+                    {member.picture ? <img src={member.picture} alt="" className="tm-avatar object-cover" loading="lazy"/> : <span aria-hidden="true" className="tm-avatar">{name.slice(0, 1).toLocaleUpperCase()}</span>}
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-semibold text-stone-800" title={name}>{name}</p>
                       {member.name ? <p className="mt-0.5 truncate text-xs text-stone-500" title={member.email}>{member.email}</p> : null}
                     </div>
                     <div className="flex shrink-0 items-center">
-                      {editable ? <div className="relative w-28 sm:w-36">
+                      {editable ? <div className="tm-role">
                         <select value={member.role} aria-label={zh ? `調整 ${name} 的權限` : `Change role for ${name}`} disabled={busy || loading}
                           onChange={(event) => {
                             const nextRole = event.target.value as Exclude<LibraryRole, 'owner'>;
                             if (nextRole !== member.role && canManageTeamMember(currentUserRole, member.role) && assignableRoles.includes(nextRole)) {
+                              // A setlist manager is only useful once you pick their setlists.
+                              if (nextRole === 'setlist_manager' && dashboardAvailable) setAssigningUserId(member.userId);
                               void runAction(member.userId, () => onUpdateRole(member.userId, nextRole));
                             }
                           }}
-                          className="h-11 w-full appearance-none rounded-lg border border-transparent bg-stone-50 pl-2 pr-6 text-sm text-stone-700 outline-none hover:border-stone-300 focus-visible:border-stone-400 disabled:cursor-wait disabled:opacity-45">
+                          >
                           {assignableRoles.map((role) => <option key={role} value={role}>{getTeamRoleLabel(role, language)}</option>)}
                         </select>
-                        <ChevronDown size={12} className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-stone-400" />
-                      </div> : <span className="inline-flex h-11 w-28 items-center pl-2 text-sm text-stone-500 sm:w-36" title={member.role === 'owner' ? (zh ? '擁有者權限受到保護。' : 'The owner is protected.') : (zh ? '只有團隊擁有者可以調整總管理員。' : 'Only the owner can change administrators.')}>{getTeamRoleLabel(member.role, language)}</span>}
-                      {editable ? <button type="button" disabled={busy || loading} aria-label={zh ? `移除 ${name}` : `Remove ${name}`} title={zh ? '移除成員' : 'Remove member'} onClick={() => void runAction(member.userId, () => onRemoveMember(member.userId))} className="flex size-11 items-center justify-center rounded-md text-stone-300 hover:bg-rose-50 hover:text-rose-600 focus-visible:outline-2 focus-visible:outline-stone-400 disabled:cursor-wait disabled:opacity-40">{updating ? <LoaderCircle size={15} className="animate-spin text-stone-500" /> : <UserMinus size={15} />}</button> : <span className="size-11" aria-hidden="true" />}
+                        <ChevronDown size={13} />
+                      </div> : <span className="tm-role" title={member.role === 'owner' ? (zh ? '擁有者權限受到保護。' : 'The owner is protected.') : (zh ? '只有團隊擁有者可以調整總管理員。' : 'Only the owner can change administrators.')}><span>{getTeamRoleLabel(member.role, language)}</span></span>}
+                      {editable ? <button type="button" disabled={busy || loading} aria-label={zh ? `移除 ${name}` : `Remove ${name}`} title={zh ? '移除成員' : 'Remove member'} onClick={() => void runAction(member.userId, () => onRemoveMember(member.userId))} className="ui-press tm-icon-action">{updating ? <LoaderCircle size={15} className="animate-spin text-stone-500" /> : <UserMinus size={15} />}</button> : <span className="w-10" aria-hidden="true" />}
                     </div>
                   </div>
-                  <div className="pb-1 pl-10 pr-1">
-                    {scopedRoles.length > 0 && <p className="text-xs font-medium text-stone-700">{scopedRoles.map(directoryLabel).join(' · ')}</p>}
-                    <TeamScopeDetails language={language} role={member.role} scope={member.scope}
-                      onOpenResource={dashboardAvailable ? (kind, id) => { setSelectedResource({kind,id}); setView('permissions'); } : undefined}/></div>
+                  <div className="pl-12 pr-1 pt-0.5">
+                    {scopedRoles.length > 0 && <p className="mb-0.5 text-xs font-semibold text-indigo-700">{scopedRoles.map(directoryLabel).join(' · ')}</p>}
+                    {dashboardAvailable && props.dashboard && editable && member.scope && member.role !== 'admin'
+                      ? <ScopeAssignments key={member.userId + (assigningUserId === member.userId ? ':open' : '')} language={language} member={member} data={props.dashboard} disabled={busy || loading}
+                          defaultOpen={assigningUserId === member.userId}
+                          onOpenResource={(kind, id) => { setSelectedResource({kind,id}); setView('permissions'); }}/>
+                      : <TeamScopeDetails language={language} role={member.role} scope={member.scope}
+                          onOpenResource={dashboardAvailable ? (kind, id) => { setSelectedResource({kind,id}); setView('permissions'); } : undefined}/>}</div>
                 </li>;
               })}
             </ul> : null}
-            {snapshot && view === 'invites' ? invites.length === 0 ? <p className="py-10 text-center text-xs text-stone-500">{zh ? '沒有待接受的邀請' : 'No pending invitations'}</p> : <ul className="divide-y divide-stone-100">
-              {visibleInvites.map((invite) => <li key={invite.id} className="flex min-w-0 flex-wrap items-center gap-x-3 py-3">
-                <div className="min-w-0 flex-1"><p className="truncate text-[13px] font-medium text-stone-700" title={invite.email}>{invite.email}</p><p className="mt-1 text-[11px] text-stone-400">{getTeamRoleLabel(invite.role, language)}</p></div>
+            {snapshot && view === 'invites' ? invites.length === 0 ? <p className="py-10 text-center text-xs text-stone-500">{zh ? '沒有待接受的邀請' : 'No pending invitations'}</p> : <ul className="tm-list">
+              {visibleInvites.map((invite, index) => <li key={invite.id} className="tm-row flex min-w-0 flex-wrap items-center gap-x-3" style={{ '--i': index } as CSSProperties}>
+                <span aria-hidden="true" className="tm-avatar" data-tone="invite"><Mail size={16}/></span>
+                <div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold text-stone-800" title={invite.email}>{invite.email}</p><p className="mt-0.5 text-xs text-stone-500">{getTeamRoleLabel(invite.role, language)} · {zh ? '等待接受' : 'Waiting to accept'}</p></div>
                 <div className="flex shrink-0 items-center gap-1">
-                  <button type="button" onClick={() => void copyLink(invite.id, () => onCopyInvite(invite))} className="inline-flex min-h-11 items-center gap-1.5 rounded-md px-2 text-xs text-stone-700 hover:bg-stone-50">{copiedId === invite.id ? <Check size={14} /> : <Copy size={14} />}{copiedId === invite.id ? (zh ? '已複製' : 'Copied') : (zh ? '複製連結' : 'Copy link')}</button>
-                  <button type="button" onClick={() => void runAction(invite.id, () => onRevokeInvite(invite.id))} disabled={busy || loading || !canManage} className="inline-flex min-h-11 items-center rounded-md px-2 text-xs text-stone-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40">{pendingActionId === invite.id ? <LoaderCircle size={14} className="animate-spin" /> : (zh ? '取消邀請' : 'Cancel invite')}</button>
+                  <button type="button" onClick={() => void copyLink(invite.id, () => onCopyInvite(invite))} className="ui-press inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 text-xs font-medium text-indigo-700 hover:bg-indigo-50">{copiedId === invite.id ? <Check size={14} /> : <Copy size={14} />}{copiedId === invite.id ? (zh ? '已複製' : 'Copied') : (zh ? '複製連結' : 'Copy link')}</button>
+                  <button type="button" onClick={() => void runAction(invite.id, () => onRevokeInvite(invite.id))} disabled={busy || loading || !canManage} className="ui-press inline-flex min-h-11 items-center rounded-full px-3 text-xs text-stone-500 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40">{pendingActionId === invite.id ? <LoaderCircle size={14} className="animate-spin" /> : (zh ? '取消邀請' : 'Cancel invite')}</button>
                 </div>
               </li>)}
             </ul> : null}
@@ -262,6 +282,7 @@ export default function TeamManagementDialog(props: TeamManagementDialogProps) {
           {inviteShareUrl ? <div role="status" className="mb-4 border-l-2 border-stone-300 pl-3 text-xs text-stone-600"><p className="flex items-center gap-1.5 font-medium"><Check size={14} />{zh ? '邀請連結已準備好' : 'Your invitation link is ready'}</p><button type="button" onClick={() => void copyLink(inviteShareUrl, () => onCopyUrl(inviteShareUrl))} className="inline-flex min-h-11 items-center gap-1.5 text-stone-800 underline underline-offset-4"><Copy size={13} />{copiedId === inviteShareUrl ? (zh ? '已複製' : 'Copied') : (zh ? '複製邀請連結' : 'Copy invite link')}</button></div> : null}
           <TeamRoleGuide language={language} />
         </aside></>}
+        </div>
       </div>
     </dialog>, document.body,
   );

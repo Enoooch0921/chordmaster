@@ -574,8 +574,8 @@ it('reloads the remaining team roster after revoking direct setlist sharing, inc
   if (sidebar?.getAttribute('aria-expanded') === 'false') fireEvent.click(sidebar);
   fireEvent.click(members);
   const adminRow = (await screen.findByText('總管理測試')).closest('li')!;
-  await waitFor(() => expect(within(adminRow).getByText('可管理這份歌單')).toBeVisible());
-  expect(within(adminRow).getByText('總管理員').parentElement).toHaveTextContent('可管理這份歌單');
+  await waitFor(() => expect(within(adminRow).getByText('全團隊')).toBeVisible());
+  expect(within(adminRow).getByText('總管理員').parentElement).toHaveTextContent('全團隊');
   expect(within(adminRow).queryByText('歌單唯讀')).toBeNull();
   expect(within(adminRow).queryByRole('combobox')).toBeNull();
   fireEvent.click(await screen.findByRole('button', {name:'更多歌單操作'}));
@@ -586,7 +586,7 @@ it('reloads the remaining team roster after revoking direct setlist sharing, inc
   expect(state.revoke).toHaveBeenCalledWith('first');
   expect(screen.queryByRole('button', {name:'更多歌單操作'})).toBeNull();
   fireEvent.click(screen.getByRole('button', {name:'重新整理成員'}));
-  await screen.findByText('可管理這份歌單');
+  await screen.findByText('全團隊');
   expect(screen.getByText('總管理測試')).toBeInTheDocument();
   expect(screen.queryByText('直接成員')).toBeNull();
   expect(screen.queryByRole('button', {name:'更多歌單操作'})).toBeNull();
@@ -762,7 +762,7 @@ it.each(['standalone team administrator','parent project manager'] as const)('ap
   }
   fireEvent.click(screen.getByRole('button',{name:'晚堂同工的歌單管理職務'}));
   fireEvent.click(await screen.findByRole('menuitem',{name:'解除歌單管理員'}));
-  const confirmation=await screen.findByRole('alertdialog');
+  const confirmation=await screen.findByRole('group',{name:'解除晚堂同工的歌單管理員？'});
   fireEvent.click(within(confirmation).getByRole('button',{name:'解除歌單管理員'}));
   await waitFor(()=>expect(screen.queryByText('晚堂同工',{selector:'strong'})).toBeNull());
   expect(screen.getByText('早堂同工',{selector:'strong'})).toBeInTheDocument();

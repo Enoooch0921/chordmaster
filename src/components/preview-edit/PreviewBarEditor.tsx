@@ -2012,7 +2012,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
             </div>
           </div>
           <button type="button" className={toolbarButtonClass} disabled={session.past.length === 0} onClick={onUndo} aria-label="Undo" aria-keyshortcuts={WORKSPACE_SHORTCUTS.undo} data-shortcut-label={language === 'zh' ? '撤銷' : 'Undo'}><Undo2 size={15} /></button>
-          <button type="button" className={`${toolbarButtonClass} !text-rose-700`} onClick={onCancel} aria-label="Cancel"><X size={16} /></button>
+          <button type="button" className={`${toolbarButtonClass} !text-rose-700`} onClick={onCancel} aria-label={language === 'zh' ? '取消編輯' : 'Cancel editing'}><X size={16} /></button>
           <button type="button" className={`${toolbarButtonClass} !border-indigo-500 !bg-indigo-700 !text-white`} onClick={onDone} aria-label={language === 'zh' ? '完成' : 'Done'} aria-keyshortcuts={!bar ? 'Escape' : undefined}><Check size={16} /><span className="ml-1">{language === 'zh' ? '完成' : 'Done'}</span></button>
         </div>
       </KeyboardSurface>
@@ -2037,7 +2037,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
     target={{ ...sourceSession.target, slotIndex: auditionBeat, orderedIndex, offset: auditionOffset }} />;
 
   if (hasUnmeteredChords(bar) || (bar.chordTimingUnspecified && notationMode === 'chords' && session.target.field === 'chords')) return <KeyboardSurface docked={isDocked} ref={panelRef} data-preview-bar-editor data-keyboard-refined data-preview-edit-ui data-device-layout={deviceLayout} role="dialog" aria-label={language==='zh'?'未定拍位和弦編輯':'Unmetered chord editor'} className="z-[5000] flex flex-col gap-3 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-3 shadow-xl" style={panelStyle}>
-    <header className="flex shrink-0 items-center gap-2">{dragGrip}{scaleControls}<span className="min-w-0 flex-1 truncate text-sm font-bold">{section.title}</span>{deviceLayout !== 'phone' && audition}<button type="button" className={toolbarButtonClass} onClick={onUndo} disabled={!session.past.length} aria-label="Undo" aria-keyshortcuts={WORKSPACE_SHORTCUTS.undo} data-shortcut-label={language === 'zh' ? '撤銷' : 'Undo'}><Undo2 size={15}/></button><button type="button" className={toolbarButtonClass} onClick={onRedo} disabled={!session.future.length} aria-label="Redo" aria-keyshortcuts={WORKSPACE_SHORTCUTS.redo} data-shortcut-label={language === 'zh' ? '重做' : 'Redo'}><Redo2 size={15}/></button><button type="button" className={toolbarButtonClass} onClick={onCancel} aria-label="Cancel"><X size={15}/></button><button type="button" className={toolbarButtonClass} onClick={onDone} aria-label={language==='zh'?'完成':'Done'} aria-keyshortcuts="Escape"><Check size={15}/></button></header>
+    <header className="flex shrink-0 items-center gap-2">{dragGrip}{scaleControls}<span className="min-w-0 flex-1 truncate text-sm font-bold">{section.title}</span>{deviceLayout !== 'phone' && audition}<button type="button" className={toolbarButtonClass} onClick={onUndo} disabled={!session.past.length} aria-label="Undo" aria-keyshortcuts={WORKSPACE_SHORTCUTS.undo} data-shortcut-label={language === 'zh' ? '撤銷' : 'Undo'}><Undo2 size={15}/></button><button type="button" className={toolbarButtonClass} onClick={onRedo} disabled={!session.future.length} aria-label="Redo" aria-keyshortcuts={WORKSPACE_SHORTCUTS.redo} data-shortcut-label={language === 'zh' ? '重做' : 'Redo'}><Redo2 size={15}/></button><button type="button" className={toolbarButtonClass} onClick={onCancel} aria-label={language === 'zh' ? '取消編輯' : 'Cancel editing'}><X size={15}/></button><button type="button" className={toolbarButtonClass} onClick={onDone} aria-label={language==='zh'?'完成':'Done'} aria-keyshortcuts="Escape"><Check size={15}/></button></header>
     {deviceLayout === 'phone' && audition && <div className="phone-audition-row">
       <span className="phone-audition-position">{language === 'zh' ? '未定拍位' : 'Unmetered'}</span>{audition}
     </div>}
@@ -2511,7 +2511,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
                       ? (language === 'zh' ? 'K 八分休止' : 'K Eighth rest')
                       : offbeatSymbolError ?? (language === 'zh' ? 'G 全休止 · H 二分 · J 四分 · ↑／↓ 調時值' : 'G Whole · H Half · J Quarter · ↑/↓ Adjust duration')}
                   </p>
-                  {(halfRestPlacementError || multiRestPlacementError || multiRestActionError) && <p role="status" className="shrink-0 truncate text-[9px] font-bold text-amber-700">{multiRestActionError || halfRestPlacementError || multiRestPlacementError}</p>}
+                  {(halfRestPlacementError || multiRestPlacementError || multiRestActionError) && <p role="status" className="shrink-0 truncate text-[11px] font-bold text-amber-700">{multiRestActionError || halfRestPlacementError || multiRestPlacementError}</p>}
                 </div>
               )}
 
@@ -2653,7 +2653,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
           </div>
 
           {(multiRestPlacementError || multiRestActionError) && (
-            <p role="status" className="shrink-0 truncate text-[9px] font-bold text-amber-700">{multiRestActionError || multiRestPlacementError}</p>
+            <p role="status" className="shrink-0 truncate text-[11px] font-bold text-amber-700">{multiRestActionError || multiRestPlacementError}</p>
           )}
         </div>
       )}
@@ -3192,7 +3192,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
         )}
         <button type="button" className={toolbarButtonClass} disabled={session.past.length === 0} onClick={onUndo} aria-label="Undo" aria-keyshortcuts={WORKSPACE_SHORTCUTS.undo} data-shortcut-label={language === 'zh' ? '撤銷' : 'Undo'}><Undo2 size={14} /></button>
         <button type="button" className={toolbarButtonClass} disabled={session.future.length === 0} onClick={onRedo} aria-label="Redo" aria-keyshortcuts={WORKSPACE_SHORTCUTS.redo} data-shortcut-label={language === 'zh' ? '重做' : 'Redo'}><Redo2 size={14} /></button>
-        <button type="button" className={`${toolbarButtonClass} !text-rose-700`} onClick={onCancel} aria-label="Cancel"><X size={15} /></button>
+        <button type="button" className={`${toolbarButtonClass} !text-rose-700`} onClick={onCancel} aria-label={language === 'zh' ? '取消編輯' : 'Cancel editing'}><X size={15} /></button>
         <button type="button" className={`${toolbarButtonClass} !border-indigo-500 !bg-indigo-700 !text-white hover:!bg-indigo-800`} onClick={onDone} aria-label={language === 'zh' ? '完成' : 'Done'} aria-keyshortcuts={doneShortcut} data-keyboard-done>{deviceLayout !== 'phone' && <Check size={15} />}<span className={deviceLayout === 'phone' ? undefined : 'ml-1'}>{language === 'zh' ? '完成' : 'Done'}</span></button>
       </header>
 

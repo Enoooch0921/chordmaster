@@ -277,7 +277,7 @@ const PreviewSectionTitleEditor: React.FC<PreviewSectionTitleEditorProps> = ({
             transformOrigin: openSuggestionsAbove ? '0% 100%' : '0% 0%'
           }}
         >
-          <div className="px-2 pb-1 pt-0.5 text-[9px] font-black uppercase tracking-[0.12em] text-slate-400">
+          <div className="px-2 pb-1 pt-0.5 text-[10px] font-black uppercase tracking-[0.12em] text-slate-400">
             {language === 'zh' ? '段落名稱' : 'Section titles'}
           </div>
           {suggestions.map((title, index) => (

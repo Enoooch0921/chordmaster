@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
-import { ChevronRight } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import type { AppLanguage, ScopedManagerCandidate } from '../types';
 
 type Scope = 'project' | 'setlist';
@@ -76,7 +76,7 @@ export default function ScopedManagerAppointment({ language, kind, resourceId, l
   return <div className="pm-appointment">
     <button ref={trigger} type="button" className="pm-appointment-trigger ui-press" aria-expanded={open} aria-controls={panelId}
       disabled={phase === 'saving'} onClick={open ? close : load}>
-      <ChevronRight size={15} aria-hidden="true"/>{zh ? '任命' + roleName : 'Appoint a ' + roleName}
+      <Plus size={15} aria-hidden="true"/>{zh ? '任命' + roleName : 'Appoint a ' + roleName}
     </button>
     <div id={panelId} hidden={!open}>
       {phase === 'loading' && <p role="status">{zh ? '正在載入可任命的成員…' : 'Loading eligible members…'}</p>}
@@ -93,10 +93,13 @@ export default function ScopedManagerAppointment({ language, kind, resourceId, l
           ? (zh ? '這位成員將能管理專案內的所有歌單，並任命歌單管理員。' : 'This member will be able to manage all setlists in the project and appoint setlist managers.')
           : (zh ? '這位成員將能管理這份歌單。' : 'This member will be able to manage this setlist.')}</p>
         {saveError && <p role="alert">{zh ? '任命失敗。請重新載入成員後再試。' : 'Appointment failed. Reload the members and try again.'}</p>}
-        <button type="submit" className="pm-text-button ui-press" disabled={!selected || phase === 'saving'}>
-          {phase === 'saving' ? (zh ? '任命中…' : 'Appointing…') : (zh ? '確認任命' : 'Confirm appointment')}
-        </button>
-        {saveError && <button type="button" className="pm-text-button ui-press" onClick={load}>{zh ? '重新載入' : 'Reload'}</button>}
+        <div className="pm-appointment-actions">
+          {saveError && <button type="button" className="pm-text-button ui-press" onClick={load}>{zh ? '重新載入' : 'Reload'}</button>}
+          <button type="button" className="pm-text-button ui-press" onClick={close}>{zh ? '取消' : 'Cancel'}</button>
+          <button type="submit" className="pm-appointment-submit ui-press" disabled={!selected || phase === 'saving'}>
+            {phase === 'saving' ? (zh ? '任命中…' : 'Appointing…') : (zh ? '確認任命' : 'Confirm appointment')}
+          </button>
+        </div>
       </form> : <p>{zh ? '目前沒有可任命的成員。' : 'No members are eligible for appointment.'}</p>)}
     </div>
     <div role="status" aria-live="polite">{announcement}</div>

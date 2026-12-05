@@ -32,13 +32,6 @@
 .pm-row-copy{display:flex;flex:1;min-width:0;flex-direction:column;gap:5px}
 .pm-row-copy strong{font-size:14px;line-height:1.65;font-weight:600;overflow-wrap:anywhere}
 .pm-row-copy small{font-size:12px;line-height:1.5;color:var(--color-text-muted)}
-.pm-member{display:flex;align-items:flex-start;gap:6px;padding:12px 0}
-.pm-avatar{display:flex;align-items:center;justify-content:center;flex-shrink:0;width:24px;height:24px;margin-top:10px;object-fit:cover;border-radius:50%;background:var(--color-indigo-50);color:var(--color-indigo-800);font-size:13px;font-weight:600}
-.pm-member-info{display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-width:0;flex:1}
-.pm-member-top{display:flex;align-items:center;gap:6px;width:100%;min-width:0}
-.pm-member-info strong{flex:1;min-width:0;font-size:14px;line-height:1.65;font-weight:600;overflow-wrap:anywhere;max-width:100%}
-.pm-member-email{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--color-text-muted);font-size:12px;line-height:1.6}
-.pm-permission-note{margin:10px 0 0;font-size:12px;line-height:1.8;color:var(--color-text-muted)}
 .pm-message,.pm-loading{padding:12px 0;margin:0;font-size:13px;line-height:1.8;color:var(--color-text-muted)}
 .pm-loading{min-height:96px}
 .pm-error{color:var(--color-danger)}
@@ -188,12 +181,6 @@
 @media(prefers-reduced-motion:reduce){.setlist-song-reading{transition:none}}
 
 /* Touch areas remain 44px; the controls themselves read as compact text. */
-.pm-role-control{position:relative;display:inline-flex;align-items:center;max-width:100%;height:44px}
-.pm-role-control select:focus-visible{outline:2px solid var(--color-indigo-600);outline-offset:2px}
-.pm-role-control select:disabled{opacity:.5;cursor:default}
-.pm-role-control>svg{position:absolute;right:2px;pointer-events:none;color:var(--color-text-muted)}
-.pm-role-control select{appearance:none;-webkit-appearance:none;width:auto;max-width:100%;min-width:0;height:44px;margin:0;padding:0 18px 0 2px;cursor:pointer;border:0;background:transparent;border-radius:6px;color:var(--color-text-muted);font-size:13px;font-weight:500}
-@media(max-width:600px){.pm-role-control select{font-size:16px}}
 
 .dark .setlist-song-row.is-current .setlist-song-reading{background:var(--color-indigo-800)}
 .dark .setlist-song-row.is-current .setlist-song-fields{background:var(--color-indigo-950)}
@@ -217,12 +204,6 @@
   .setlist-add-actions{padding:8px 12px max(8px,env(safe-area-inset-bottom))}
 }
 
-.pm-roster-note{margin:0 0 10px;color:var(--color-text-muted);font-size:12px;line-height:1.65;text-wrap:pretty}
-.pm-member-grant,.pm-member-source{display:flex;align-items:baseline;justify-content:space-between;gap:8px;width:100%;font-size:12px;line-height:1.65;color:var(--color-text-muted)}
-.pm-member-grant{flex-wrap:wrap;row-gap:0}
-.pm-member-grant>span:first-child,.pm-member-source>span:first-child{min-width:0;overflow-wrap:anywhere}
-.pm-member-source>span:last-child{flex-shrink:0}
-.pm-member-source.pm-team-authority{flex-wrap:wrap;row-gap:0;font-weight:600;color:var(--color-text)}
 .pm-additional-sharing{width:100%;font-size:12px;color:var(--color-text-muted)}
 .pm-additional-sharing summary{display:inline-flex;align-items:center;gap:4px;min-height:44px;max-width:100%;border-radius:6px;cursor:pointer}
 .pm-additional-sharing summary::-webkit-details-marker{display:none}
@@ -231,14 +212,108 @@
 .pm-additional-sharing[open] summary svg{transform:rotate(90deg)}
 .pm-additional-sharing p{margin:0 0 6px;line-height:1.65;text-wrap:pretty}
 @media(prefers-reduced-motion:reduce){.pm-additional-sharing summary svg{transition:none}}
-.pm-appointment{margin:0 0 8px;font-size:13px;color:var(--color-text)}
-.pm-appointment-trigger{display:inline-flex;align-items:center;gap:4px;min-height:44px;color:var(--color-indigo-700);font-weight:600;border-radius:6px}
+
+/* ── Members & permissions ─────────────────────────────────────────────
+   Grouped cards; every row is avatar · identity · role badge, with any
+   extra grants as quiet detail lines underneath. */
+.project-manager:has([data-members-detail]) .pm-scroll{background:var(--color-surface-muted)}
+.pm-roster-note{margin:0 0 16px;color:var(--color-text-muted);font-size:12px;line-height:1.65;text-wrap:pretty}
+.pm-member-group+.pm-member-group{margin-top:24px}
+.pm-member-group-heading{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;column-gap:8px;min-height:36px;padding:0 2px}
+.pm-member-group-heading h4{display:flex;align-items:center;gap:6px;margin:0;font-size:13px;font-weight:650;color:var(--color-text)}
+.pm-member-group-heading h4>span{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:color-mix(in srgb,var(--color-text-muted) 14%,transparent);color:var(--color-text-muted);font-size:11px;font-weight:600;font-variant-numeric:tabular-nums}
+.pm-permission-note{margin:2px 2px 10px;font-size:12px;line-height:1.65;color:var(--color-text-muted);text-wrap:pretty}
+.pm-member-group .pm-members{border:1px solid var(--color-border);border-radius:16px;background:var(--color-surface);overflow:clip;box-shadow:0 1px 2px #0f172a0a}
+.pm-member-group .pm-members>li{position:relative}
+.pm-member-group .pm-members>li+li{border-top:0}
+.pm-member-group .pm-members>li+li::before{content:'';position:absolute;top:0;left:66px;right:0;border-top:1px solid var(--color-border)}
+
+.pm-member{display:grid;grid-template-columns:40px minmax(0,1fr) auto;grid-template-areas:"avatar id primary" "avatar details details";align-items:center;column-gap:12px;padding:12px 14px}
+.pm-avatar{grid-area:avatar;align-self:start;display:flex;align-items:center;justify-content:center;width:40px;height:40px;object-fit:cover;border-radius:50%;background:linear-gradient(135deg,var(--color-indigo-50),var(--color-indigo-100));color:var(--color-indigo-700);font-size:15px;font-weight:650}
+.dark .pm-avatar{background:color-mix(in srgb,var(--color-indigo-500) 24%,transparent);color:var(--color-indigo-200)}
+.pm-member-identity{grid-area:id;display:flex;flex-direction:column;min-width:0}
+.pm-member-identity strong{font-size:14px;line-height:1.45;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pm-member-email{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--color-text-muted);font-size:12px;line-height:1.5}
+@media(max-width:600px){.pm-member-identity strong{font-size:15px}.pm-member-email{font-size:12.5px}}
+
+/* Primary line: role badge on top, where it comes from in small print below. */
+.pm-member-primary{grid-area:primary;display:flex;align-items:center;gap:2px;justify-self:end}
+.pm-member-primary>:is(.pm-member-grant,.pm-member-source){display:flex;flex-direction:column;align-items:flex-end;gap:3px;text-align:right}
+.pm-member-primary>:is(.pm-member-grant,.pm-member-source)>span:first-child{order:2;max-width:148px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;line-height:1.3;color:var(--color-text-muted)}
+.pm-member-actions{display:flex;align-items:center}
+.pm-member-actions .pm-icon-button{width:36px;height:36px}
+
+/* Secondary detail lines. */
+.pm-member-details{grid-area:details;display:flex;flex-direction:column;min-width:0}
+.pm-member-details:empty{display:none}
+.pm-member-details>:is(.pm-member-grant,.pm-member-source),.pm-additional-sharing :is(.pm-member-grant,.pm-member-source){display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:26px;font-size:12px;line-height:1.4;color:var(--color-text-muted)}
+.pm-member-details :is(.pm-member-grant,.pm-member-source)>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pm-member-details .pm-role-chip{height:auto;padding:0;background:none!important;color:var(--color-text-muted)!important;font-weight:500}
+.pm-member-details>:first-child{margin-top:8px}
+.pm-member-error{margin:6px 0 0;font-size:12px;line-height:1.5;color:var(--color-danger)}
+
+/* Role badges. */
+.pm-role-chip{display:inline-flex;align-items:center;gap:4px;flex-shrink:0;height:26px;padding:0 10px;border-radius:999px;background:color-mix(in srgb,var(--color-text-muted) 12%,transparent);color:var(--color-text);font-size:12px;font-weight:600;white-space:nowrap}
+.pm-role-chip[data-tone=manager],.pm-role-chip[data-tone=team]{background:var(--color-indigo-50);color:var(--color-indigo-700)}
+.dark .pm-role-chip[data-tone=manager],.dark .pm-role-chip[data-tone=team]{background:color-mix(in srgb,var(--color-indigo-500) 22%,transparent);color:var(--color-indigo-200)}
+.pm-role-chip[data-tone=library]{background:none;padding:0;color:var(--color-text-muted)}
+.pm-role-menu{display:inline-flex}
+/* A tappable badge: outlined, with a chevron, and a 44px-tall hit area. */
+.pm-role-trigger{position:relative;height:30px;padding:0 8px 0 12px;border:1px solid var(--color-border-strong);background:var(--color-surface);cursor:pointer;transition:border-color var(--ui-release-duration) var(--ease-ui-out),background-color var(--ui-release-duration) var(--ease-ui-out)}
+.pm-role-trigger::after{content:'';position:absolute;inset:-7px -4px}
+.pm-role-trigger:has([data-tone=manager]){border-color:transparent;background:var(--color-indigo-50);color:var(--color-indigo-700)}
+.dark .pm-role-trigger:has([data-tone=manager]){background:color-mix(in srgb,var(--color-indigo-500) 22%,transparent);color:var(--color-indigo-200)}
+.pm-role-trigger:hover{border-color:var(--color-indigo-400)}
+.pm-role-trigger[aria-expanded=true]{border-color:var(--color-indigo-500);box-shadow:0 0 0 3px color-mix(in srgb,var(--color-indigo-500) 18%,transparent)}
+.pm-role-trigger>svg{opacity:.7;transition:transform var(--ui-release-duration) var(--ease-ui-out)}
+.pm-role-trigger[aria-expanded=true]>svg{transform:rotate(180deg)}
+.pm-role-trigger:focus-visible{outline:2px solid var(--color-indigo-600);outline-offset:2px}
+.pm-role-trigger:disabled{opacity:.55;cursor:default}
+
+/* Personal shares: the native picker, dressed as the same badge. */
+.pm-role-control{position:relative;display:inline-flex;align-items:center;flex-shrink:0;height:44px}
+.pm-role-control::before{content:'';position:absolute;inset:7px 0;border-radius:999px;border:1px solid var(--color-border-strong);background:var(--color-surface);pointer-events:none;transition:border-color var(--ui-release-duration) var(--ease-ui-out)}
+.pm-role-control:hover::before{border-color:var(--color-indigo-400)}
+.pm-role-control:has(option[value=manager]:checked)::before{border-color:transparent;background:var(--color-indigo-50)}
+.dark .pm-role-control:has(option[value=manager]:checked)::before{background:color-mix(in srgb,var(--color-indigo-500) 22%,transparent)}
+.pm-role-control select{position:relative;appearance:none;-webkit-appearance:none;height:44px;margin:0;padding:0 26px 0 12px;border:0;border-radius:999px;background:transparent;color:var(--color-text);font-size:12px;font-weight:600;cursor:pointer}
+.pm-role-control:has(option[value=manager]:checked) select{color:var(--color-indigo-700)}
+.dark .pm-role-control:has(option[value=manager]:checked) select{color:var(--color-indigo-200)}
+.pm-role-control select:focus-visible{outline:2px solid var(--color-indigo-600);outline-offset:-4px}
+.pm-role-control select:disabled{opacity:.55;cursor:default}
+.pm-role-control>svg{position:absolute;right:10px;pointer-events:none;color:var(--color-text-muted)}
+@media(max-width:600px){.pm-role-control select{font-size:16px}}
+
+/* Appoint someone not on the list yet: a pill in the managers heading that
+   unfolds a small card. */
+.pm-appointment{display:contents}
+.pm-appointment-trigger{display:inline-flex;align-items:center;gap:4px;min-height:32px;padding:0 12px 0 9px;border-radius:999px;color:var(--color-indigo-700);font-size:12px;font-weight:600;position:relative}
+.pm-appointment-trigger::after{content:'';position:absolute;inset:-6px 0}
+.pm-appointment-trigger:hover{background:var(--color-indigo-50)}
 .dark .pm-appointment-trigger{color:var(--color-indigo-300)}
+.dark .pm-appointment-trigger:hover{background:color-mix(in srgb,var(--color-indigo-500) 18%,transparent)}
 .pm-appointment-trigger svg{transition:transform var(--ui-release-duration) var(--ease-ui-out)}
-.pm-appointment-trigger[aria-expanded=true] svg{transform:rotate(90deg)}
+.pm-appointment-trigger[aria-expanded=true] svg{transform:rotate(45deg)}
 .pm-appointment-trigger:focus-visible,.pm-appointment select:focus-visible{outline:2px solid var(--color-indigo-600);outline-offset:2px}
-.pm-appointment p{margin:4px 0;color:var(--color-text-muted);line-height:1.6}
-.pm-appointment label{display:grid;gap:4px}
-.pm-appointment select{width:100%;min-width:0;min-height:44px;padding:0 8px;border-radius:6px;border:1px solid var(--color-border-strong);background:var(--color-surface);color:var(--color-text)}
+.pm-appointment>div{flex-basis:100%}
+.pm-appointment>div[id]:not([hidden]){margin:6px 0 12px;padding:14px;border:1px solid var(--color-border);border-radius:16px;background:var(--color-surface);font-size:13px;animation:pm-unfold 200ms var(--ease-ui-out)}
+.pm-appointment p{margin:8px 0 0;color:var(--color-text-muted);font-size:12px;line-height:1.6}
+.pm-appointment label{display:grid;gap:6px;font-size:12px;font-weight:600;color:var(--color-text-muted)}
+.pm-appointment select{width:100%;min-width:0;min-height:44px;padding:0 10px;border-radius:10px;border:1px solid var(--color-border-strong);background:var(--color-surface);color:var(--color-text);font-size:14px}
+.pm-appointment-actions{display:flex;justify-content:flex-end;align-items:center;gap:8px;margin-top:10px}
+.pm-appointment-submit{min-height:40px;padding:0 16px;border-radius:10px;background:var(--color-indigo-600);color:#fff;font-size:13px;font-weight:600}
+.pm-appointment-submit:disabled{opacity:.45;cursor:default}
+.pm-appointment-submit:not(:disabled):hover{background:var(--color-indigo-700)}
+@keyframes pm-unfold{from{opacity:0;transform:translateY(-4px)}}
 @media(max-width:600px){.pm-appointment select{font-size:16px}}
-@media(prefers-reduced-motion:reduce){.pm-appointment-trigger svg{transition:none}}
+@media(prefers-reduced-motion:reduce){.pm-appointment-trigger svg,.pm-role-trigger>svg{transition:none}.pm-appointment>div[id]{animation:none!important}}
+
+/* Inline confirmation inside a member row (shared by every roster). */
+.pm-confirm{margin-top:10px;padding:12px 14px;border-radius:14px;background:color-mix(in srgb,var(--color-danger, #e11d48) 7%,var(--color-surface));border:1px solid color-mix(in srgb,var(--color-danger, #e11d48) 18%,transparent);font-size:13px;line-height:1.55;animation:pm-unfold 220ms var(--ease-ui-out)}
+.pm-confirm p{margin:0}
+.pm-confirm>div{display:flex;justify-content:flex-end;align-items:center;gap:6px;margin-top:8px}
+.pm-danger-button{min-height:38px;padding:0 14px;border-radius:999px;background:var(--color-danger, #e11d48);color:#fff;font-size:13px;font-weight:600}
+.pm-danger-button:disabled{opacity:.6}
+.pm-members>li{animation:tm-row-in 280ms var(--ease-ui-out) both;animation-delay:calc(min(var(--i, 0), 12) * 22ms)}
+@keyframes tm-row-in{from{opacity:0;transform:translateY(6px)}}
+@media(prefers-reduced-motion:reduce){.pm-confirm,.pm-members>li{animation:none}}

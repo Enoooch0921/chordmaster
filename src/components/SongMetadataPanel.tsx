@@ -538,11 +538,11 @@ const SongMetadataPanel: React.FC<SongMetadataPanelProps> = ({
         <div className="col-span-12 flex min-w-0 items-center gap-1.5 sm:col-span-12 lg:col-span-2">
           <div className="min-w-0 truncate text-[11px] font-bold text-gray-600">{label}</div>
           {hasInvalidUrl ? (
-            <span className="shrink-0 rounded-full bg-rose-50 px-1.5 py-0.5 text-[9px] font-semibold text-rose-600 ring-1 ring-rose-100">
+            <span className="shrink-0 rounded-full bg-rose-50 px-1.5 py-0.5 text-[10px] font-semibold text-rose-600 ring-1 ring-rose-100">
               {language === 'zh' ? '無效' : 'Invalid'}
             </span>
           ) : videoId ? (
-            <span className="shrink-0 rounded-full bg-emerald-50 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-700 ring-1 ring-emerald-100">
+            <span className="shrink-0 rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 ring-1 ring-emerald-100">
               YouTube
             </span>
           ) : null}

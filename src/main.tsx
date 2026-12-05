@@ -19,6 +19,9 @@ import { AppDialogProvider } from './components/ui/AppDialogProvider.tsx';
 import { registerAppFontFaces, waitForAppFontsReady } from './lib/fontFaceAssets.ts';
 import './index.css';
 import './styles/dark-ui.css';
+import { installPressFeedback } from './lib/pressFeedback';
+
+installPressFeedback();
 
 const appBaseUrl = import.meta.env.BASE_URL;
 const routerBasename = appBaseUrl === './' ? '/' : appBaseUrl;

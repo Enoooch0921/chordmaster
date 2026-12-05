@@ -111,6 +111,7 @@ import { aiReviewUrl } from './lib/aiNavigation';
  */
 
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ScrollFadeRow } from './components/ui/ScrollFadeRow';
 import { flushSync } from 'react-dom';
 import { Capacitor } from '@capacitor/core';
 import { Clipboard } from '@capacitor/clipboard';
@@ -231,7 +232,7 @@ import {
   resolveSetlistSongCapo
 } from './utils/setlistUtils';
 import { formatInitialCaps } from './utils/textUtils';
-import { ArrowLeftRight, Edit3, ChevronRight, ChevronLeft, ChevronUp, ChevronDown, Save, Hash, Music2, Mic2, Plus, FileText, FileDown, Trash2, Undo2, Redo2, Search, Copy, ClipboardPaste, LogIn, LogOut, Upload, Download, Info, BookOpen, ExternalLink, ListMusic, GripVertical, MoreHorizontal, SlidersHorizontal, Share2, Cloud, CloudOff, CloudCheck, CloudAlert, LoaderCircle, HardDrive, RefreshCw, Play, Users, UserPlus, Sun, Moon, MonitorSmartphone, Archive, ArchiveRestore, FolderTree, Folder, FolderInput, Guitar, Check, Minus, Keyboard, Pin, PinOff } from 'lucide-react';
+import { ArrowLeftRight, Edit3, ChevronRight, ChevronLeft, ChevronUp, ChevronDown, Save, Hash, Music2, Mic2, Plus, FileText, FileDown, Trash2, Undo2, Redo2, Search, Copy, ClipboardPaste, LogIn, LogOut, Upload, Download, Info, BookOpen, ExternalLink, ListMusic, GripVertical, MoreHorizontal, SlidersHorizontal, Share2, Cloud, CloudOff, CloudCheck, CloudAlert, LoaderCircle, HardDrive, RefreshCw, Play, Users, UserPlus, Sun, Moon, MonitorSmartphone, Archive, ArchiveRestore, FolderTree, Folder, FolderInput, Guitar, Check, Minus, Keyboard, Pin, PinOff, X } from 'lucide-react';
 import { motion, AnimatePresence, useAnimationControls } from 'motion/react';
 import { useSupabaseAuth } from './lib/auth';
 import { createCloudRepository } from './lib/repository';
@@ -1467,6 +1468,8 @@ export default function App() {
     : <AppLoadingScreen />;
 }
 
+const LOCAL_MODE_BANNER_DISMISSED_KEY = 'chordmaster:local-mode-banner-dismissed';
+
 function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth, selectedSource, onOpenLibrary }: {
   initialWorkspace: WorkspaceSnapshot; startupCache: CloudWorkspaceCache | null; auth: ReturnType<typeof useSupabaseAuth>;
   selectedSource?: 'cache' | 'server'; onOpenLibrary: (cache: CloudWorkspaceCache, source: 'cache' | 'server') => void;
@@ -1643,6 +1646,9 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   const [joinedSetlists, setJoinedSetlists] = useState<JoinedSetlist[]>(initialWorkspace.joinedSetlists);
   const [joinedProjects, setJoinedProjects] = useState<JoinedProject[]>(initialWorkspace.joinedProjects ?? []);
   const [selectedSetlistId, setSelectedSetlistId] = useState<string | null>(initialSetlists.selectedSetlistId);
+  const [localModeBannerDismissed, setLocalModeBannerDismissed] = useState(() => {
+    try { return window.localStorage.getItem(LOCAL_MODE_BANNER_DISMISSED_KEY) === '1'; } catch { return false; }
+  });
   const [allowDefaultSetlistSelection, setAllowDefaultSetlistSelection] = useState(true);
   const [selectedSetlistSongId, setSelectedSetlistSongId] = useState<string | null>(initialSetlists.selectedSetlistSongId);
   const startupSelectionRef = useRef({ songId: selectedSongId, setlistId: selectedSetlistId, entryId: selectedSetlistSongId });
@@ -3124,6 +3130,11 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   }, [activeLibraryId, canEditTeamSongs, showArchivedSongs]);
   const activeLibrarySongs = React.useMemo(() => userLibrarySongs.filter((item) => !item.archivedAt), [userLibrarySongs]);
   const archivedSongCount = userLibrarySongs.length - activeLibrarySongs.length;
+  useEffect(() => {
+    // After the last archived song is restored or deleted there is nothing left
+    // to show; drop the mode so the library returns to its normal view.
+    if (showArchivedSongs && archivedSongCount === 0) setShowArchivedSongs(false);
+  }, [showArchivedSongs, archivedSongCount]);
   const visibleLibrarySongs = isShowingArchivedSongs ? userLibrarySongs : activeLibrarySongs;
   const libraryPreferences = useSongLibraryPreferences(authenticatedUser?.id, activeLibraryId);
   const observedPreferenceSongs = useRef<{ scope: string; ids: Set<string> } | null>(null);
@@ -6071,27 +6082,17 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     if (repository === cloudRepositoryRef.current) await refreshMemberRosters(kind, id);
   };
 
+  // Confirmation happens inline in the member row; failures surface there too.
   const revokeScopedManager = async (kind: 'project' | 'setlist', id: string, member: ShareParticipant) => {
     const currentId = kind === 'project' ? selectedProjectForShareRef : selectedSetlistForShareRef;
     const repository = cloudRepositoryRef.current;
     const status = kind === 'project' ? activeProjectShareStatus : activeSetlistShareStatus;
     if (!repository || removingMemberKey || currentId.current !== id || status?.resourceId !== id
       || managerAppointmentAccess(status, kind) !== true || directShareRole(member, kind, id) !== 'manager') return;
-    const zh = language === 'zh';
-    const scope = kind === 'project' ? (zh ? '專案' : 'project') : (zh ? '歌單' : 'setlist');
-    const title = zh ? '解除' + scope + '管理員' : 'Revoke ' + scope + ' manager role';
-    const name = member.name || member.email || (zh ? '這位成員' : 'this member');
-    const confirmed = await appDialog.confirm({ title,
-      message: zh ? '解除' + name + '的' + scope + '管理職務？其他獨立授權會繼續生效。'
-        : 'Revoke the ' + scope + ' manager role for ' + name + '? Their other grants will still apply.',
-      confirmLabel:title, cancelLabel:copy.cancel, tone:'danger' });
-    if (!confirmed || repository !== cloudRepositoryRef.current || currentId.current !== id) return;
     setRemovingMemberKey(kind + ':' + id + ':' + member.userId);
     try {
       await repository.revokeScopedManager(kind, id, member.userId);
       if (repository === cloudRepositoryRef.current) await refreshMemberRosters(kind, id);
-    } catch {
-      toast.error(zh ? '解除管理員失敗。請重新整理成員後再試。' : 'The role could not be revoked. Refresh members and try again.');
     } finally {
       setRemovingMemberKey(null);
     }
@@ -11521,10 +11522,22 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     }), false, event?.currentTarget);
   };
 
+  const setlistCount = setlists.length;
+  const createSetlistRef = useRef<() => void>(() => {});
+  createSetlistRef.current = handleCreateSetlist;
   const setlistPreviewSheet = React.useMemo(() => {
     if (setlistPreviewSongs.length === 0) {
-      if (!allowDefaultSetlistSelection && !selectedSetlistId) {
-        return <p className="p-8 text-center text-sm text-gray-500">{language === 'zh' ? '請從列表選擇歌單' : 'Choose a setlist from the list.'}</p>;
+      if (!selectedSetlistId && (!allowDefaultSetlistSelection || setlistCount === 0)) {
+        return <section data-no-setlist-selected className="flex min-h-[60vh] flex-col items-center justify-center gap-3 px-5 text-center">
+          <h2 className="text-lg font-bold text-gray-800">{setlistCount
+            ? (language === 'zh' ? '請從列表選擇歌單' : 'Choose a setlist from the list.')
+            : (language === 'zh' ? '還沒有歌單' : 'No setlists yet')}</h2>
+          <p className="max-w-sm text-sm text-gray-500">{setlistCount
+            ? (language === 'zh' ? '選好之後，歌單裡每首歌的譜面會依序顯示在這裡。' : 'Its charts will appear here in order.')
+            : (language === 'zh' ? '把服事要唱的歌排成一份歌單，就能統一調整 Key、順序並進入演出模式。' : 'Group the songs for a service to set keys, order and perform them together.')}</p>
+          {!setlistCount && canCreateTeamSetlists && <button type="button" className="ui-press mt-1 inline-flex min-h-11 items-center gap-2 rounded-xl bg-indigo-600 px-4 font-semibold text-white hover:bg-indigo-700"
+            onClick={() => createSetlistRef.current()}><Plus size={17} aria-hidden="true"/>{language === 'zh' ? '建立第一份歌單' : 'Create your first setlist'}</button>}
+        </section>;
       }
       return null;
     }
@@ -11590,7 +11603,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         })}
       </div>
     );
-  }, [chartTiming, editSheetReview, chartTuning, authenticatedUser?.id, isPerformanceMode, isHandwriting, savedChartEditedAt, allowDefaultSetlistSelection, selectedSetlistId, activeBar, activePreviewEditSession, activePreviewNotationTarget, activePreviewSelectedBars, activeSectionId, canArrangeJoinedSetlist, canEditSelectedSetlistContent, canOpenEditor, handleAddBarToSection, handleAddSectionAfterPreviewSection, handleBarLabelLaneChange, handleMetaClick, handlePreviewBarContextMenu, handlePreviewBarMetaClick, handlePreviewSectionReorder, handleSetlistElementClick, highlightedSectionIds, isLyricsMode, isLyricsReading, activeSetlistEditableSong, handleSetlistSongContentChange, language, selectedSetlistSong?.id, setlistPreviewSongs, selectedSetlist?.name, setlistLyricsEntries, isLyricsContinuous, lyricsBookSettings, handleBookLyricsChange, openJoinedSongSettings, saveJoinedSetlistSongSettings]);
+  }, [setlistCount, canCreateTeamSetlists, chartTiming, editSheetReview, chartTuning, authenticatedUser?.id, isPerformanceMode, isHandwriting, savedChartEditedAt, allowDefaultSetlistSelection, selectedSetlistId, activeBar, activePreviewEditSession, activePreviewNotationTarget, activePreviewSelectedBars, activeSectionId, canArrangeJoinedSetlist, canEditSelectedSetlistContent, canOpenEditor, handleAddBarToSection, handleAddSectionAfterPreviewSection, handleBarLabelLaneChange, handleMetaClick, handlePreviewBarContextMenu, handlePreviewBarMetaClick, handlePreviewSectionReorder, handleSetlistElementClick, highlightedSectionIds, isLyricsMode, isLyricsReading, activeSetlistEditableSong, handleSetlistSongContentChange, language, selectedSetlistSong?.id, setlistPreviewSongs, selectedSetlist?.name, setlistLyricsEntries, isLyricsContinuous, lyricsBookSettings, handleBookLyricsChange, openJoinedSongSettings, saveJoinedSetlistSongSettings]);
   const activePreviewSheet = isSetlistMode ? setlistPreviewSheet : previewSheet;
   const currentPreviewIdentity = isSetlistMode
     ? (selectedSetlistSong?.id ?? null)
@@ -11970,6 +11983,17 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   const rememberSidebarPointer = (event: React.PointerEvent<HTMLElement>) => {
     if (event.pointerType === 'touch' || event.pointerType === 'pen') sidebarLastTouchAtRef.current = Date.now();
     else if (event.pointerType === 'mouse') sidebarLastTouchAtRef.current = -Infinity;
+  };
+  const sidebarHighlightRef = useRef<HTMLSpanElement>(null);
+  // The workspace switch re-renders a lot; start the glide on the compositor
+  // before that render runs.
+  const slideSidebarHighlight = (mode: WorkspaceMode, then: () => void) => {
+    const highlight = sidebarHighlightRef.current;
+    const target = `translateY(${mode === 'setlists' ? 52 : 0}px)`;
+    if (!highlight || highlight.style.transform === target) { then(); return; }
+    highlight.style.transform = target;
+    // A transition render yields to the browser, so the glide paints first.
+    React.startTransition(then);
   };
   // Safari may consume the first click after a synthesized hover. Commit touch
   // intent on press, and ignore only its matching compatibility click.
@@ -13009,7 +13033,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                       <div className="flex min-w-0 items-center gap-2">
                         <div className={`${isPhoneViewport ? 'text-base' : 'text-sm'} min-w-0 truncate font-semibold text-gray-900`}>{item.name || copy.untitledSetlist}</div>
                         {isActive && (
-                          <span className="shrink-0 rounded-full bg-indigo-600 px-2 py-0.5 text-[9px] font-bold text-white">
+                          <span className="shrink-0 rounded-full bg-indigo-600 px-2 py-0.5 text-[10px] font-bold text-white">
                             {language === 'zh' ? '目前顯示' : 'Current'}
                           </span>
                         )}
@@ -13081,7 +13105,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                     <div className="flex items-center gap-2">
                       <div className={`${isPhoneViewport ? 'text-base' : 'text-sm'} min-w-0 flex-1 truncate font-semibold text-gray-900`}>{item.name || copy.untitledSetlist}</div>
                       {isActive && (
-                        <span className="shrink-0 rounded-full bg-indigo-600 px-2 py-0.5 text-[9px] font-bold text-white">
+                        <span className="shrink-0 rounded-full bg-indigo-600 px-2 py-0.5 text-[10px] font-bold text-white">
                           {language === 'zh' ? '目前顯示' : 'Current'}
                         </span>
                       )}
@@ -13681,7 +13705,8 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       blockedReason={appUpdateBlockedReason} prepare={prepareForAppUpdate} onUpdatingChange={setIsApplyingAppUpdate} />
     {isRestoringWorkspace && <AppLoadingScreen message={startupMessage}
       error={startupError}
-      onRetry={() => { retryAuthentication?.(); setWorkspaceBootstrapAttempt(attempt => attempt + 1); }} retryLabel={language === 'zh' ? '重試' : 'Retry'} />}
+      onRetry={() => { retryAuthentication?.(); setWorkspaceBootstrapAttempt(attempt => attempt + 1); }} retryLabel={language === 'zh' ? '重試' : 'Retry'}
+      slowHint={language === 'zh' ? '連線較慢，仍在嘗試連線到伺服器…' : 'The connection is slow. Still trying to reach the server…'} />}
     <div
       data-app-root
       data-performing={isPerformanceMode || undefined}
@@ -13888,37 +13913,50 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
               </button>
 
               <div className="flex w-full flex-col items-center gap-2 px-2">
-                <button
-                  type="button"
-                  data-sidebar-workspace="songs"
-                  aria-expanded={isSidebarExpanded && !isSetlistMode}
-                  onPointerDown={event => pressSidebarControl(event, () => openSidebarWorkspace('songs'))}
-                  onClick={event => clickSidebarControl(event, () => openSidebarWorkspace('songs'))}
-                  className={`ui-press w-11 h-11 rounded-2xl flex items-center justify-center transition-colors ${
-                    !isSetlistMode ? 'bg-indigo-600 text-white shadow-sm' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                  }`}
-                  title={copy.songs}
-                >
-                  <FileText size={18} />
-                </button>
-                <button
-                  type="button"
-                  data-sidebar-workspace="setlists"
-                  aria-expanded={isSidebarExpanded && isSetlistMode}
-                  onPointerDown={event => pressSidebarControl(event, () => openSidebarWorkspace('setlists'))}
-                  onClick={event => clickSidebarControl(event, () => openSidebarWorkspace('setlists'))}
-                  className={`ui-press w-11 h-11 rounded-2xl flex items-center justify-center transition-colors ${
-                    isSetlistMode ? 'bg-indigo-600 text-white shadow-sm' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                  }`}
-                  title={projectDirectoryLabel}
-                >
-                  <ListMusic size={18} />
-                </button>
-                {!isSetlistMode && canEditTeamSongs && (
+                <div data-sidebar-workspace-switch className="relative flex flex-col items-center gap-2">
+                  {/* Static tiles + one sliding highlight, so switching glides instead of blinking. */}
+                  <span aria-hidden="true" className="pointer-events-none absolute left-0 top-0 h-11 w-11 rounded-2xl bg-gray-100" />
+                  <span aria-hidden="true" className="pointer-events-none absolute left-0 top-[52px] h-11 w-11 rounded-2xl bg-gray-100" />
+                  <span aria-hidden="true" data-sidebar-workspace-highlight ref={sidebarHighlightRef}
+                    className="pointer-events-none absolute left-0 top-0 h-11 w-11 rounded-2xl bg-indigo-600 shadow-sm transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none"
+                    style={{ transform: `translateY(${isSetlistMode ? 52 : 0}px)` }} />
+                  <button
+                    type="button"
+                    data-sidebar-workspace="songs"
+                    aria-expanded={isSidebarExpanded && !isSetlistMode}
+                    onPointerDown={event => pressSidebarControl(event, () => { slideSidebarHighlight('songs', () => openSidebarWorkspace('songs')); })}
+                    onClick={event => clickSidebarControl(event, () => { slideSidebarHighlight('songs', () => openSidebarWorkspace('songs')); })}
+                    className={`relative w-11 h-11 rounded-2xl flex items-center justify-center transition-colors duration-300 ${
+                      !isSetlistMode ? 'text-white' : 'text-gray-600 hover:bg-gray-900/5'
+                    }`}
+                    title={copy.songs}
+                  >
+                    <FileText size={18} />
+                  </button>
+                  <button
+                    type="button"
+                    data-sidebar-workspace="setlists"
+                    aria-expanded={isSidebarExpanded && isSetlistMode}
+                    onPointerDown={event => pressSidebarControl(event, () => { slideSidebarHighlight('setlists', () => openSidebarWorkspace('setlists')); })}
+                    onClick={event => clickSidebarControl(event, () => { slideSidebarHighlight('setlists', () => openSidebarWorkspace('setlists')); })}
+                    className={`relative w-11 h-11 rounded-2xl flex items-center justify-center transition-colors duration-300 ${
+                      isSetlistMode ? 'text-white' : 'text-gray-600 hover:bg-gray-900/5'
+                    }`}
+                    title={projectDirectoryLabel}
+                  >
+                    <ListMusic size={18} />
+                  </button>
+                </div>
+                {canEditTeamSongs && (
                   <button
                     type="button"
                     onClick={handleCreateSong}
-                    className="ui-press w-11 h-11 rounded-2xl flex items-center justify-center bg-indigo-50 text-indigo-600 transition-colors hover:bg-indigo-100"
+                    disabled={isSetlistMode}
+                    aria-hidden={isSetlistMode || undefined}
+                    tabIndex={isSetlistMode ? -1 : undefined}
+                    className={`ui-press w-11 h-11 rounded-2xl flex items-center justify-center bg-indigo-50 text-indigo-600 transition-[opacity,transform,background-color] duration-200 hover:bg-indigo-100 ${
+                      isSetlistMode ? 'pointer-events-none scale-75 opacity-0' : 'scale-100 opacity-100'
+                    }`}
                     title={copy.newSong}
                   >
                     <Plus size={18} />
@@ -14096,7 +14134,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                         <ManagementActions label={language === 'zh' ? '歌曲庫操作' : 'Song library actions'} actions={[
                           { label: isLibraryEditing ? (language === 'zh' ? '完成管理' : 'Finish managing') : (language === 'zh' ? '管理歌曲' : 'Manage songs'), icon: <Edit3 size={16} />, run: handleToggleLibraryEditing },
                           ...(!isTeamWorkspace && !isLibraryEditing ? [{ label: language === 'zh' ? '批次分享歌曲…' : 'Share multiple songs…', icon: <Share2 size={16} aria-hidden="true" />, run: openShareSongPicker, disabled: userLibrarySongs.length === 0 }] : []),
-                          ...(archivedSongCount > 0 ? [{ label: showArchivedSongs ? (language === 'zh' ? '隱藏已封存歌曲' : 'Hide archived songs') : (language === 'zh' ? `包含封存歌曲 (${archivedSongCount})` : `Include archived songs (${archivedSongCount})`), icon: <Archive size={16} />, run: () => setShowArchivedSongs(current => !current) }] : []),
+                          ...(archivedSongCount > 0 || showArchivedSongs ? [{ label: showArchivedSongs ? (language === 'zh' ? '隱藏已封存歌曲' : 'Hide archived songs') : (language === 'zh' ? `包含封存歌曲 (${archivedSongCount})` : `Include archived songs (${archivedSongCount})`), icon: <Archive size={16} />, run: () => setShowArchivedSongs(current => !current) }] : []),
                           { label: copy.exportJson, icon: <Download size={16} />, run: handleExportSongLibraryJson },
                           ...(canCopyPersonalSongsToTeam ? [{ label: language === 'zh' ? '複製到團隊…' : 'Copy to team…', icon: <Upload size={16} />, run: () => void handleOpenTeamSongImport(), disabled: isImportingPersonalSongs }] : []),
                           ...(!isTeamWorkspace ? [{ label: copy.importJson, icon: <Upload size={16} />, run: handleImportSongLibraryClick }] : []),
@@ -14115,7 +14153,12 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                         {normalizedLibrarySearchQuery || hasLibraryFilters
                           ? (language === 'zh' ? `${filteredSongs.length} / ${visibleLibrarySongs.length} 首` : `${filteredSongs.length} / ${visibleLibrarySongs.length} songs`)
                           : (language === 'zh' ? `${visibleLibrarySongs.length} 首歌曲` : `${visibleLibrarySongs.length} songs`)}
-                        {showArchivedSongs && <span className="song-library-archive-state">{language === 'zh' ? '含封存' : 'incl. archived'}</span>}
+                        {showArchivedSongs && <button type="button" className="song-library-archive-state"
+                          onClick={() => setShowArchivedSongs(false)}
+                          title={language === 'zh' ? '隱藏已封存歌曲' : 'Hide archived songs'}
+                          aria-label={language === 'zh' ? '目前包含封存歌曲，點擊隱藏' : 'Archived songs shown. Click to hide'}>
+                          {language === 'zh' ? '含封存' : 'incl. archived'}<X size={12} aria-hidden="true" />
+                        </button>}
                       </span>
                       {libraryScope === 'recent' ? <span>{language === 'zh' ? '依最近開啟排序' : 'Last opened first'}</span> : <select
                         value={librarySortMode}
@@ -14242,8 +14285,8 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
 
       {/* Main Content */}
       <main data-main-panel inert={isPerformanceMode || undefined} className="flex min-w-0 flex-1 flex-col">
-        {((!isAuthenticated && !phoneBarKeyboardOpen) || authUiError || authUiMessage || isLoadingCloudWorkspace) && (
-          <div className={`flex-shrink-0 border-b ${
+        {((!isAuthenticated && !phoneBarKeyboardOpen && !localModeBannerDismissed) || authUiError || authUiMessage || isLoadingCloudWorkspace) && (
+          <div className={`flex flex-shrink-0 items-center gap-2 border-b ${
             authUiError
               ? 'border-rose-200 bg-rose-50'
               : isAuthenticated
@@ -14265,6 +14308,16 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                   ? copy.cloudSyncSyncing
                   : (!isAuthenticated ? copy.localModeWarning : syncStatusLabel))}
             </p>
+            {!authUiError && !authUiMessage && !isLoadingCloudWorkspace && !isAuthenticated && (
+              <button type="button" data-dismiss-local-mode-banner
+                className="ui-press -my-1 ml-auto inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-sky-700 hover:bg-sky-100"
+                aria-label={language === 'zh' ? '關閉提示（可從同步狀態再次查看）' : 'Dismiss (available again from sync status)'}
+                title={language === 'zh' ? '關閉提示（可從同步狀態再次查看）' : 'Dismiss (available again from sync status)'}
+                onClick={() => {
+                  setLocalModeBannerDismissed(true);
+                  try { window.localStorage.setItem(LOCAL_MODE_BANNER_DISMISSED_KEY, '1'); } catch { /* per-device convenience only */ }
+                }}><X size={16} aria-hidden="true" /></button>
+            )}
           </div>
         )}
 
@@ -14351,6 +14404,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                     type="button"
                     onClick={() => void handleGoogleSignIn()}
                     disabled={!isAuthConfigured}
+                    title={isAuthConfigured ? undefined : (language === 'zh' ? '這個版本沒有設定雲端登入，歌曲會保存在本機。' : 'Cloud sign-in is not configured in this build; songs are saved on this device.')}
                     className="ui-press inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-indigo-700 px-3 text-sm font-bold text-white shadow-sm transition-colors hover:bg-indigo-800 disabled:cursor-not-allowed disabled:opacity-50"
                     aria-label={copy.continueWithGoogle}
                   >
@@ -14383,7 +14437,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
               </div>
 
               {isSheetView && !(isLyricsWorkspace && isLyricsReading && isLyricsContinuous) ? (
-                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
+                <ScrollFadeRow className="flex items-center gap-2" data-mobile-toolbar-row>
                   <button type="button" onClick={handleToggleHandwriting} disabled={!authenticatedUser}
                     title={handwritingLabel} aria-label={handwritingLabel} aria-pressed={isHandwriting}
                     className={`${getMobileTopbarActionClassName(isHandwriting ? 'primary' : 'default')} shrink-0 disabled:opacity-40`}>
@@ -14458,8 +14512,9 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                         onClick={handleToggleSongNashvilleMode}
                         disabled={!canEditTeamSongs}
                         className={`${mobileTopbarToggleChipClassName(song.showNashvilleNumbers)} shrink-0`}
-                        title={copy.nashvilleModeLabel}
+                        title={language === 'zh' ? `級數和弦（123）：${song.showNashvilleNumbers ? '開' : '關'}` : `Number chords (123): ${song.showNashvilleNumbers ? 'on' : 'off'}`}
                         aria-label={copy.nashvilleModeLabel}
+                        aria-pressed={Boolean(song.showNashvilleNumbers)}
                       >
                         <span className={inlineModeBadgeClassName(song.showNashvilleNumbers)}>123</span>
                       </button>
@@ -14469,14 +14524,15 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                         onClick={() => handleSongChange({ ...song, showAbsoluteJianpu: !song.showAbsoluteJianpu })}
                         disabled={!canEditTeamSongs}
                         className={`${mobileTopbarToggleChipClassName(song.showAbsoluteJianpu)} shrink-0`}
-                        title={song.showAbsoluteJianpu ? copy.showRelativeJianpu : copy.showAbsoluteJianpu}
+                        title={language === 'zh' ? `固定調簡譜（1=C）：${song.showAbsoluteJianpu ? '開' : '關'}` : `Fixed-key jianpu (1=C): ${song.showAbsoluteJianpu ? 'on' : 'off'}`}
                         aria-label={copy.fixedDoModeLabel}
+                        aria-pressed={Boolean(song.showAbsoluteJianpu)}
                       >
                         <span className={inlineModeBadgeClassName(song.showAbsoluteJianpu)}>1=C</span>
                       </button>
                     </>
                   )}
-                </div>
+                </ScrollFadeRow>
               ) : null}
             </div>
           ) : usesDenseDesktopHeader ? (
@@ -14607,8 +14663,9 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                         type="button"
                         onClick={handleToggleSongNashvilleMode}
                         disabled={!canEditTeamSongs}
-                        title={copy.nashvilleModeLabel}
+                        title={language === 'zh' ? `級數和弦（123）：${song.showNashvilleNumbers ? '開' : '關'}` : `Number chords (123): ${song.showNashvilleNumbers ? 'on' : 'off'}`}
                         aria-label={copy.nashvilleModeLabel}
+                        aria-pressed={Boolean(song.showNashvilleNumbers)}
                         className={denseToolbarToggleClassName(song.showNashvilleNumbers)}
                       >
                         <span className={`inline-flex min-w-[24px] items-center justify-center rounded-md border px-1.5 py-0.5 text-[10px] font-bold tabular-nums leading-none ${
@@ -14625,8 +14682,9 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                         type="button"
                         onClick={() => handleSongChange({ ...song, showAbsoluteJianpu: !song.showAbsoluteJianpu })}
                         disabled={!canEditTeamSongs}
-                        title={song.showAbsoluteJianpu ? copy.showRelativeJianpu : copy.showAbsoluteJianpu}
+                        title={language === 'zh' ? `固定調簡譜（1=C）：${song.showAbsoluteJianpu ? '開' : '關'}` : `Fixed-key jianpu (1=C): ${song.showAbsoluteJianpu ? 'on' : 'off'}`}
                         aria-label={copy.fixedDoModeLabel}
+                        aria-pressed={Boolean(song.showAbsoluteJianpu)}
                         className={denseToolbarToggleClassName(song.showAbsoluteJianpu)}
                       >
                         <span className={`inline-flex min-w-[28px] items-center justify-center rounded-md border px-1.5 py-0.5 text-[10px] font-bold tabular-nums leading-none ${
@@ -14888,8 +14946,9 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                         type="button"
                         onClick={handleToggleSongNashvilleMode}
                         disabled={!canEditTeamSongs}
-                        title={copy.nashvilleModeLabel}
+                        title={language === 'zh' ? `級數和弦（123）：${song.showNashvilleNumbers ? '開' : '關'}` : `Number chords (123): ${song.showNashvilleNumbers ? 'on' : 'off'}`}
                         aria-label={copy.nashvilleModeLabel}
+                        aria-pressed={Boolean(song.showNashvilleNumbers)}
                         className={denseToolbarToggleClassName(song.showNashvilleNumbers)}
                       >
                         <span className={inlineModeBadgeClassName(song.showNashvilleNumbers)}>123</span>
@@ -14899,8 +14958,9 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                         type="button"
                         onClick={() => handleSongChange({ ...song, showAbsoluteJianpu: !song.showAbsoluteJianpu })}
                         disabled={!canEditTeamSongs}
-                        title={song.showAbsoluteJianpu ? copy.showRelativeJianpu : copy.showAbsoluteJianpu}
+                        title={language === 'zh' ? `固定調簡譜（1=C）：${song.showAbsoluteJianpu ? '開' : '關'}` : `Fixed-key jianpu (1=C): ${song.showAbsoluteJianpu ? 'on' : 'off'}`}
                         aria-label={copy.fixedDoModeLabel}
+                        aria-pressed={Boolean(song.showAbsoluteJianpu)}
                         className={denseToolbarToggleClassName(song.showAbsoluteJianpu)}
                       >
                         <span className={inlineModeBadgeClassName(song.showAbsoluteJianpu)}>1=C</span>
@@ -15552,7 +15612,9 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                     top: isLyricsMode && isLyricsReading ? 0 : previewPan.top,
                     width: isLyricsMode && isLyricsReading ? '100%' : `${sheetMetrics.width}px`,
                     minWidth: isLyricsMode && isLyricsReading ? 0 : `${sheetMetrics.width}px`,
-                  }}
+                    // Lets touch hit areas inside the scaled sheet size themselves in screen px.
+                    '--preview-scale': isLyricsMode && isLyricsReading ? 1 : previewScale,
+                  } as React.CSSProperties}
                   className="select-none"
                 >
                   {activePreviewSheet}
