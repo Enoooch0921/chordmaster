@@ -116,10 +116,11 @@ export default function SetlistBrowserHeader({
       setSearchOpen(false);
     }}
     data-project-header={isRoot ? undefined : true} data-root-header={isRoot ? true : undefined}>
-    {!isRoot && <button type="button" className="pm-back ui-press" onClick={onBack}>
-      <ChevronLeft size={17} aria-hidden="true"/>{backLabel}
-    </button>}
     <div className="setlist-browser-title">
+      {!isRoot && <button type="button" className="setlist-browser-back ui-press" onClick={onBack}
+        aria-label={backLabel} title={backLabel}>
+        <ChevronLeft size={22} aria-hidden="true"/>
+      </button>}
       <h2 tabIndex={-1}>{title}</h2>
       {isRoot && newAction}
       {isRoot && searchButton}

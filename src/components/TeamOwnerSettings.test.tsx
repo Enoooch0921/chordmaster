@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import TeamOwnerSettings from './TeamOwnerSettings';
@@ -118,7 +118,7 @@ it('confirms a named administrator appointment, refreshes access records, and bl
   loadAccess.mockResolvedValueOnce([{userId:'tester',name:'測試同工',canRead:false,canViewManagementDirectory:false,revokedAt:'2026-12-05T01:00:00Z'}]);
   finish!();
   expect(await screen.findByText('測試身分已結束 · 現任總管理員')).toBeVisible();
-  expect(screen.getByText('已任命「測試同工」為總管理員。')).toHaveFocus();
+  await waitFor(() => expect(screen.getByText('已任命「測試同工」為總管理員。')).toHaveFocus());
   expect(loadAccess).toHaveBeenCalledTimes(2);
   expect(onBusyChange).toHaveBeenLastCalledWith(false);
   expect(revokeAccess).not.toHaveBeenCalled();

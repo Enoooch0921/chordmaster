@@ -234,7 +234,7 @@ import {
   resolveSetlistSongCapo
 } from './utils/setlistUtils';
 import { formatInitialCaps } from './utils/textUtils';
-import { ArrowLeftRight, Edit3, ChevronRight, ChevronLeft, ChevronUp, ChevronDown, Save, Hash, Music2, Mic2, Plus, FileText, FileDown, Trash2, Undo2, Redo2, Search, Copy, ClipboardPaste, LogIn, LogOut, Upload, Download, Info, BookOpen, ExternalLink, ListMusic, GripVertical, MoreHorizontal, SlidersHorizontal, Share2, Cloud, CloudOff, CloudCheck, CloudAlert, LoaderCircle, HardDrive, RefreshCw, Play, Users, UserPlus, Sun, Moon, MonitorSmartphone, Archive, ArchiveRestore, FolderTree, Folder, FolderInput, Guitar, Check, Minus, Keyboard, Pin, PinOff, X } from 'lucide-react';
+import { ArrowDownWideNarrow, ArrowLeftRight, Edit3, ChevronRight, ChevronLeft, ChevronUp, ChevronDown, Save, Hash, Music2, Mic2, Plus, FileText, FileDown, Trash2, Undo2, Redo2, Search, Copy, ClipboardPaste, LogIn, LogOut, Upload, Download, Info, BookOpen, ExternalLink, ListMusic, GripVertical, MoreHorizontal, SlidersHorizontal, Share2, Cloud, CloudOff, CloudCheck, CloudAlert, LoaderCircle, HardDrive, RefreshCw, Play, Users, UserPlus, Sun, Moon, MonitorSmartphone, Archive, ArchiveRestore, FolderTree, Folder, FolderInput, Guitar, Check, Minus, Keyboard, Pin, PinOff, X } from 'lucide-react';
 import { motion, AnimatePresence, useAnimationControls } from 'motion/react';
 import { useSupabaseAuth } from './lib/auth';
 import { createCloudRepository } from './lib/repository';
@@ -2714,6 +2714,9 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   const teamSaveRows = <TeamSaveStatus labels={teamLabels} draftStatus={localDraftStatus} cloudStatus={teamCloudStatus}
     diagnosticScope={authenticatedUser && activeLibraryId ? { userId: authenticatedUser.id, libraryId: activeLibraryId } : undefined}
     language={language} error={cloudFailureDetail} action={cloudSaveAction} />;
+  const compactTeamSaveRows = <TeamSaveStatus labels={teamLabels} draftStatus={localDraftStatus} cloudStatus={teamCloudStatus}
+    diagnosticScope={authenticatedUser && activeLibraryId ? { userId: authenticatedUser.id, libraryId: activeLibraryId } : undefined}
+    language={language} error={cloudFailureDetail} action={cloudSaveAction} compact />;
   const syncStatusLabel = showTeamSaveStatus ? teamLabels.cloudValue : isOfflineMode ? offlineModeLabel : syncStatus === 'offline'
     ? (language === 'zh' ? '等待同步' : 'Waiting to sync')
     : syncStatus === 'saved' ? copy.cloudSyncSaved
@@ -12848,8 +12851,8 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   ];
 
   const desktopSetlistSavedFooter = (
-    <div className={isPhoneViewport ? 'flex shrink-0 items-center justify-between gap-2 border-t border-gray-200 px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]' : 'shrink-0 border-t border-gray-200 px-5 py-4'}>
-      {showTeamSaveStatus ? teamSaveRows : (
+    <div className={isPhoneViewport ? 'flex shrink-0 items-center justify-between gap-2 border-t border-gray-200 px-3 py-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))]' : 'shrink-0 border-t border-gray-200 px-5 py-4'}>
+      {showTeamSaveStatus ? (isPhoneViewport ? compactTeamSaveRows : teamSaveRows) : (
         <>
           <div className={`text-xs font-medium ${workspaceIsDirty ? 'text-amber-600' : 'text-gray-500'}`}>
             {workspaceIsDirty ? copy.unsavedChanges : formatSavedAt(lastSavedAt, language)}
@@ -14177,30 +14180,20 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
 
                   <input ref={importLibraryInputRef} type="file" accept="application/json,.json" onChange={handleImportSongLibrary} className="hidden" />
                   {!isPickingShareSongs && <>
-                    <SongLibraryFilters language={language} scope={libraryScope} onScopeChange={scope => { setLibraryScope(scope); if (scope !== 'all') libraryPreferences.refresh(); }} filters={libraryFilters} onChange={setLibraryFilters} keys={libraryFilterOptions.keys} meters={libraryFilterOptions.meters} />
+                    <SongLibraryFilters language={language} scope={libraryScope} onScopeChange={scope => { setLibraryScope(scope); if (scope !== 'all') libraryPreferences.refresh(); }} filters={libraryFilters} onChange={setLibraryFilters} keys={libraryFilterOptions.keys} meters={libraryFilterOptions.meters}
+                      trailing={libraryScope === 'recent' ? null : <span className="song-library-sort" title={`${language === 'zh' ? '歌曲排序' : 'Sort songs'}：${{ 'updated-desc': language === 'zh' ? '最近更新' : 'Recently updated', 'created-desc': language === 'zh' ? '最近添加' : 'Recently added', 'name-asc': language === 'zh' ? '名稱 A→Z' : 'Name A→Z' }[librarySortMode] ?? ''}`}>
+                        <ArrowDownWideNarrow size={18} aria-hidden="true" />
+                        <select
+                          value={librarySortMode}
+                          onChange={(event) => setLibrarySortMode(event.target.value as LibrarySortMode)}
+                          aria-label={language === 'zh' ? '歌曲排序' : 'Sort songs'}
+                        >
+                          <option value="updated-desc">{language === 'zh' ? '最近更新' : 'Recently updated'}</option>
+                          <option value="created-desc">{language === 'zh' ? '最近添加' : 'Recently added'}</option>
+                          <option value="name-asc">{language === 'zh' ? '名稱 A→Z' : 'Name A→Z'}</option>
+                        </select>
+                      </span>} />
                     {libraryPreferences.syncStatus === 'error' && <div className="song-library-preference-status" role="status"><span>{language === 'zh' ? '收藏與最近使用尚未同步，歌曲儲存或連線恢復後會重試。' : 'Favorites and recent songs have not synced. They will retry after songs save or the connection returns.'}</span><button type="button" className="song-library-button" onClick={libraryPreferences.refresh}>{language === 'zh' ? '重試' : 'Retry'}</button></div>}
-                    <div className="song-library-options">
-                      <span className="song-library-count">
-                        {normalizedLibrarySearchQuery || hasLibraryFilters
-                          ? (language === 'zh' ? `${filteredSongs.length} / ${visibleLibrarySongs.length} 首` : `${filteredSongs.length} / ${visibleLibrarySongs.length} songs`)
-                          : (language === 'zh' ? `${visibleLibrarySongs.length} 首歌曲` : `${visibleLibrarySongs.length} songs`)}
-                        {showArchivedSongs && <button type="button" className="song-library-archive-state"
-                          onClick={() => setShowArchivedSongs(false)}
-                          title={language === 'zh' ? '隱藏已封存歌曲' : 'Hide archived songs'}
-                          aria-label={language === 'zh' ? '目前包含封存歌曲，點擊隱藏' : 'Archived songs shown. Click to hide'}>
-                          {language === 'zh' ? '含封存' : 'incl. archived'}<X size={12} aria-hidden="true" />
-                        </button>}
-                      </span>
-                      {libraryScope === 'recent' ? <span>{language === 'zh' ? '依最近開啟排序' : 'Last opened first'}</span> : <select
-                        value={librarySortMode}
-                        onChange={(event) => setLibrarySortMode(event.target.value as LibrarySortMode)}
-                        aria-label={language === 'zh' ? '歌曲排序' : 'Sort songs'}
-                      >
-                        <option value="updated-desc">{language === 'zh' ? '最近更新' : 'Recently updated'}</option>
-                        <option value="created-desc">{language === 'zh' ? '最近添加' : 'Recently added'}</option>
-                        <option value="name-asc">{language === 'zh' ? '名稱 A→Z' : 'Name A→Z'}</option>
-                      </select>}
-                    </div>
                   </>}
                   {libraryActionMode !== 'browse' && (() => {
                     const selectedSongs = selectedLibrarySongs;
@@ -14292,6 +14285,20 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                       onTouchCancel={handleLibraryRowTouchCancel}
                     />
                   )}>
+                  {(filteredSongs.length > 0 || showArchivedSongs) && <div className="song-library-options">
+                    <span className="song-library-count">
+                      {normalizedLibrarySearchQuery || hasLibraryFilters
+                        ? (language === 'zh' ? `${filteredSongs.length} / ${visibleLibrarySongs.length} 首` : `${filteredSongs.length} / ${visibleLibrarySongs.length} songs`)
+                        : (language === 'zh' ? `${visibleLibrarySongs.length} 首歌曲` : `${visibleLibrarySongs.length} songs`)}
+                      {libraryScope === 'recent' && <span className="song-library-sort-note">{language === 'zh' ? ' · 依最近開啟排序' : ' · Last opened first'}</span>}
+                    </span>
+                    {showArchivedSongs && <button type="button" className="song-library-archive-state"
+                      onClick={() => setShowArchivedSongs(false)}
+                      title={language === 'zh' ? '隱藏已封存歌曲' : 'Hide archived songs'}
+                      aria-label={language === 'zh' ? '目前包含封存歌曲，點擊隱藏' : 'Archived songs shown. Click to hide'}>
+                      {language === 'zh' ? '含封存' : 'incl. archived'}<X size={12} aria-hidden="true" />
+                    </button>}
+                  </div>}
                   {filteredSongs.length === 0 && (
                     <div className="song-library-empty">
                       <p>{normalizedLibrarySearchQuery ? searchEmptyMessage(librarySearchQuery) : hasLibraryFilters ? (language === 'zh' ? '此範圍沒有符合條件的歌曲。' : 'No songs match this scope and filters.') : (language === 'zh' ? '歌曲庫還沒有歌曲。' : 'Your song library is empty.')}</p>

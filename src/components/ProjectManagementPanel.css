@@ -55,8 +55,11 @@
 .setlist-browser-title{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}
 .setlist-browser-title h2{flex:1;min-width:0;font-size:18px;font-weight:650;line-height:1.5;overflow-wrap:anywhere;color:var(--color-text)}
 .setlist-browser-options{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:12px;color:var(--color-text-muted);font-size:12px}
-.setlist-browser-header[data-project-header]{padding:8px 12px}
-[data-project-header] .setlist-browser-title{gap:4px;margin-bottom:4px;min-height:44px}
+.setlist-browser-header[data-project-header]{padding:4px 12px}
+[data-project-header] .setlist-browser-title{gap:4px;margin-bottom:0;min-height:44px}
+.setlist-browser-back{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;width:36px;height:44px;margin-left:-8px;border-radius:8px;color:var(--color-text-muted)}
+.setlist-browser-back:hover{background:var(--color-surface-sunken);color:var(--color-text)}
+.setlist-browser-back:focus-visible{outline:2px solid var(--color-indigo-600);outline-offset:-2px}
 .setlist-browser-header[data-root-header]{padding:8px 12px}
 [data-root-header] .setlist-browser-title{gap:4px;margin-bottom:0;min-height:44px}
 .setlist-browser-icon{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;width:44px;height:44px;border-radius:8px;color:var(--color-text-muted)}

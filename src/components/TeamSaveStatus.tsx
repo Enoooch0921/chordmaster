@@ -73,11 +73,13 @@ function TeamSaveHistory({ userId, libraryId, language }: DiagnosticScope & { la
   </div>;
 }
 
-export function TeamSaveStatus({ labels, draftStatus, cloudStatus, error, action, diagnosticScope, language }: {
+export function TeamSaveStatus({ labels, draftStatus, cloudStatus, error, action, diagnosticScope, language, compact = false }: {
   labels: ReturnType<typeof teamSaveLabels>; draftStatus: keyof typeof draftLabels; cloudStatus: TeamCloudStatus; error: string | null;
   language: AppLanguage;
   diagnosticScope?: DiagnosticScope;
   action?: { label: string; onClick: () => void };
+  /** One line with icons only (labels stay for screen readers), for the phone drawer. */
+  compact?: boolean;
 }) {
   const progressIcon = <LoaderCircle aria-hidden="true" size={13} className="shrink-0 motion-safe:animate-spin" />;
   const muted = 'text-gray-600 dark:text-[color:var(--color-text-muted)]';
@@ -85,12 +87,12 @@ export function TeamSaveStatus({ labels, draftStatus, cloudStatus, error, action
   const saved = 'text-emerald-700 dark:text-emerald-300';
   return <div className="min-w-0 text-xs leading-5" data-team-save-status>
     <div role="status" aria-atomic="true">
-      <dl className="grid grid-cols-[auto_1fr] items-baseline gap-x-3">
-        <dt className={`flex items-center gap-1.5 ${muted}`}><HardDrive aria-hidden="true" size={13} />{labels.draftLabel}</dt>
+      <dl className={compact ? 'flex flex-wrap items-center gap-x-1.5 gap-y-0.5' : 'grid grid-cols-[auto_1fr] items-baseline gap-x-3'}>
+        <dt className={`flex items-center gap-1.5 ${muted}`} title={compact ? labels.draftLabel : undefined}><HardDrive aria-hidden="true" size={13} /><span className={compact ? 'sr-only' : undefined}>{labels.draftLabel}</span></dt>
         <dd className={`flex items-center gap-1.5 font-medium ${draftStatus === 'failed' || draftStatus === 'unreadable' ? failure : draftStatus === 'saved' || draftStatus === 'recoverable' ? saved : muted}`}>
           {draftStatus === 'saving' && progressIcon}{labels.draftValue}
         </dd>
-        <dt className={`flex items-center gap-1.5 ${muted}`}><Cloud aria-hidden="true" size={13} />{labels.cloudLabel}</dt>
+        <dt className={`flex items-center gap-1.5 ${muted} ${compact ? 'ml-2' : ''}`} title={compact ? labels.cloudLabel : undefined}><Cloud aria-hidden="true" size={13} /><span className={compact ? 'sr-only' : undefined}>{labels.cloudLabel}</span></dt>
         <dd className={`flex items-center gap-1.5 font-medium ${cloudStatus === 'failed' ? failure : cloudStatus === 'saved' ? saved : muted}`}>
           {cloudStatus === 'syncing' && progressIcon}{labels.cloudValue}
         </dd>

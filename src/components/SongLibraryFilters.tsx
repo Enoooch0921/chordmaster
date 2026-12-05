@@ -1,4 +1,4 @@
-import { memo, useId, useState } from 'react';
+import { memo, useId, useState, type ReactNode } from 'react';
 import { ChevronDown, SlidersHorizontal } from 'lucide-react';
 import type { AppLanguage } from '../types';
 import { EMPTY_LIBRARY_FILTERS, libraryFilterCount, libraryFilterError, type LibraryFilters, type LibraryScope } from '../lib/songLibraryFilters';
@@ -9,8 +9,10 @@ import { AnimatedDisclosure } from './ui/InteractionMotion';
 interface Props {
   language: AppLanguage; scope: LibraryScope; onScopeChange: (scope: LibraryScope) => void;
   filters: LibraryFilters; onChange: (filters: LibraryFilters) => void; keys: string[]; meters: string[];
+  /** Extra compact control (e.g. sort) kept on the same row as the scope tabs. */
+  trailing?: ReactNode;
 }
-export default memo(function SongLibraryFilters({ language, scope, onScopeChange, filters, onChange, keys, meters }: Props) {
+export default memo(function SongLibraryFilters({ language, scope, onScopeChange, filters, onChange, keys, meters, trailing }: Props) {
   const zh = language === 'zh', [open, setOpen] = useState(false), id = useId();
   const count = libraryFilterCount(filters), error = libraryFilterError(filters);
   const field = (name: keyof LibraryFilters, value: string) => onChange({ ...filters, [name]: value });
@@ -25,6 +27,7 @@ export default memo(function SongLibraryFilters({ language, scope, onScopeChange
       <button type="button" className="song-library-button" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
         <SlidersHorizontal size={15} /><span>{zh ? '篩選' : 'Filters'}{count ? ` (${count})` : ''}</span><ChevronDown size={13} className={`ui-motion-chevron ${open ? 'rotate-180' : ''}`} />
       </button>
+      {trailing}
     </div>
     <AnimatedDisclosure open={open}><div className="song-library-filters" id={id} role="region" aria-label={zh ? '歌曲篩選' : 'Song filters'}>
       <label>Key<select value={filters.key} onChange={event => field('key', event.target.value)}><option value="">{zh ? '所有調性' : 'All keys'}</option>{keys.map(key => <option key={key}>{key}</option>)}</select></label>
