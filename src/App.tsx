@@ -15658,6 +15658,10 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                   {activePreviewSheet}
                 </div>
               </div>
+              {/* Room to scroll the last row clear of the floating play/undo/zoom bar. */}
+              {previewCanvasHeight > previewLayoutViewport.height + 1 && (
+                <div aria-hidden="true" data-preview-toolbar-clearance className="pointer-events-none" style={{ height: isPhoneViewport ? 72 : 64 }} />
+              )}
             </div>}
             </CoveredPreview>
             </div></div>
