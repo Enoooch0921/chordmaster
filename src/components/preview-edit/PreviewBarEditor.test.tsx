@@ -1,5 +1,5 @@
 import { AuditionPiano } from '../../lib/auditionPiano';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -2664,6 +2664,31 @@ describe('PreviewBarEditor', () => {
     expect(screen.queryByRole('button', { name: '上方註記' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '切換到和弦' }));
     expect(screen.getByRole('button', { name: '選擇小節拍號' })).toBeInTheDocument();
+  });
+
+  it('opens a picker as a bubble on press-and-hold and applies the choice under the finger', () => {
+    vi.useFakeTimers();
+    try {
+      const { onApplyDraft } = renderEditor({ deviceLayout: 'phone' });
+      const key = screen.getByRole('button', { name: '更多和弦種類' });
+      const touch = { pointerId: 5, pointerType: 'touch', isPrimary: true, button: 0, buttons: 1, clientX: 10, clientY: 10 };
+      fireEvent.pointerDown(key, touch);
+      act(() => { vi.advanceTimersByTime(400); });
+      const bubble = document.querySelector('[data-preview-picker-popover]');
+      expect(bubble).toHaveAttribute('data-picker-placement', 'anchored');
+      const sus4 = within(bubble as HTMLElement).getByRole('button', { name: 'sus4' });
+      const elementFromPoint = vi.fn(() => sus4);
+      Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: elementFromPoint });
+      fireEvent.pointerMove(window, { ...touch, clientX: 40, clientY: 40 });
+      expect(sus4).toHaveAttribute('data-gesture-hover');
+      fireEvent.pointerUp(key, { ...touch, clientX: 40, clientY: 40 });
+      expect((onApplyDraft.mock.calls.at(-1)?.[0] as Song).sections[0].bars[0].chords.join(' ')).toContain('sus4');
+      act(() => { vi.advanceTimersByTime(400); });
+      expect(screen.queryByRole('dialog', { name: '更多和弦種類' })).toBeNull();
+    } finally {
+      vi.useRealTimers();
+      delete (document as { elementFromPoint?: unknown }).elementFromPoint;
+    }
   });
 
   it('points the quick text chips at the field in focus and steps by bar', async () => {

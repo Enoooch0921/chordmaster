@@ -217,6 +217,7 @@ const RHYTHM_PATTERNS: ReadonlyArray<{ label: string; zh: string; en: string; to
   { label: '♪ 𝅘𝅥𝅯 𝅘𝅥𝅯', zh: '八分接兩個十六分音符', en: '8th + two 16ths', tokens: ['e', 's', 's'] },
   { label: '𝅘𝅥𝅯 𝅘𝅥𝅯 ♪', zh: '兩個十六分接八分音符', en: 'Two 16ths + 8th', tokens: ['s', 's', 'e'] }
 ];
+const PICKER_HOLD_MS = 280;
 const QUICK_BAR_LABELS = ['Pno', 'EG', 'AG', 'Bass', 'Dr', 'Keys', 'Band', 'All', 'Vocal'] as const;
 const QUICK_BAR_SIDE_TEXT = ['x2', 'x3', 'x4', 'To Coda', 'D.S. al Coda', 'D.C. al Fine', 'Fine'] as const;
 type BarTextField = 'annotation' | 'leftText' | 'rightText' | 'label';
@@ -436,6 +437,9 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
   const [mode, setMode] = React.useState<KeyboardMode>(() => modeForField(session.target.field));
   const [activePicker, setActivePicker] = React.useState<KeyboardPicker>(null);
   const [pickerAnchor, setPickerAnchor] = React.useState<PickerAnchor | null>(null);
+  // Opened by press-and-hold: shown as a bubble over the key so the finger can slide onto a choice.
+  const [pickerByGesture, setPickerByGesture] = React.useState(false);
+  const openPickerRef = React.useRef<(picker: Exclude<KeyboardPicker, null>, trigger: HTMLElement, gesture?: boolean) => void>(() => undefined);
   const [bassMode, setBassMode] = React.useState(false);
   const [chordKeyPage, setChordKeyPage] = React.useState<'input' | 'tools'>('input');
   const pendingChordFunction = React.useRef<string | null>(null);
@@ -775,6 +779,98 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
     document.addEventListener('pointerdown', closePickerOnOutsidePress, true);
     return () => document.removeEventListener('pointerdown', closePickerOnOutsidePress, true);
   }, [activePicker]);
+
+  React.useEffect(() => { if (!activePicker) setPickerByGesture(false); }, [activePicker]);
+
+  // Press and hold a key that opens a picker, slide onto a choice, release to apply it — like the
+  // accent bubble on a phone keyboard. A plain tap still opens the full picker.
+  React.useEffect(() => {
+    let timer = 0;
+    let pointerId: number | null = null;
+    let startX = 0;
+    let startY = 0;
+    let holding = false;
+    let swallowClickUntil = 0;
+    let trigger: HTMLElement | null = null;
+    let hovered: HTMLButtonElement | null = null;
+    const setHover = (next: HTMLButtonElement | null) => {
+      if (hovered === next) return;
+      hovered?.removeAttribute('data-gesture-hover');
+      hovered = next;
+      hovered?.setAttribute('data-gesture-hover', '');
+    };
+    const optionAt = (x: number, y: number) => {
+      const option = document.elementFromPoint(x, y)?.closest<HTMLButtonElement>('[data-preview-picker-popover] button');
+      return option && !option.disabled ? option : null;
+    };
+    const finish = () => {
+      window.clearTimeout(timer);
+      timer = 0;
+      pointerId = null;
+      holding = false;
+      setHover(null);
+      trigger?.removeAttribute('data-long-pressing');
+      trigger = null;
+      window.removeEventListener('pointermove', move, true);
+      window.removeEventListener('pointerup', up, true);
+      window.removeEventListener('pointercancel', cancel, true);
+    };
+    const move = (event: PointerEvent) => {
+      if (event.pointerId !== pointerId) return;
+      if (!holding) {
+        if (Math.hypot(event.clientX - startX, event.clientY - startY) > 10) finish();
+        return;
+      }
+      event.preventDefault();
+      setHover(optionAt(event.clientX, event.clientY));
+    };
+    const up = (event: PointerEvent) => {
+      if (event.pointerId !== pointerId) return;
+      const wasHolding = holding;
+      const choice = wasHolding ? optionAt(event.clientX, event.clientY) : null;
+      finish();
+      if (!wasHolding) return;
+      // The release would otherwise click the key again and close the bubble.
+      swallowClickUntil = performance.now() + 500;
+      choice?.click();
+    };
+    const cancel = (event: PointerEvent) => { if (event.pointerId === pointerId) finish(); };
+    const down = (event: PointerEvent) => {
+      if (event.button !== 0 || pointerId !== null || !(event.target instanceof Element)) return;
+      const key = event.target.closest<HTMLElement>('[data-picker-trigger]');
+      const picker = key?.dataset.pickerTrigger as Exclude<KeyboardPicker, null> | undefined;
+      if (!key || !picker || !panelRef.current?.contains(key) || (key as HTMLButtonElement).disabled) return;
+      pointerId = event.pointerId;
+      startX = event.clientX;
+      startY = event.clientY;
+      trigger = key;
+      window.addEventListener('pointermove', move, { capture: true, passive: false });
+      window.addEventListener('pointerup', up, true);
+      window.addEventListener('pointercancel', cancel, true);
+      timer = window.setTimeout(() => {
+        holding = true;
+        key.setAttribute('data-long-pressing', '');
+        openPickerRef.current(picker, key, true);
+      }, PICKER_HOLD_MS);
+    };
+    const click = (event: MouseEvent) => {
+      if (performance.now() > swallowClickUntil || !(event.target instanceof Element)) return;
+      if (!event.target.closest('[data-picker-trigger]')) return;
+      swallowClickUntil = 0;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    const blockMenu = (event: Event) => { if (holding) event.preventDefault(); };
+    document.addEventListener('pointerdown', down);
+    document.addEventListener('click', click, true);
+    document.addEventListener('contextmenu', blockMenu, true);
+    return () => {
+      finish();
+      document.removeEventListener('pointerdown', down);
+      document.removeEventListener('click', click, true);
+      document.removeEventListener('contextmenu', blockMenu, true);
+    };
+  }, []);
 
   function commitChordInput(draft: Song, nextStored: string, source: ChordInputSource, mergeKey?: string) {
     const nextBar = findSongBar(draft, session.target)?.bar;
@@ -2108,8 +2204,8 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
     structure: { width: 360, height: canToggleBarWidth ? 340 : 288 },
     bar: { width: 350, height: 170 }
   };
-  const openPicker = (picker: Exclude<KeyboardPicker, null>, trigger: HTMLElement) => {
-    if (activePicker === picker) {
+  const openPicker = (picker: Exclude<KeyboardPicker, null>, trigger: HTMLElement, gesture = false) => {
+    if (activePicker === picker && !gesture) {
       setActivePicker(null);
       setPickerAnchor(null);
       return;
@@ -2121,9 +2217,12 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
       focusChordPicker.current = true;
     }
     setActivePicker(picker);
+    setPickerByGesture(gesture);
     setPickerAnchor({ left: rect.left, top: rect.top, width: rect.width });
     setCollapsed(false);
   };
+  openPickerRef.current = openPicker;
+  const dockPicker = phone && !pickerByGesture;
   const pickerSize = activePicker ? pickerDimensions[activePicker] : null;
   const pickerWidth = pickerSize ? Math.min(pickerSize.width, viewportWidth - 16) : 0;
   const pickerHeight = pickerSize ? Math.min(pickerSize.height, viewportHeight - 16) : 0;
@@ -2411,20 +2510,21 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
               origin={`${pickerArrowLeft}px 100%`} className="relative h-full"
               data-preview-picker-popover
               data-keyboard-picker={activePicker} data-keyboard-refined
-              data-picker-placement={phone ? "dock" : "anchored"}
+              data-picker-placement={dockPicker ? "dock" : "anchored"}
+              data-picker-gesture={pickerByGesture || undefined}
               role="dialog"
               aria-label={activePicker ? pickerTitles[activePicker] : undefined}
-              shellClassName={phone ? "phone-dock-picker" : "fixed z-[5100]"}
-              style={phone ? undefined : { left: pickerLeft, top: pickerTop, width: pickerWidth, height: pickerHeight }}
+              shellClassName={dockPicker ? "phone-dock-picker" : "fixed z-[5100]"}
+              style={dockPicker ? undefined : { left: pickerLeft, top: pickerTop, width: pickerWidth, height: pickerHeight }}
             >
-              {phone && activePicker && <header className="phone-dock-picker-heading">
+              {dockPicker && activePicker && <header className="phone-dock-picker-heading">
                 <span>{pickerTitles[activePicker]}</span>
                 <button type="button" aria-label={language === 'zh' ? '關閉工具' : 'Close tools'} aria-keyshortcuts="Escape" onClick={() => {
                   panelRef.current?.querySelector<HTMLElement>(`[data-picker-trigger="${activePicker}"]`)?.focus({ preventScroll: true });
                   setActivePicker(null);
                 }}><X size={18} aria-hidden="true" /></button>
               </header>}
-              <div style={phone ? { minHeight: pickerSize?.height } : undefined} className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-slate-50 p-2.5 shadow-[0_8px_28px_rgba(15,23,42,0.16)]">
+              <div style={dockPicker ? { minHeight: pickerSize?.height } : undefined} className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-slate-50 p-2.5 shadow-[0_8px_28px_rgba(15,23,42,0.16)]">
 
               {activePicker === 'quality' && (
                 <div className="grid min-h-0 flex-1 grid-cols-6 gap-1">
@@ -2522,11 +2622,11 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
                       />
                     </div>
                   </div>
-                  <p className="shrink-0 text-[10px] leading-tight text-slate-600" data-chord-rest-guide>
+                  {(!phone || (!canEnterEighthChordRest && offbeatSymbolError)) && <p className="shrink-0 text-[10px] leading-tight text-slate-600" data-chord-rest-guide>
                     {canEnterEighthChordRest
                       ? (language === 'zh' ? 'K 八分休止' : 'K Eighth rest')
                       : offbeatSymbolError ?? (language === 'zh' ? 'G 全休止 · H 二分 · J 四分 · ↑／↓ 調時值' : 'G Whole · H Half · J Quarter · ↑/↓ Adjust duration')}
-                  </p>
+                  </p>}
                   {(halfRestPlacementError || multiRestPlacementError || multiRestActionError) && <p role="status" className="shrink-0 truncate text-[11px] font-bold text-amber-700">{multiRestActionError || halfRestPlacementError || multiRestPlacementError}</p>}
                 </div>
               )}

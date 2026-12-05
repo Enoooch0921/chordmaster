@@ -26,7 +26,8 @@ export function useKeyboardTouchPress(enabled: boolean) {
       // Consume this gesture's native compatibility click, including a different
       // button under the finger after a layout change. Keyboard clicks (detail 0) pass.
       suppressClickUntil.current = performance.now() + 500;
-      if (!current.cancelled && current.button.isConnected && !current.button.disabled && !current.button.closest('[inert]')) current.button.click();
+      // A held key opened its picker bubble; the release belongs to that gesture.
+      if (!current.cancelled && !current.button.hasAttribute('data-long-pressing') && current.button.isConnected && !current.button.disabled && !current.button.closest('[inert]')) current.button.click();
     };
     const click = (event: MouseEvent) => {
       if (event.detail === 0 || performance.now() >= suppressClickUntil.current) return;

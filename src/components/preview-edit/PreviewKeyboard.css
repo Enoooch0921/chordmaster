@@ -1006,3 +1006,38 @@
   color: var(--keyboard-muted) !important;
 }
 [data-keyboard-refined] [data-keyboard-surface] .bar-text-clear:active { background: var(--keyboard-pressed) !important; }
+
+/* Press-and-hold picker keys: a corner dot hints at the bubble; the finger can slide onto a choice. */
+[data-keyboard-surface] [data-picker-trigger] {
+  touch-action: none;
+  -webkit-touch-callout: none;
+}
+[data-keyboard-refined] [data-keyboard-surface] [data-picker-trigger]::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 4px;
+  height: 4px;
+  border-radius: 999px;
+  background: currentColor;
+  opacity: 0.4;
+  pointer-events: none;
+}
+[data-picker-gesture] {
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+[data-picker-gesture] > div { box-shadow: 0 10px 32px rgba(15, 23, 42, 0.32) !important; }
+/* Inside the components layer: its !important picker colours outrank unlayered ones. */
+@layer components {
+[data-keyboard-refined] [data-keyboard-surface] [data-picker-trigger][data-long-pressing] {
+  background: var(--keyboard-pressed) !important;
+}
+:root [data-keyboard-refined] button[data-gesture-hover][data-gesture-hover] {
+  background: var(--keyboard-active) !important;
+  border-color: var(--keyboard-active) !important;
+  color: #fff !important;
+  box-shadow: 0 0 0 2px var(--keyboard-active) !important;
+}
+}
