@@ -1,5 +1,6 @@
 import type { AppLanguage, LibraryRole, Project, Setlist, TeamManagementScope } from '../types';
 import { isTeamAdministrator } from './teamPermissions';
+import { compareNaturalNames } from '../utils/naturalNameCompare';
 
 export interface TeamWorkspaceScopeSource {
   projects: readonly Project[];
@@ -32,7 +33,7 @@ export const normalizeTeamManagementScope = (value: unknown, role: LibraryRole):
 };
 
 const compareResources = (a: { archived: boolean; name: string; id: string }, b: { archived: boolean; name: string; id: string }) =>
-  Number(a.archived) - Number(b.archived) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
+  Number(a.archived) - Number(b.archived) || compareNaturalNames(a.name, b.name) || a.id.localeCompare(b.id);
 
 export const buildTeamManagementScope = (
   role: LibraryRole,

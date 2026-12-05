@@ -9,6 +9,7 @@ import './ProjectManagementPanel.css';
 import './TeamManagementDialog.css';
 import { type ScopedManagerAppointmentActions } from './ScopedManagerAppointment';
 import { MemberRoster } from './ProjectManagementPanel';
+import { compareNaturalNames } from '../utils/naturalNameCompare';
 
 export type ResourceKind = 'project' | 'setlist';
 export type ResourceSelection = { kind: ResourceKind; id: string };
@@ -20,7 +21,7 @@ export interface TeamPermissionDashboardData extends Required<ScopedManagerAppoi
   onRevokeManager: (kind: ResourceKind, id: string, userId: string) => Promise<void>;
 }
 
-type Resource = ResourceSelection & { name: string; archived?: boolean; parent?: string };
+type Resource = ResourceSelection & { name: string; archived?: boolean; parent?: string; unfiled?: boolean };
 const actionStyle = 'ui-press min-h-11 rounded-md px-2 text-sm font-medium text-indigo-800 hover:bg-indigo-50 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-indigo-600 disabled:opacity-45';
 
 function ResourceRoster({ resource, data, language, onBack }: {
@@ -113,7 +114,7 @@ export default function TeamPermissionDashboard({ language, data, selection, onS
   const resources: Resource[] = [
     ...data.projects.map(project => ({...project,kind:'project' as const,name:project.name || (zh ? '未命名專案' : 'Untitled project')})),
     ...data.setlists.map(setlist => ({...setlist,kind:'setlist' as const,name:setlist.name || (zh ? '未命名歌單' : 'Untitled setlist'),
-      parent:setlist.projectId ? projects.get(setlist.projectId) : (zh ? '未分類歌單' : 'Unfiled setlist')})),
+      parent:setlist.projectId ? projects.get(setlist.projectId) : (zh ? '未分類歌單' : 'Unfiled setlist'), unfiled:!setlist.projectId})),
   ];
   const selectedResource = selection && resources.find(resource => resource.kind === selection.kind && resource.id === selection.id);
   // Drilling into a roster slides forward; returning slides back.
@@ -126,7 +127,10 @@ export default function TeamPermissionDashboard({ language, data, selection, onS
   }, [selection]);
 
   const needle = query.trim().toLocaleLowerCase();
-  const results = resources.filter(resource => resource.kind === kind && (resource.name + ' ' + (resource.parent ?? '')).toLocaleLowerCase().includes(needle));
+  const results = resources.filter(resource => resource.kind === kind && (resource.name + ' ' + (resource.parent ?? '')).toLocaleLowerCase().includes(needle))
+    // 「聚會二」 before 「聚會十」: names compare by their numbers, Chinese numerals included.
+    .sort((a, b) => Number(Boolean(a.unfiled)) - Number(Boolean(b.unfiled))
+      || compareNaturalNames(a.parent ?? '', b.parent ?? '') || compareNaturalNames(a.name, b.name));
   return <div ref={sweep} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-5 sm:px-6">
     {selectedResource ? <div key={panelKey} className="tm-panel pt-1"><ResourceRoster key={selectedResource.kind + selectedResource.id} resource={selectedResource} onBack={() => onSelect(null)} data={data} language={language}/></div>
       : <section key="index" className="tm-panel" data-direction="back" aria-label={zh ? '專案與歌單權限' : 'Project and setlist permissions'}>
