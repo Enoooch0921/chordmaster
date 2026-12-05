@@ -3680,3 +3680,31 @@ describe('input fluency upgrades across rhythm, chords, jianpu, and text', () =>
     expect((onJianpuDraft.mock.calls.at(-1)?.[0] as Song).sections[0].bars[0].riff).toBe("5''");
   });
 });
+
+describe('phone orientation with a keyboard up', () => {
+  const setViewport = (width: number, height: number, orientation?: string) => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: height });
+    Object.defineProperty(window.screen, 'orientation', { configurable: true, value: orientation ? { type: orientation } : undefined });
+    Object.defineProperty(window.screen, 'width', { configurable: true, value: 390 });
+    Object.defineProperty(window.screen, 'height', { configurable: true, value: 844 });
+  };
+  const initial = { width: window.innerWidth, height: window.innerHeight };
+  afterEach(() => {
+    setViewport(initial.width, initial.height);
+    Object.defineProperty(window.screen, 'width', { configurable: true, value: 0 });
+    Object.defineProperty(window.screen, 'height', { configurable: true, value: 0 });
+  });
+
+  it('keeps the portrait layout when a third-party keyboard shrinks the page itself', () => {
+    setViewport(390, 330, 'portrait-primary');
+    renderEditor({ deviceLayout: 'phone' });
+    expect(document.querySelector('[data-phone-wide]')).toBeNull();
+  });
+
+  it('still uses the side-by-side layout for a phone held sideways', () => {
+    setViewport(844, 390, 'landscape-primary');
+    renderEditor({ deviceLayout: 'phone' });
+    expect(document.querySelector('[data-phone-wide]')).not.toBeNull();
+  });
+});

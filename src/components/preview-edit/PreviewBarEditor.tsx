@@ -233,6 +233,18 @@ const CHORD_SYMBOL_KEYS = new Map<string, ChordSymbol>(
 const CHORD_SYMBOL_TOKENS = { slash: '/', repeat: '%', quarter: '0', half: '0h', whole: '0w' } as const;
 const CHORD_RESTS = [['quarter', 'q'], ['half', 'h'], ['whole', 'w']] as const;
 
+function isCompactLandscapeDevice() {
+  const type = typeof screen !== 'undefined' ? screen.orientation?.type : undefined;
+  const legacy = (window as Window & { orientation?: number }).orientation;
+  const landscape = type ? type.startsWith('landscape')
+    : typeof legacy === 'number' ? Math.abs(legacy) === 90
+    : window.innerWidth > window.innerHeight;
+  if (!landscape) return false;
+  // The device's short side: a phone held sideways, not a tablet whose keyboard is up.
+  const shortSide = typeof screen !== 'undefined' && screen.width && screen.height ? Math.min(screen.width, screen.height) : window.innerHeight;
+  return shortSide < 520;
+}
+
 function getChordSymbolKey(event: KeyboardEvent) {
   if (event.key === '%' && !event.altKey) return CHORD_SYMBOL_KEYS.get('%');
   const key = event.altKey && event.code === 'Slash' ? '/'
@@ -1842,9 +1854,10 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
   const viewportHeight = viewport?.height ?? window.innerHeight;
   const viewportTop = viewport?.offsetTop ?? 0;
   const viewportLeft = viewport?.offsetLeft ?? 0;
-  // Orientation comes from the layout viewport: the phone's own keyboard shrinks only the visual
-  // viewport, and a portrait phone with its keyboard up must not switch to the landscape layout.
-  const compactLandscapeKeyboard = deviceLayout !== 'desktop' && window.innerHeight < 520 && window.innerWidth > window.innerHeight;
+  // Orientation comes from the device, not a viewport: the phone's own keyboard shrinks the visual
+  // viewport, and some third-party keyboards shrink the layout viewport too, so a portrait phone
+  // with its keyboard up must not read as landscape.
+  const compactLandscapeKeyboard = deviceLayout !== 'desktop' && isCompactLandscapeDevice();
   const phone = deviceLayout === 'phone';
   const phoneWide = phone && compactLandscapeKeyboard;
   const wideKeyGrid = compactLandscapeKeyboard && !phone;
