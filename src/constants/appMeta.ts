@@ -95,6 +95,12 @@ const localizedMeta: Record<AppLanguage, {
       {
         version: APP_VERSION,
         date: '2026-12-05',
+        title: 'Quieter cloud refresh notices',
+        bullets: ['After three consecutive background refresh failures, a brief notice appears once. The app keeps the current content and continues retrying.']
+      },
+      {
+        version: '26.12.13',
+        date: '2026-12-05',
         title: 'Developer administrator visibility',
         bullets: ['Team owners can hide a developer administrator from other members’ team and sharing directories.']
       },
@@ -1803,6 +1809,12 @@ const localizedMeta: Record<AppLanguage, {
     changelogEntries: [
       {
         version: APP_VERSION,
+        date: '2026-12-05',
+        title: '減少雲端更新提示',
+        bullets: ['背景讀取雲端內容連續失敗三次才顯示一次短暫通知。系統會保留目前內容並繼續重試。']
+      },
+      {
+        version: '26.12.13',
         date: '2026-12-05',
         title: '開發管理員的名單可見性',
         bullets: ['團隊擁有者可選擇在其他成員的團隊與分享名單中隱藏開發管理員。']
