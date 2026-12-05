@@ -1084,3 +1084,35 @@
   line-height: 1.2;
   color: var(--keyboard-muted);
 }
+
+/* Typing with the phone's own keyboard up: the other fields fold into tags above the one being typed in. */
+.bar-text-panel[data-soft-keyboard] { gap: 6px; }
+.bar-text-panel[data-soft-keyboard] .bar-text-fields {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-areas: none;
+}
+.bar-text-panel[data-soft-keyboard] .bar-text-field { grid-area: auto; min-height: 34px; }
+.bar-text-panel[data-soft-keyboard] .bar-text-field:not([data-active]) { justify-content: center; }
+.bar-text-panel[data-soft-keyboard] .bar-text-field { position: relative; }
+.bar-text-panel[data-soft-keyboard] .bar-text-field:not([data-active]) > .bar-text-clear { display: none; }
+/* Kept focusable (not display:none) so a tap on the tag can move the iOS keyboard there in the same gesture. */
+.bar-text-panel[data-soft-keyboard] .bar-text-field:not([data-active]) > :is(input, textarea) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  pointer-events: none;
+}
+.bar-text-panel[data-soft-keyboard] .bar-text-field:not([data-active]) .bar-text-field-tag { padding-inline: 8px; }
+.bar-text-panel[data-soft-keyboard] .bar-text-field:not([data-active])[data-has-value] .bar-text-field-tag::after {
+  content: "";
+  width: 5px;
+  height: 5px;
+  margin-inline-start: 5px;
+  border-radius: 999px;
+  background: var(--keyboard-active);
+}
+.bar-text-panel[data-soft-keyboard] .bar-text-field[data-active] { grid-column: 1 / -1; order: 1; min-height: 42px; }
+.bar-text-panel[data-soft-keyboard] .bar-text-chips { flex-wrap: nowrap; overflow-x: auto; }
+.bar-text-panel[data-soft-keyboard] :is(.bar-text-note, .bar-text-suggest-title) { display: none; }

@@ -1836,13 +1836,17 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
   const viewportHeight = viewport?.height ?? window.innerHeight;
   const viewportTop = viewport?.offsetTop ?? 0;
   const viewportLeft = viewport?.offsetLeft ?? 0;
-  const compactLandscapeKeyboard = deviceLayout !== 'desktop' && viewportHeight < 520 && viewportWidth > viewportHeight;
+  // Orientation comes from the layout viewport: the phone's own keyboard shrinks only the visual
+  // viewport, and a portrait phone with its keyboard up must not switch to the landscape layout.
+  const compactLandscapeKeyboard = deviceLayout !== 'desktop' && window.innerHeight < 520 && window.innerWidth > window.innerHeight;
   const phone = deviceLayout === 'phone';
   const phoneWide = phone && compactLandscapeKeyboard;
   const wideKeyGrid = compactLandscapeKeyboard && !phone;
   const keyboardOffset = Math.max(0, window.innerHeight - viewportHeight - viewportTop);
   const isDocked = deviceLayout !== 'desktop';
   const dockMaxHeight = Math.max(140, viewportHeight - 16);
+  // Typing into a bar text field on a phone: its own keyboard takes half the screen.
+  const textTyping = phone && mode === 'text' && keyboardOffset > 120;
   const compactHardwareMode = notationMode === 'chords' && deviceLayout === 'desktop' && !desktopKeysVisible && mode === 'common';
   const panelStyle: React.CSSProperties = deviceLayout === 'phone'
     ? {
@@ -1852,7 +1856,10 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
         width: viewportWidth,
         // All input modes follow their content; short viewports use compact rows.
         height: 'auto',
-        maxHeight: 'max(0px, calc(var(--phone-score-half-viewport, 50dvh) - var(--phone-score-top, 0px)))'
+        // While its own keyboard is up, the text panel may take all but a strip of the score.
+        maxHeight: textTyping
+          ? `${Math.max(0, viewportHeight - 96)}px`
+          : 'max(0px, calc(var(--phone-score-half-viewport, 50dvh) - var(--phone-score-top, 0px)))'
       }
     : deviceLayout === 'tablet'
       ? {
@@ -2390,7 +2397,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
         onClick={() => updateFields({ unisonMark: undefined }, `unison-mark:${sourceBar.id ?? session.target.barId}`)}
         aria-label={language === 'zh' ? '移除齊奏標記' : 'Remove unison mark'}
       ><span>{language === 'zh' ? '移除齊奏標記' : 'Remove unison mark'}</span><Trash2 size={15} aria-hidden="true" /></button>}
-      {!compactLandscapeKeyboard && voiceControls}
+      {!compactLandscapeKeyboard && !textTyping && voiceControls}
 
       {notationMode === 'chords' && mode === 'common' && (
         <>
@@ -2971,7 +2978,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
           ? setField('annotation', toggleAnnotationCue(sourceBar?.annotation, chip) ?? '')
           : setField(textField, valueOf(textField) === chip ? '' : chip);
         return (
-          <div className="bar-text-panel" data-text-fields-view="all">
+          <div className="bar-text-panel" data-text-fields-view="all" data-soft-keyboard={textTyping || undefined}>
             <div className="bar-text-fields">
               {fields.map(field => {
                 const value = valueOf(field.key);
@@ -2989,7 +2996,14 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
                 };
                 return (
                   <div key={field.key} className="bar-text-field" data-field={field.key} data-active={textField === field.key || undefined}
-                    onClick={() => setTextField(field.key)}>
+                    data-has-value={value ? true : undefined}
+                    onClick={(event) => {
+                      setTextField(field.key);
+                      // With the phone keyboard up, tapping another field's tag moves the typing there.
+                      if (textTyping && !(event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement)) {
+                        event.currentTarget.querySelector<HTMLElement>('input, textarea')?.focus({ preventScroll: true });
+                      }
+                    }}>
                     <span className="bar-text-field-tag" aria-hidden="true">{field.short}</span>
                     {field.key === 'annotation'
                       ? <textarea {...common} rows={Math.min(3, Math.max(1, value.split('\n').length))} />
@@ -3015,7 +3029,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
           </div>
         );
       })()}
-      {!compactLandscapeKeyboard && tempoControls}
+      {!compactLandscapeKeyboard && !textTyping && tempoControls}
     </div>
   );
 
@@ -3252,7 +3266,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
       role="dialog"
       aria-label={language === 'zh' ? '預覽快捷編輯' : 'Preview quick editor'}
       className="z-[5000] flex flex-col overflow-hidden rounded-t-[28px] border-x border-t border-white/80 bg-slate-200/95 shadow-[0_20px_60px_rgba(15,23,42,0.24)] backdrop-blur-xl"
-      style={{ ...panelStyle, paddingBottom: isDocked ? 'env(safe-area-inset-bottom)' : undefined }}
+      style={{ ...panelStyle, paddingBottom: textTyping ? '56px' : isDocked ? 'env(safe-area-inset-bottom)' : undefined }}
       onMouseDown={(event) => event.stopPropagation()}
       onTouchStart={(event) => event.stopPropagation()}
     >
@@ -3517,7 +3531,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
       </div>
       {deviceLayout === 'desktop' && !isPickup && !voiceTarget && <NotationColorControls label={previewColorLabel} language={language} selected={selectedPreviewColor} disabled={previewColorDisabled} persistent onSelect={applyPreviewColor}/>}
 
-      {deviceLayout !== 'desktop' && (
+      {deviceLayout !== 'desktop' && !textTyping && (
         <footer data-phone-key-row={phone || undefined} data-audition-footer={phoneAudition ? true : undefined} className="relative flex shrink-0 items-stretch gap-2 border-t border-white/70 bg-slate-200/90 px-2.5 py-2">
           {phone && editActions ? editActions : footerNavigation}
         </footer>
