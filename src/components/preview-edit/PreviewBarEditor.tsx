@@ -1939,6 +1939,11 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
       </button>;
     });
   };
+  // Phone rest sheet: a caption under each symbol, or why it can't be used right now.
+  const dockSymbolCaption = (zh: string, en: string, reason?: string | null) => dockPicker && activePicker === 'special'
+    ? <span data-dock-caption data-reason={reason ? true : undefined} aria-hidden="true">{reason ? reason.replace(/[。.]$/, '') : language === 'zh' ? zh : en}</span>
+    : null;
+  const REST_CAPTIONS: Record<string, [string, string]> = { quarter: ['四分休止', 'Quarter'], half: ['二分休止', 'Half'], whole: ['全休止', 'Whole'] };
   const renderChordRestKeys = (compact = false) => (compact ? CHORD_RESTS : [...CHORD_RESTS].reverse()).map(([symbol, base]) => {
     const disabledReason = offbeatSymbolError || (symbol === 'half' ? halfRestPlacementError : null);
     const tooltip = chordSymbolTooltip(symbol, disabledReason, compact ? undefined : RHYTHM_ADJACENT_NOTE_KEYS[base].key);
@@ -1951,6 +1956,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
       onClick={() => applyChordSymbol(symbol)}
       aria-label={CHORD_SYMBOL_OPTIONS[symbol].label[language]} aria-pressed={selected}>
       <span className="font-rhythm text-[22px] leading-none" aria-hidden="true">{getRestGlyph(base)}</span>
+      {!compact && dockSymbolCaption(...REST_CAPTIONS[symbol], disabledReason)}
     </button>;
   });
   const fieldClass = 'h-9 w-full rounded-xl border border-white/90 bg-white/95 px-3 text-sm font-semibold text-slate-800 shadow-inner outline-none transition focus:border-indigo-400 focus:ring-2 focus:ring-indigo-200/70';
@@ -2602,18 +2608,18 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
 
               {activePicker === 'special' && (
                 <div className="flex min-h-0 flex-1 flex-col gap-1.5">
-                  <div className="grid min-h-0 flex-1 grid-cols-8 gap-1.5">
+                  <div data-special-grid={dockPicker ? 'labeled' : undefined} className={dockPicker ? 'grid shrink-0 grid-cols-4 gap-1.5' : 'grid min-h-0 flex-1 grid-cols-8 gap-1.5'}>
                     <button type="button" className={`${buttonClass} min-h-0 px-0 text-base`} disabled={Boolean(offbeatSymbolError)}
                       {...chordSymbolTooltip('slash', offbeatSymbolError, '/')}
-                      onClick={() => applyChordSymbol('slash')} aria-label={language === 'zh' ? '拍點斜線' : 'Beat slash'}>/</button>
+                      onClick={() => applyChordSymbol('slash')} aria-label={language === 'zh' ? '拍點斜線' : 'Beat slash'}><span aria-hidden="true">/</span>{dockSymbolCaption('延長一拍', 'Hold beat', offbeatSymbolError)}</button>
                     <button type="button" className={`${buttonClass} min-h-0 px-0 text-xs`} {...chordSymbolTooltip('fill')}
-                      onClick={fillChordSymbolSlashes} aria-label={language === 'zh' ? '補滿延拍斜線' : 'Fill remaining slashes'}>/…</button>
+                      onClick={fillChordSymbolSlashes} aria-label={language === 'zh' ? '補滿延拍斜線' : 'Fill remaining slashes'}><span aria-hidden="true">/…</span>{dockSymbolCaption('補滿延長', 'Fill holds')}</button>
                     <button type="button" data-keyboard-repeat-key disabled={Boolean(offbeatSymbolError)}
                       {...chordSymbolTooltip('repeat', offbeatSymbolError)} className={`${buttonClass} min-h-0 px-0`}
-                      onClick={() => applyChordSymbol('repeat')} aria-label={CHORD_SYMBOL_OPTIONS.repeat.label[language]}><BarRepeatGlyph className="h-7 w-7 shrink-0" /></button>
+                      onClick={() => applyChordSymbol('repeat')} aria-label={CHORD_SYMBOL_OPTIONS.repeat.label[language]}><BarRepeatGlyph className="h-7 w-7 shrink-0" />{dockSymbolCaption('同上小節', 'Repeat bar', offbeatSymbolError)}</button>
                     <button type="button" data-shortcut-input="N.C." data-shortcut-details className={`${buttonClass} min-h-0 px-0`}
                       onClick={() => { applyChordKey('N.C.'); closeChordSymbolPicker(); }} aria-label="N.C."
-                      aria-description={language === 'zh' ? '無和弦。從這一拍起停止演奏和弦，直到下一個和弦。' : 'No chord. Stop playing harmony until the next chord.'}>N.C.</button>
+                      aria-description={language === 'zh' ? '無和弦。從這一拍起停止演奏和弦，直到下一個和弦。' : 'No chord. Stop playing harmony until the next chord.'}><span aria-hidden="true">N.C.</span>{dockSymbolCaption('無和弦', 'No chord')}</button>
                     {canEnterEighthChordRest
                       ? <button type="button" className={`${buttonClass} col-span-3 min-h-0 px-0 ${storedChord === '0_' ? activeButtonClass : ''}`}
                         onClick={insertEighthChordRest} aria-label={language === 'zh' ? '八分休止' : 'Eighth rest'}
@@ -2621,12 +2627,13 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
                         aria-description={language === 'zh' ? '在這一拍的後半（&）輸入八分休止。' : 'Enter an eighth rest at this & position.'}
                         data-shortcut-input="0_" data-shortcut-details>
                         <span className="font-rhythm text-[22px] leading-none" aria-hidden="true">{getRestGlyph('e')}</span>
+                        {dockSymbolCaption('八分休止', 'Eighth rest')}
                       </button>
                       : renderChordRestKeys()}
                     <div data-multi-rest-control className={`relative min-h-0 overflow-hidden rounded-[11px] border bg-white/95 shadow-[0_1px_0_rgba(15,23,42,0.18),0_2px_5px_rgba(15,23,42,0.10)] ${multiRestPlacementError ? 'border-slate-200 opacity-45' : 'border-indigo-300'}`}>
                       <button type="button" className="h-full w-full pt-2 text-slate-700 disabled:cursor-not-allowed" disabled={Boolean(multiRestPlacementError)}
                         {...chordSymbolTooltip('multi', multiRestPlacementError)} onClick={focusMultiRestCount}
-                        aria-label={CHORD_SYMBOL_OPTIONS.multi.label[language]}><MultiMeasureRestGlyph /></button>
+                        aria-label={CHORD_SYMBOL_OPTIONS.multi.label[language]}><MultiMeasureRestGlyph />{dockSymbolCaption('多小節休止', 'Multi-bar rest', multiRestPlacementError)}</button>
                       <input
                         ref={multiRestInputRef}
                         value={multiRestCount}
@@ -2648,12 +2655,12 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
                       />
                     </div>
                   </div>
-                  {(!phone || (!canEnterEighthChordRest && offbeatSymbolError)) && <p className="shrink-0 text-[10px] leading-tight text-slate-600" data-chord-rest-guide>
+                  {(!phone || (!dockPicker && !canEnterEighthChordRest && offbeatSymbolError)) && <p className="shrink-0 text-[10px] leading-tight text-slate-600" data-chord-rest-guide>
                     {canEnterEighthChordRest
                       ? (language === 'zh' ? 'K 八分休止' : 'K Eighth rest')
                       : offbeatSymbolError ?? (language === 'zh' ? 'G 全休止 · H 二分 · J 四分 · ↑／↓ 調時值' : 'G Whole · H Half · J Quarter · ↑/↓ Adjust duration')}
                   </p>}
-                  {(halfRestPlacementError || multiRestPlacementError || multiRestActionError) && <p role="status" className="shrink-0 truncate text-[11px] font-bold text-amber-700">{multiRestActionError || halfRestPlacementError || multiRestPlacementError}</p>}
+                  {(dockPicker ? multiRestActionError : (halfRestPlacementError || multiRestPlacementError || multiRestActionError)) && <p role="status" className="shrink-0 truncate text-[11px] font-bold text-amber-700">{multiRestActionError || halfRestPlacementError || multiRestPlacementError}</p>}
                 </div>
               )}
 

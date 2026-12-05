@@ -2538,13 +2538,15 @@ describe('PreviewBarEditor', () => {
     expect(blockedCount).toBeDisabled();
     expect(blockedCount).toHaveAttribute('data-shortcut-hint', 'Alt+Shift+0');
     expect(blockedCount).not.toHaveAttribute('aria-keyshortcuts');
-    expect(screen.getByRole('status')).toHaveTextContent('只能放在第一拍');
+    // On the phone sheet the reason sits on the key itself rather than in a status line.
+    expect(blockedCount).toHaveAccessibleDescription(expect.stringContaining('只能放在第一拍'));
+    expect(blockedCount).toHaveTextContent('只能放在第一拍');
 
     const occupiedFirstBeat = createPreviewEditSession({ song, target: firstBeatTarget, inputMode: 'letters' });
     rerenderSession(occupiedFirstBeat);
     expect(restMenu).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByRole('button', { name: '輸入多小節休止數量' })).toBeDisabled();
-    expect(screen.getByRole('status')).toHaveTextContent('請先清空');
+    expect(screen.getByRole('button', { name: '輸入多小節休止數量' })).toHaveTextContent('請先清空');
   });
 
   it('focuses the multi-measure rest count from its shortcut without writing a rest', async () => {

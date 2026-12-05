@@ -3137,6 +3137,13 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     PREVIEW_MAX_SCALE,
     Math.max(PREVIEW_MIN_SCALE, previewViewportWidth / Math.max(1, sheetMetrics.width))
   );
+  // Name the two fits people actually pick instead of a percentage that means little on a chart.
+  const previewZoomFit = Math.abs(previewScale - previewFitHeightScale) < 0.01 ? 'height'
+    : Math.abs(previewScale - previewFitWidthScale) < 0.01 ? 'width' : null;
+  const previewZoomLabel = previewZoomFit === 'height' ? (language === 'zh' ? '高度' : 'Height')
+    : previewZoomFit === 'width' ? (language === 'zh' ? '寬度' : 'Width') : `${previewScalePercent}%`;
+  const previewZoomNextLabel = previewZoomFit === 'height'
+    ? (language === 'zh' ? '點一下符合寬度' : 'Tap to fit width') : (language === 'zh' ? '點一下符合高度' : 'Tap to fit height');
   useEffect(() => {
     if (!canEditTeamSongs && showArchivedSongs) {
       setShowArchivedSongs(false);
@@ -3340,6 +3347,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   const parentProjectName = selectedProject?.name ?? selectedJoinedProject?.name;
   const backToList = parentProjectName ? (language === 'zh' ? `返回「${parentProjectName}」的歌單` : `Back to setlists in ${parentProjectName}`)
     : isSetlistRoot ? backToDirectory : (language === 'zh' ? `返回${selectedProjectFilterLabel}` : `Back to ${selectedProjectFilterLabel}`);
+  const phoneWorkspaceName = activeCloudLibrary?.name;
   const activeAppViewLabel = activeAppView === 'about'
     ? copy.about
     : activeAppView === 'help'
@@ -14367,7 +14375,12 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                 ?? authUiMessage
                 ?? (isLoadingCloudWorkspace
                   ? copy.cloudSyncSyncing
-                  : (!isAuthenticated ? copy.localModeWarning : syncStatusLabel))}
+                  : (!isAuthenticated
+                    ? (isPhoneViewport
+                      // One line on a phone; the full warning is a tap away.
+                      ? <button type="button" data-local-mode-short className="truncate text-left underline decoration-dotted underline-offset-2" onClick={() => toast.info(copy.localModeWarning)}>{copy.localModeShort}</button>
+                      : copy.localModeWarning)
+                    : syncStatusLabel))}
             </p>
             {!authUiError && !authUiMessage && !isLoadingCloudWorkspace && !isAuthenticated && (
               <button type="button" data-dismiss-local-mode-banner
@@ -14444,8 +14457,9 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
 
                 <img src={logoSrc} alt="ChordMaster" className="h-9 w-9 rounded-xl shadow-sm ring-1 ring-gray-200" />
 
-                <div className="min-w-0 flex-1">
-                  <div className="flex min-w-0 items-center gap-1.5"><span className="truncate text-sm font-bold tracking-tight text-[color:var(--color-text)]">{APP_NAME}</span>{connectionIndicator}</div>
+                {/* The logo already says ChordMaster; give its line to what's open and where. */}
+                <div className="min-w-0 flex-1" data-phone-title>
+                  <div className="flex min-w-0 items-center gap-1.5"><span className="truncate text-sm font-bold tracking-tight text-[color:var(--color-text)]">{activeAppViewLabel}</span></div>
                   <div className="mt-0.5 flex min-w-0 items-center gap-1.5">
                     {isSheetView ? (
                       <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
@@ -14456,7 +14470,10 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                         {workspaceModeBadge}
                       </span>
                     ) : null}
-                    <span className="truncate text-[11px] font-medium text-gray-500">{activeAppViewLabel}</span>
+                    {connectionIndicator}
+                    {phoneWorkspaceName && phoneWorkspaceName !== activeAppViewLabel
+                      ? <span className="truncate text-[11px] font-medium text-gray-500">{phoneWorkspaceName}</span>
+                      : !isSheetView ? <span className="truncate text-[11px] font-medium text-gray-500">{APP_NAME}</span> : null}
                   </div>
                 </div>
 
@@ -16020,9 +16037,12 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                     onClick={handleResetPreviewZoom}
                     disabled={isLyricsMode && isLyricsReading}
                     className="ui-press inline-flex h-9 min-w-[3.75rem] items-center justify-center rounded-lg px-2 text-xs font-semibold tabular-nums text-gray-700 transition-colors hover:bg-gray-100 hover:text-indigo-600 sm:min-w-[4rem]"
-                    title={copy.resetPreviewZoom}
+                    key={isLyricsMode && isLyricsReading ? 'lyrics' : previewZoomLabel}
+                    title={previewZoomNextLabel}
+                    aria-label={`${language === 'zh' ? '縮放' : 'Zoom'} ${isLyricsMode && isLyricsReading ? '100%' : previewZoomLabel}，${previewZoomNextLabel}`}
+                    data-zoom-fit={previewZoomFit ?? undefined}
                   >
-                    {isLyricsMode && isLyricsReading ? '100' : previewScalePercent}%
+                    {isLyricsMode && isLyricsReading ? '100%' : previewZoomLabel}
                   </button>
                   <button
                     type="button"
