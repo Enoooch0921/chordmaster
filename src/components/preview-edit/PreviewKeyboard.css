@@ -1041,3 +1041,33 @@
   box-shadow: 0 0 0 2px var(--keyboard-active) !important;
 }
 }
+
+/* Phone: icon-only function keys carry a small caption, so 休止 / 房子 / 反覆 read at a glance. */
+[data-phone-note-dock] [data-keyboard-surface] button[data-key-hint] { padding-bottom: 11px !important; }
+[data-phone-note-dock] [data-keyboard-surface] button[data-key-hint]::before {
+  content: attr(data-key-hint);
+  position: absolute;
+  inset-inline: 0;
+  bottom: 2px;
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1;
+  text-align: center;
+  white-space: nowrap;
+  color: var(--keyboard-muted);
+  pointer-events: none;
+}
+[data-phone-note-dock] [data-keyboard-surface] button[data-key-hint][aria-pressed="true"]::before,
+[data-phone-note-dock] [data-keyboard-surface] button[data-key-hint].keyboard-key-active::before { color: inherit; }
+[data-phone-note-dock] [data-keyboard-surface] button[data-key-hint] svg { max-height: 20px; }
+
+/* Phone: quick chord chips fade out at the edge, so a clipped chip reads as "scroll for more". */
+[data-phone-note-dock] .keyboard-quick-chips:not(.bar-text-chips) {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+  padding-inline-end: 24px;
+}
+
+/* Phone: copy and paste keep their familiar icons only, giving previous/next beat room for their words. */
+[data-phone-key-row] [data-keyboard-common-actions] > :is([data-keyboard-edit-action="copy"], [data-keyboard-edit-action="paste"]) > span { display: none; }
+[data-phone-key-row] [data-keyboard-common-actions] > :is([data-keyboard-edit-action="copy"], [data-keyboard-edit-action="paste"]) { min-width: 40px; }
