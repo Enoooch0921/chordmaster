@@ -499,6 +499,8 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
   const multiRestFocusRequested = React.useRef(false);
   const keepTextModeRef = React.useRef(false);
   const [textField, setTextField] = React.useState<BarTextField>('annotation');
+  const [textFieldFocused, setTextFieldFocused] = React.useState(false);
+  React.useEffect(() => { if (mode !== 'text') setTextFieldFocused(false); }, [mode]);
 
   const located = findSongBar(session.draftSong, session.target);
   const bar = located?.bar;
@@ -1850,7 +1852,9 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
   const isDocked = deviceLayout !== 'desktop';
   const dockMaxHeight = Math.max(140, viewportHeight - 16);
   // Typing into a bar text field on a phone: its own keyboard takes half the screen.
-  const textTyping = phone && mode === 'text' && keyboardOffset > 120;
+  // A focused field means the phone's keyboard is up even when the viewport doesn't say so
+  // (third-party keyboards pan the page instead of shrinking the visual viewport).
+  const textTyping = phone && mode === 'text' && (textFieldFocused || keyboardOffset > 120);
   const compactHardwareMode = notationMode === 'chords' && deviceLayout === 'desktop' && !desktopKeysVisible && mode === 'common';
   const panelStyle: React.CSSProperties = deviceLayout === 'phone'
     ? {
@@ -2990,7 +2994,12 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
           ? setField('annotation', toggleAnnotationCue(sourceBar?.annotation, chip) ?? '')
           : setField(textField, valueOf(textField) === chip ? '' : chip);
         return (
-          <div className="bar-text-panel" data-text-fields-view="all" data-soft-keyboard={textTyping || undefined}>
+          <div className="bar-text-panel" data-text-fields-view="all" data-soft-keyboard={textTyping || undefined}
+            onFocusCapture={event => { if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) setTextFieldFocused(true); }}
+            onBlurCapture={event => {
+              const next = event.relatedTarget;
+              if (!(next instanceof HTMLInputElement || next instanceof HTMLTextAreaElement) || !event.currentTarget.contains(next)) setTextFieldFocused(false);
+            }}>
             <div className="bar-text-fields">
               {fields.map(field => {
                 const value = valueOf(field.key);
@@ -3278,7 +3287,7 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
       role="dialog"
       aria-label={language === 'zh' ? '預覽快捷編輯' : 'Preview quick editor'}
       className="z-[5000] flex flex-col overflow-hidden rounded-t-[28px] border-x border-t border-white/80 bg-slate-200/95 shadow-[0_20px_60px_rgba(15,23,42,0.24)] backdrop-blur-xl"
-      style={{ ...panelStyle, paddingBottom: textTyping ? '56px' : isDocked ? 'env(safe-area-inset-bottom)' : undefined }}
+      style={{ ...panelStyle, paddingBottom: textTyping ? '72px' : isDocked ? 'env(safe-area-inset-bottom)' : undefined }}
       onMouseDown={(event) => event.stopPropagation()}
       onTouchStart={(event) => event.stopPropagation()}
     >

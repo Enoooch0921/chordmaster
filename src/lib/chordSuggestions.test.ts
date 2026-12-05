@@ -38,3 +38,10 @@ it('uses chords earlier in the same bar as the previous chord', () => {
   const degrees = getChordSuggestionDegrees(song, { sectionIndex: 0, barIndex: 2, chordsBefore: 2 });
   expect(degrees[0]).toBe('1');
 });
+
+it('suggests the chord without its push, accent or fermata marks', () => {
+  const song = score([{ chords: ['A/C#<', 'F#m7<', 'D^', 'E~'] }, { chords: [] }], { originalKey: 'A', currentKey: 'A' });
+  const degrees = getChordSuggestionDegrees(song, { sectionIndex: 0, barIndex: 1, chordsBefore: 0 });
+  expect(degrees.every(degree => !/[<>‹^~]/.test(degree))).toBe(true);
+  expect(degrees).toEqual(expect.arrayContaining(['1/3', '6m7', '4', '5']));
+});

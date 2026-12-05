@@ -36,6 +36,7 @@ export default function ChordAuditionSettings({ children, open: controlled, hidd
   const [hasOpened, setHasOpened] = useState(open);
   if (open && !hasOpened) setHasOpened(true);
   const trigger = useRef<HTMLButtonElement>(null);
+  const closedByTouchAt = useRef(-Infinity);
   const panel = useRef<HTMLDivElement>(null);
   const id = useId();
   const title = scope === 'practice' ? (zh ? '練唱設定' : 'Practice settings') : (zh ? '試聽設定' : 'Audition settings');
@@ -64,7 +65,17 @@ export default function ChordAuditionSettings({ children, open: controlled, hidd
   return <>
     <button ref={trigger} type="button" className="chord-audition-scope" title={title} aria-label={title}
       aria-controls={open ? id : undefined} aria-haspopup="dialog" aria-expanded={open}
-      onClick={() => setOpen(!open)}>
+      onPointerDown={event => {
+        // A finger on the open menu's own button closes it right away, so the close never
+        // depends on iOS delivering the click that follows (or that click reopening it).
+        if (!open || event.pointerType === 'mouse') return;
+        closedByTouchAt.current = performance.now();
+        close();
+      }}
+      onClick={() => {
+        if (performance.now() - closedByTouchAt.current < 700) return;
+        setOpen(!open);
+      }}>
       {toolbarButton ? <SlidersHorizontal size={16} aria-hidden="true" />
         : <ChevronDown size={15} aria-hidden="true" className={`ui-motion-chevron ${open ? 'rotate-180' : ''}`} />}
     </button>

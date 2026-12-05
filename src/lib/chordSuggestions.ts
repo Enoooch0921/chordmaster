@@ -1,6 +1,7 @@
 import type { Song } from '../types';
 import { getNashvilleNumber, isNashville } from '../utils/musicUtils';
 import { getSongKeyStates } from './songEditing';
+import { TRAILING_CHORD_MODIFIERS, stripChordTimingArrows } from '../utils/chordModifiers';
 
 /** Fallback row when the song has little to learn from: in-key colours the main keys can't reach in one tap. */
 export const DIATONIC_WORSHIP_DEGREES = ['1/3', '5/7', '4/6', '6m7', '2m7', '4maj7', '5sus4'] as const;
@@ -33,7 +34,8 @@ export interface ChordSuggestionPosition {
 }
 
 const toDegree = (chord: string, key: string): string | null => {
-  const trimmed = chord.trim();
+  // Suggest the harmony only: a push, accent or fermata belongs to that one beat.
+  const trimmed = stripChordTimingArrows(chord.trim().replace(TRAILING_CHORD_MODIFIERS, '')).trim();
   if (!trimmed || trimmed === '%' || trimmed === '/' || /^N\.?C\.?$/i.test(trimmed)
     || /^\|\d*\|$/.test(trimmed) || /^0(?:_|h|w)?$/i.test(trimmed)) return null;
   const degree = isNashville(trimmed) ? trimmed : getNashvilleNumber(trimmed, key as never);
