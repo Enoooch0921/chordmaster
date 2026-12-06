@@ -12282,6 +12282,13 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     setSyncStatus('saved');
   };
 
+  const SHARE_PROGRESS_TOAST_ID = 'share-link-progress';
+  // Syncing the songs and minting a link can take seconds; say so right away.
+  const showShareProgress = (count = 1) => toast.loading(language === 'zh'
+    ? (count > 1 ? `正在準備 ${count} 首歌曲的分享連結…` : '正在準備分享連結…')
+    : (count > 1 ? `Preparing a share link for ${count} songs…` : 'Preparing share link…'), { id: SHARE_PROGRESS_TOAST_ID });
+  const hideShareProgress = () => toast.dismiss(SHARE_PROGRESS_TOAST_ID);
+
   const handleCreateProjectShareLink = async (projectId: string) => {
     if (creatingProjectShareLinkId) {
       // Already in flight for some project — ignore the repeat tap so we don't
@@ -12305,6 +12312,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
 
     const releaseCloudMutation = beginCloudMutation();
     setCreatingProjectShareLinkId(projectId);
+    showShareProgress();
     try {
       if (ownedProject) {
         await ensureShareResourceIsSynced('project', projectId);
@@ -12326,6 +12334,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       const localizedReason = isShareAuthErrorMessage(reason) ? copy.shareAuthRequired : reason;
       toast.error(copy.shareFailedWithReason.replace('{reason}', localizedReason));
     } finally {
+      hideShareProgress();
       setCreatingProjectShareLinkId(null);
       releaseCloudMutation();
     }
@@ -12364,6 +12373,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       setCreatingSetlistShareLinkId(resourceId);
     }
     const releaseCloudMutation = beginCloudMutation();
+    showShareProgress();
     try {
       await ensureShareResourceIsSynced(resourceType, resourceId);
       if (cloudRepositoryRef.current !== repository || activeLibraryIdRef.current !== requestLibraryId) return;
@@ -12398,6 +12408,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
 
       toast.error(copy.shareFailedWithReason.replace('{reason}', localizedReason));
     } finally {
+      hideShareProgress();
       if (resourceType === 'setlist') setCreatingSetlistShareLinkId(null);
       releaseCloudMutation();
     }
@@ -12429,6 +12440,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     const isCurrent = () => cloudRepositoryRef.current === repository && activeLibraryIdRef.current === requestLibraryId;
     songShareInFlight.current = true;
     const releaseCloudMutation = beginCloudMutation();
+    showShareProgress(orderedSongs.length);
     try {
       setIsCreatingSongShare(true);
       setSyncStatus('syncing');
@@ -12465,6 +12477,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       const reason = error instanceof Error && error.message.trim() ? error.message.trim() : copy.shareFailed;
       toast.error(copy.shareFailedWithReason.replace('{reason}', isShareAuthErrorMessage(reason) ? copy.shareAuthRequired : reason));
     } finally {
+      hideShareProgress();
       songShareInFlight.current = false;
       setIsCreatingSongShare(false);
       releaseCloudMutation();

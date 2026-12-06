@@ -197,8 +197,9 @@ const QUALITY_DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
 const EXPANDED_QUALITIES = ['9', 'maj9', 'm9', '11', 'm11', '13', 'm13', 'mMaj7', 'm7b5', '7sus4', '7b5', '7#5', '7b9', '7#9', '7#11', '7b13', 'add2', 'add11'];
 const PICKER_QUALITIES = ['maj7', 'sus2', 'sus4', 'add9', 'm6', 'dim7', 'aug', ...EXPANDED_QUALITIES];
 // Phone picker: the worship-chart staples first, the rest one tap away.
-const PHONE_COMMON_QUALITIES = ['sus4', 'sus2', 'add9', '2', 'maj7', '7sus4', 'm7b5', 'dim7'];
-const PHONE_MORE_QUALITIES = PICKER_QUALITIES.filter(quality => !PHONE_COMMON_QUALITIES.includes(quality));
+const PHONE_COMMON_QUALITIES = ['sus4', 'sus2', 'add9', 'maj7', '7sus4', 'm7b5', 'dim7', 'aug'];
+// Bare extensions (2, 9, 11, 13) are just the number keys on the main keyboard.
+const PHONE_MORE_QUALITIES = PICKER_QUALITIES.filter(quality => !PHONE_COMMON_QUALITIES.includes(quality) && !/^\d+$/.test(quality));
 const TIME_SIGNATURES = ['2/2', '3/2', '2/4', '3/4', '4/4', '5/4', '6/4', '7/4', '3/8', '5/8', '6/8', '7/8', '9/8', '12/8'];
 const ENDINGS = ['1', '2', '3', '1,2'];
 const RHYTHM_NUMBER_MAP: Record<string, 'w' | 'h' | 'q' | 'e' | 's'> = { '1': 'w', '2': 'h', '4': 'q', '8': 'e', '6': 's' };
