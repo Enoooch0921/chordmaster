@@ -2696,19 +2696,6 @@ describe('PreviewBarEditor', () => {
     }
   });
 
-  it('changes key from a picker in the phone keyboard dock instead of a floating popover', async () => {
-    const user = userEvent.setup();
-    const source = { ...song, sections: [{ ...song.sections[0], bars: [{ id: 'bar-1', chords: ['C'] }] }] };
-    const { onApplyDraft } = renderEditor({ session: createPreviewEditSession({ song: source, target: { ...target, slotIndex: 0 }, inputMode: 'letters' }), deviceLayout: 'phone' });
-    await user.click(screen.getByRole('button', { name: '轉調' }));
-    const picker = document.querySelector('[data-keyboard-picker="key"]') as HTMLElement;
-    expect(picker).toBeTruthy();
-    expect(document.querySelector('.ui-anchored-panel')).toBeNull();
-    await user.click(within(picker).getByRole('button', { name: 'D' }));
-    expect((onApplyDraft.mock.calls.at(-1)?.[0] as Song).sections[0].bars[0].keyChangeTo).toBeTruthy();
-    await waitFor(() => expect(document.querySelector('[data-keyboard-picker="key"]')).toBeNull());
-  });
-
   it('keeps sus/add on the phone keyboard, folds alt/+ into 種類 and repeats, endings and navigation into one 記號 key', async () => {
     const user = userEvent.setup();
     const source = { ...song, sections: [{ ...song.sections[0], bars: [{ id: 'bar-1', chords: ['C'] }] }] };

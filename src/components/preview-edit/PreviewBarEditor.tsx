@@ -147,7 +147,7 @@ import { PREVIEW_KEYBOARD_LAYOUT_EVENT, usePreviewKeyboardPosition } from '../..
 import { usePreviewKeyboardScale, MIN_KEYBOARD_SCALE, MAX_KEYBOARD_SCALE, KEYBOARD_SCALE_STEP } from '../../hooks/usePreviewKeyboardScale';
 
 type KeyboardMode = 'common' | 'advanced' | 'symbols' | 'text';
-type KeyboardPicker = 'quality' | 'key' | 'time' | 'special' | 'articulation' | 'ending' | 'navigation' | 'barline' | 'marks' | 'structure' | 'bar' | null;
+type KeyboardPicker = 'quality' | 'time' | 'special' | 'articulation' | 'ending' | 'navigation' | 'barline' | 'marks' | 'structure' | 'bar' | null;
 type StructureAction = 'insert-before' | 'insert-after' | 'duplicate' | 'copy-bar' | 'paste-bar-after' | 'delete' | 'split-section' | 'insert-section-after';
 
 interface PickerAnchor {
@@ -197,8 +197,6 @@ const QUALITY_DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
 const EXPANDED_QUALITIES = ['9', 'maj9', 'm9', '11', 'm11', '13', 'm13', 'mMaj7', 'm7b5', '7sus4', '7b5', '7#5', '7b9', '7#9', '7#11', '7b13', 'add2', 'add11'];
 const PICKER_QUALITIES = ['maj7', 'sus2', 'sus4', 'add9', 'm6', 'dim7', 'aug', ...EXPANDED_QUALITIES];
 // Phone picker: the worship-chart staples first, the rest one tap away.
-// Phone key-change picker lives in the keyboard dock instead of a floating popover.
-const PHONE_KEY_CHOICES: Key[] = ['C', 'C#', 'Db', 'D', 'Eb', 'E', 'F', 'F#', 'Gb', 'G', 'G#', 'Ab', 'A', 'Bb', 'B'];
 const PHONE_COMMON_QUALITIES = ['sus4', 'sus2', 'add9', 'maj7', '7sus4', 'm7b5', 'dim7', 'aug'];
 // Bare extensions (2, 9, 11, 13) are just the number keys on the main keyboard.
 const PHONE_MORE_QUALITIES = PICKER_QUALITIES.filter(quality => !PHONE_COMMON_QUALITIES.includes(quality) && !/^\d+$/.test(quality));
@@ -2240,7 +2238,6 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
       : '|:';
   const pickerTitles: Record<Exclude<KeyboardPicker, null>, string> = {
     quality: language === 'zh' ? '更多和弦種類' : 'More chord qualities',
-    key: language === 'zh' ? '轉調' : 'Key change',
     time: language === 'zh' ? '小節拍號' : 'Time signature',
     special: language === 'zh' ? '休止與整小節符號' : 'Rests and whole-bar symbols',
     articulation: language === 'zh' ? '演奏記號' : 'Articulation',
@@ -2253,7 +2250,6 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
   };
   const pickerDimensions: Record<Exclude<KeyboardPicker, null>, { width: number; height: number }> = {
     quality: { width: 360, height: phone ? 264 : 210 },
-    key: { width: 360, height: 230 },
     time: { width: 370, height: 174 },
     special: { width: 360, height: 126 },
     articulation: { width: 290, height: 146 },
@@ -2484,13 +2480,6 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
           {(!wideKeyGrid || chordKeyPage === 'tools') && <>
           <div className={`grid min-h-0 ${phone ? 'grid-cols-5' : 'grid-cols-12'} gap-1.5`} data-chord-key-row="modifiers" data-key-surface="utility">
             <button type="button" data-picker-trigger="time" className={`${utilityKeyClass} min-h-0 px-0 ${bar.timeSignature ? activeButtonClass : ''}`} onClick={(event) => openPicker('time', event.currentTarget)} aria-label={language === 'zh' ? '選擇小節拍號' : 'Choose time signature'} aria-keyshortcuts={CHORD_FUNCTION_SHORTCUTS.time} aria-haspopup="dialog" aria-expanded={activePicker === 'time'}>{effectiveBarTimeSignature}</button>
-            {phone ? (
-            <button type="button" data-picker-trigger="key" className={`${utilityKeyClass} min-h-0 px-0 text-[11px] font-black ${barTargetKey ? activeButtonClass : ''}`}
-              onClick={event => openPicker('key', event.currentTarget)} aria-haspopup="dialog" aria-expanded={activePicker === 'key'} aria-label={pickerTitles.key}
-              title={bar.chordKeyUnspecified ? (language === 'zh' ? '轉Key：目的調未標' : 'Key change: destination unspecified') : barTargetKey ? (language === 'zh' ? `轉Key：${barTargetKey}` : `Key change: ${barTargetKey}`) : (language === 'zh' ? `轉Key：沿用 ${barDisplayBaseKey}` : `Key change: inherit ${barDisplayBaseKey}`)}>
-              {bar.chordKeyUnspecified ? (language === 'zh' ? '未標' : '?') : barTargetKey ?? (language === 'zh' ? '轉調' : 'Key')}
-            </button>
-            ) : (
             <KeyPicker
               value={barTargetKey ?? null}
               onChange={applyBarKey}
@@ -2510,10 +2499,9 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
               buttonClassName={`!h-full !min-h-0 !w-full !min-w-0 !rounded-[11px] !px-0 [&>svg]:!text-inherit !shadow-[0_1px_0_rgba(15,23,42,0.18),0_2px_5px_rgba(15,23,42,0.10)] ${barTargetKey ? activeButtonClass : '!border-white/40 !bg-slate-300/75 !text-slate-700 hover:!bg-white dark:!bg-[var(--color-surface-raised)] dark:!text-[var(--color-text)] dark:!border-[var(--color-border)] dark:hover:!bg-[var(--color-surface-muted)]'}`}
               valueTextClassName="!text-[11px] !font-black !text-inherit"
               metaTextClassName="hidden"
-              hideTriggerIcon={false}
+              hideTriggerIcon={deviceLayout === 'phone'}
               panelZIndex={5300}
             />
-            )}
             {!phone && <>
             <button type="button" data-keyboard-repeat-key disabled={Boolean(offbeatSymbolError)} {...chordSymbolTooltip('repeat', offbeatSymbolError)}
               className={`${utilityKeyClass} min-h-0 px-0`} onClick={() => applyChordSymbol('repeat')}
@@ -2641,19 +2629,6 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
                 </div>
               )}
 
-              {activePicker === 'key' && (
-                <div data-picker-layout="key-grid" className="flex min-h-0 flex-1 flex-col gap-1.5">
-                  <div className="flex h-9 shrink-0 items-center gap-1.5">
-                    <button type="button" className={`${buttonClass} h-9 min-h-0 flex-1 ${!barTargetKey ? activeButtonClass : ''}`} aria-pressed={!barTargetKey}
-                      onClick={() => { applyBarKey(null); setActivePicker(null); }}>{language === 'zh' ? `不轉（${barDisplayBaseKey}）` : `Inherit (${barDisplayBaseKey})`}</button>
-                  </div>
-                  <div className="grid min-h-0 flex-1 grid-cols-5 gap-1">
-                    {PHONE_KEY_CHOICES.map(key => <button key={key} type="button" aria-pressed={barTargetKey === key}
-                      className={`${buttonClass} min-h-0 px-0 text-base font-bold ${barTargetKey === key ? activeButtonClass : ''}`}
-                      onClick={() => { applyBarKey(key); setActivePicker(null); }}>{key}</button>)}
-                  </div>
-                </div>
-              )}
               {activePicker === 'time' && (
                 <div data-picker-layout="time-grid" className="flex min-h-0 flex-1 flex-col gap-1.5">
                   <div className="grid min-h-0 flex-1 grid-cols-7 gap-1">
