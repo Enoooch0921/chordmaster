@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { Song } from '../../types';
 import { createPreviewEditSession } from '../../lib/previewEditSession';
@@ -171,5 +171,54 @@ describe('PreviewSectionTitleEditor', () => {
     expect(screen.getByRole('listbox', { name: '段落名稱建議' })).toBeInTheDocument();
     expect(screen.queryByRole('option', { name: 'in' })).not.toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'Intro' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('keeps the field and suggestions inside the visible area when the iOS keyboard is open', () => {
+    const originalViewport = window.visualViewport;
+    const originalInnerHeight = window.innerHeight;
+    // iOS: innerHeight stays at the full screen while the keyboard covers the lower half.
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 844 });
+    Object.defineProperty(window, 'visualViewport', {
+      configurable: true,
+      value: Object.assign(new EventTarget(), { offsetLeft: 0, offsetTop: 0, width: 390, height: 420, scale: 1 })
+    });
+    try {
+      const lowTarget = { ...target, anchorRect: { left: 20, top: 330, right: 100, bottom: 358, width: 80, height: 28 } };
+      render(
+        <PreviewSectionTitleEditor
+          session={createPreviewEditSession({ song, target: lowTarget, inputMode: 'letters' })}
+          language="zh"
+          isMobile
+          onChange={vi.fn()}
+          onDone={vi.fn()}
+          onCancel={vi.fn()}
+        />
+      );
+      const input = screen.getByRole('textbox', { name: '段落名稱' });
+      fireEvent.change(input, { target: { value: 'v' } });
+      const listbox = screen.getByRole('listbox', { name: '段落名稱建議' });
+      // Not enough room between the field and the keyboard, so the list opens upward.
+      expect(listbox.style.bottom).toBe('calc(100% + 6px)');
+      expect(listbox.style.top).toBe('');
+
+      const highTarget = { ...target, anchorRect: { left: 20, top: 600, right: 100, bottom: 628, width: 80, height: 28 } };
+      cleanup();
+      render(
+        <PreviewSectionTitleEditor
+          session={createPreviewEditSession({ song, target: highTarget, inputMode: 'letters' })}
+          language="zh"
+          isMobile
+          onChange={vi.fn()}
+          onDone={vi.fn()}
+          onCancel={vi.fn()}
+        />
+      );
+      // A row that is now behind the keyboard pulls the field back above it.
+      const shell = screen.getByRole('textbox', { name: '段落名稱' }).closest<HTMLElement>('[data-preview-section-title-editor]')!;
+      expect(parseFloat(shell.style.top) + parseFloat(shell.style.height)).toBeLessThanOrEqual(420);
+    } finally {
+      Object.defineProperty(window, 'visualViewport', { configurable: true, value: originalViewport });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalInnerHeight });
+    }
   });
 });

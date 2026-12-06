@@ -7,6 +7,7 @@ import type { PreviewEditorDeviceLayout } from '../../lib/previewEditorLayout';
 import { useUiMotion } from '../../hooks/useUiMotion';
 import { backdropVariants, drawerVariants, popoverVariants } from '../../lib/uiMotion';
 import { PresenceSurface } from '../ui/InteractionMotion';
+import { getVisibleBounds } from '../../hooks/viewportBounds';
 
 interface PreviewSectionActionMenuProps {
   language: AppLanguage;
@@ -146,16 +147,19 @@ const PreviewSectionActionMenu: React.FC<PreviewSectionActionMenuProps> = ({
 
   const width = 256;
   const margin = 12;
+  const visible = getVisibleBounds();
+  const visibleRight = visible.left + visible.width;
+  const visibleBottom = visible.top + visible.height;
   const left = Math.min(
-    Math.max(margin, anchorRect.left),
-    Math.max(margin, window.innerWidth - width - margin)
+    Math.max(visible.left + margin, anchorRect.left),
+    Math.max(visible.left + margin, visibleRight - width - margin)
   );
   const estimatedHeight = 284;
-  const opensAbove = anchorRect.bottom + estimatedHeight + margin > window.innerHeight
-    && anchorRect.top > estimatedHeight + margin;
+  const opensAbove = anchorRect.bottom + estimatedHeight + margin > visibleBottom
+    && anchorRect.top - visible.top > estimatedHeight + margin;
   const top = opensAbove
-    ? Math.max(margin, anchorRect.top - estimatedHeight - 8)
-    : Math.max(margin, Math.min(anchorRect.bottom + 8, window.innerHeight - estimatedHeight - margin));
+    ? Math.max(visible.top + margin, anchorRect.top - estimatedHeight - 8)
+    : Math.max(visible.top + margin, Math.min(anchorRect.bottom + 8, visibleBottom - estimatedHeight - margin));
 
   return (
     <>

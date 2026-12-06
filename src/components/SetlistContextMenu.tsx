@@ -4,6 +4,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Archive, ArchiveRestore, Copy, FolderInput, Trash2, CheckSquare, Share2 } from 'lucide-react';
 import type { AppLanguage } from '../types';
+import { getVisibleBounds } from '../hooks/viewportBounds';
 
 interface SetlistContextMenuProps {
   language: AppLanguage;
@@ -30,9 +31,10 @@ export default function SetlistContextMenu({ language, title, archived, x, y, on
     const menu = menuRef.current;
     if (!menu) return;
     const rect = menu.getBoundingClientRect();
+    const visible = getVisibleBounds();
     setPosition({
-      left: Math.max(8, Math.min(x, window.innerWidth - rect.width - 8)),
-      top: Math.max(8, Math.min(y, window.innerHeight - rect.height - 8))
+      left: Math.max(visible.left + 8, Math.min(x, visible.left + visible.width - rect.width - 8)),
+      top: Math.max(visible.top + 8, Math.min(y, visible.top + visible.height - rect.height - 8))
     });
     menu.querySelector<HTMLButtonElement>('button')?.focus({ preventScroll: true });
   }, [x, y, present]);

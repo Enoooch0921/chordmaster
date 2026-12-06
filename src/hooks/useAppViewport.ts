@@ -4,12 +4,20 @@ import { useCallback, useLayoutEffect, useRef, type RefObject } from 'react';
 /** Keep the application in the visual viewport; only its own scroll panes move. */
 export function useAppViewport(overlay?: RefObject<HTMLDivElement | null>, overlayVisible = false) {
   const root = useRef<HTMLDivElement | null>(null);
+  const resting = useRef<{ width: number; height: number } | null>(null);
   const update = useCallback(() => {
     const viewport = window.visualViewport;
     if (viewport && Math.abs(viewport.scale - 1) > 0.01) return;
     const active = document.activeElement;
     const editing = canOpenSoftwareKeyboard(active);
-    const keyboard = Boolean(editing && viewport && viewport.height + viewport.offsetTop < window.innerHeight - 1);
+    const visibleBottom = viewport ? viewport.height + viewport.offsetTop : window.innerHeight;
+    if (!editing || resting.current?.width !== window.innerWidth) {
+      resting.current = { width: window.innerWidth, height: Math.max(window.innerHeight, visibleBottom) };
+    }
+    // Some third-party keyboards shrink the layout viewport too, so innerHeight alone no longer
+    // shows the keyboard; compare with the height measured before typing started.
+    const keyboard = Boolean(editing && viewport && (visibleBottom < window.innerHeight - 1
+      || visibleBottom < (resting.current?.height ?? window.innerHeight) - 120));
     for (const element of [root.current, overlay?.current]) {
       if (element) fitViewportLayer(element, keyboard && element.contains(active));
     }
