@@ -2194,8 +2194,10 @@ describe('PreviewBarEditor', () => {
     expect(screen.queryByRole('button', { name: /切換鍵盤模式/ })).not.toBeInTheDocument();
     const roots = dialog.querySelector('[data-chord-key-row="roots"]');
     expect(roots).toHaveAttribute('data-key-surface', 'character');
-    // sus / add / alt / + live in the 種類 picker on phone; % and N.C. in the rest picker.
-    expect(screen.queryByRole('button', {name: 'sus'})).not.toBeInTheDocument();
+    // sus / add stay on the phone keyboard; alt / + live in the 種類 picker; % and N.C. in the rest picker.
+    expect(screen.getByRole('button', {name: 'sus'})).toBeInTheDocument();
+    expect(screen.getByRole('button', {name: 'add'})).toBeInTheDocument();
+    expect(screen.queryByRole('button', {name: 'alt'})).not.toBeInTheDocument();
     expect(screen.getByRole('button', {name: '更多和弦種類'})).toBeEnabled();
     expect(roots?.querySelectorAll('button')).toHaveLength(10);
     expect(roots?.querySelector('button')).toHaveClass('rounded-[12px]');
@@ -2694,16 +2696,25 @@ describe('PreviewBarEditor', () => {
     }
   });
 
-  it('folds sus/add/alt/+ into 種類 and repeats, endings and navigation into one 記號 key on phone', async () => {
+  it('keeps sus/add on the phone keyboard, folds alt/+ into 種類 and repeats, endings and navigation into one 記號 key', async () => {
     const user = userEvent.setup();
     const source = { ...song, sections: [{ ...song.sections[0], bars: [{ id: 'bar-1', chords: ['C'] }] }] };
     const { onApplyDraft } = renderEditor({ session: createPreviewEditSession({ song: source, target: { ...target, slotIndex: 0 }, inputMode: 'letters' }), deviceLayout: 'phone' });
-    for (const name of ['sus', 'add', 'alt', 'N.C.', '選擇房子記號', '選擇導引記號', '選擇小節線與反覆']) {
+    for (const name of ['alt', 'N.C.', '選擇房子記號', '選擇導引記號', '選擇小節線與反覆']) {
       expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
     }
-    await user.click(screen.getByRole('button', { name: '更多和弦種類' }));
-    await user.click(screen.getByRole('button', { name: '接上 sus' }));
+    await user.click(screen.getByRole('button', { name: 'sus' }));
     expect((onApplyDraft.mock.calls.at(-1)?.[0] as Song).sections[0].bars[0].chords[0]).toBe('Csus');
+
+    await user.click(screen.getByRole('button', { name: '更多和弦種類' }));
+    const picker = document.querySelector('[data-keyboard-picker="quality"]') as HTMLElement;
+    expect(within(picker).queryByRole('button', { name: '接上 sus' })).toBeNull();
+    // Common qualities first; the long tail waits behind 更多.
+    expect(within(picker).getByRole('button', { name: 'add9' })).toBeInTheDocument();
+    expect(within(picker).queryByRole('button', { name: '7#11' })).toBeNull();
+    await user.click(within(picker).getByRole('button', { name: /更多/ }));
+    expect(within(picker).getByRole('button', { name: '7#11' })).toBeInTheDocument();
+    await user.click(within(picker).getByRole('button', { name: '接上 alt' }));
 
     await user.click(screen.getByRole('button', { name: '反覆、房子與導引記號' }));
     const marks = document.querySelector('[data-keyboard-picker="marks"]') as HTMLElement;
