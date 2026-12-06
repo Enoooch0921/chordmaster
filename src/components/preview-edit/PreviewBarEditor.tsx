@@ -196,6 +196,9 @@ interface PreviewBarEditorProps {
 const QUALITY_DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
 const EXPANDED_QUALITIES = ['9', 'maj9', 'm9', '11', 'm11', '13', 'm13', 'mMaj7', 'm7b5', '7sus4', '7b5', '7#5', '7b9', '7#9', '7#11', '7b13', 'add2', 'add11'];
 const PICKER_QUALITIES = ['maj7', 'sus2', 'sus4', 'add9', 'm6', 'dim7', 'aug', ...EXPANDED_QUALITIES];
+// Phone picker: the worship-chart staples first, the rest one tap away.
+const PHONE_COMMON_QUALITIES = ['sus4', 'sus2', 'add9', '2', 'maj7', '7sus4', 'm7b5', 'dim7'];
+const PHONE_MORE_QUALITIES = PICKER_QUALITIES.filter(quality => !PHONE_COMMON_QUALITIES.includes(quality));
 const TIME_SIGNATURES = ['2/2', '3/2', '2/4', '3/4', '4/4', '5/4', '6/4', '7/4', '3/8', '5/8', '6/8', '7/8', '9/8', '12/8'];
 const ENDINGS = ['1', '2', '3', '1,2'];
 const RHYTHM_NUMBER_MAP: Record<string, 'w' | 'h' | 'q' | 'e' | 's'> = { '1': 'w', '2': 'h', '4': 'q', '8': 'e', '6': 's' };
@@ -448,6 +451,8 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
   const touchPress = useKeyboardTouchPress(present && deviceLayout !== 'desktop');
   const [mode, setMode] = React.useState<KeyboardMode>(() => modeForField(session.target.field));
   const [activePicker, setActivePicker] = React.useState<KeyboardPicker>(null);
+  const [showMoreQualities, setShowMoreQualities] = React.useState(false);
+  React.useEffect(() => { if (activePicker !== 'quality') setShowMoreQualities(false); }, [activePicker]);
   const [pickerAnchor, setPickerAnchor] = React.useState<PickerAnchor | null>(null);
   // Opened by press-and-hold: shown as a bubble over the key so the finger can slide onto a choice.
   const [pickerByGesture, setPickerByGesture] = React.useState(false);
@@ -2402,6 +2407,12 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
       <span className="chord-function-label"><span>{language === 'zh' ? '拍內' : 'Split'}</span>{language === 'en' && ' '}<span>{language === 'zh' ? '和弦' : 'beat'}</span></span>
     </button>
   );
+  const qualityPickerKey = (quality: string, sizeClass: string) => <button key={quality} type="button" data-key-preview data-shortcut-input={chordWithQuality(quality)} aria-pressed={chordParts.quality === quality}
+    className={`${buttonClass} ${sizeClass} min-h-0 px-0.5 ${chordParts.quality === quality ? activeButtonClass : ''}`} onClick={() => {
+      if (!applyChordKey(chordWithQuality(quality))) return;
+      setActivePicker(null);
+      (chordCaptureRef.current ?? panelRef.current?.querySelector<HTMLButtonElement>('[data-picker-trigger="quality"]'))?.focus({ preventScroll: true });
+    }}>{quality}</button>;
   const slashBassKey = <button type="button" data-key-preview data-shortcut-input={chordParts.root ? `${withoutModifiers(displayedChord).split('/')[0]}/` : '/'} className={`${utilityKeyClass} min-h-0 px-0 ${bassMode ? activeButtonClass : ''}`} onClick={() => {
               if (bassMode) setBassMode(false);
               else if (chordParts.root) setBassMode(true);
@@ -2501,6 +2512,10 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
             <button type="button" data-key-preview data-shortcut-input={chordWithFragment('aug')} className={`${utilityKeyClass} min-h-0 px-0 text-lg`} onClick={() => appendQualityFragment('aug')} data-chord-symbol="operator" aria-label={language === 'zh' ? '加入增和弦' : 'Append augmented'}>+</button>
             </>}
             {slashBassKey}
+            {phone && <>
+            <button type="button" data-key-preview data-shortcut-input={chordWithFragment('sus')} className={`${utilityKeyClass} min-h-0 px-0`} onClick={() => appendQualityFragment('sus')}>sus</button>
+            <button type="button" data-key-preview data-shortcut-input={chordWithFragment('add')} className={`${utilityKeyClass} min-h-0 px-0`} onClick={() => appendQualityFragment('add')}>add</button>
+            </>}
             <button type="button" data-picker-trigger="quality" className={`${utilityKeyClass} min-h-0 px-0 text-[10px]`} aria-haspopup="dialog" aria-expanded={activePicker === 'quality'} aria-label={pickerTitles.quality} aria-keyshortcuts={CHORD_FUNCTION_SHORTCUTS.quality} onClick={event => openPicker('quality', event.currentTarget)}>{language === 'zh' ? '種類' : 'Types'}</button>
             <button
               type="button"
@@ -2583,13 +2598,27 @@ const PreviewBarEditor: React.FC<PreviewBarEditorProps> = ({
               <div style={dockPicker ? { minHeight: pickerSize?.height } : undefined} className={`flex h-full min-h-0 flex-col ${activePicker === 'marks' ? 'gap-1 overflow-y-auto' : 'overflow-hidden'} rounded-xl border border-slate-200 bg-slate-50 p-2.5 shadow-[0_8px_28px_rgba(15,23,42,0.16)]`}>
 
               {activePicker === 'quality' && phone && (
-                <div data-quality-fragments className="mb-1.5 grid shrink-0 grid-cols-4 gap-1">
-                  {([['sus', 'sus'], ['add', 'add'], ['alt', 'alt'], ['aug', '+']] as const).map(([fragment, text]) => <button key={fragment} type="button"
+                <div data-quality-fragments className="mb-1.5 grid shrink-0 grid-cols-2 gap-1">
+                  {([['alt', 'alt'], ['aug', '+']] as const).map(([fragment, text]) => <button key={fragment} type="button"
                     className={`${buttonClass} h-10 min-h-0 px-0.5`} aria-label={language === 'zh' ? `接上 ${text}` : `Append ${text}`}
                     onClick={() => { appendQualityFragment(fragment); setActivePicker(null); }}>{text}</button>)}
                 </div>
               )}
-              {activePicker === 'quality' && (
+              {activePicker === 'quality' && phone && (
+                <div data-quality-groups className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto">
+                  <div data-quality-group="common" className="grid shrink-0 grid-cols-4 gap-1">
+                    {PHONE_COMMON_QUALITIES.map(quality => qualityPickerKey(quality, 'h-10'))}
+                  </div>
+                  <button type="button" className={`${buttonClass} h-8 min-h-0 shrink-0 text-xs`} aria-expanded={showMoreQualities}
+                    onClick={() => setShowMoreQualities(open => !open)}>
+                    {showMoreQualities ? (language === 'zh' ? '收起' : 'Less') : (language === 'zh' ? `更多（${PHONE_MORE_QUALITIES.length}）` : `More (${PHONE_MORE_QUALITIES.length})`)}
+                  </button>
+                  {showMoreQualities && <div data-quality-group="more" className="grid shrink-0 grid-cols-5 gap-1">
+                    {PHONE_MORE_QUALITIES.map(quality => qualityPickerKey(quality, 'h-9'))}
+                  </div>}
+                </div>
+              )}
+              {activePicker === 'quality' && !phone && (
                 <div className="grid min-h-0 flex-1 grid-cols-6 gap-1">
                   {PICKER_QUALITIES.map((quality) => <button key={quality} type="button" data-key-preview data-shortcut-input={chordWithQuality(quality)} aria-pressed={chordParts.quality === quality} className={`${buttonClass} min-h-0 px-0.5 ${chordParts.quality === quality ? activeButtonClass : ''}`} onClick={() => {
                     if (!applyChordKey(chordWithQuality(quality))) return;

@@ -18,6 +18,16 @@ describe('contained app viewport', () => {
   expect(root.style.height).toBe('100dvh'); expect(root.style.top).toBe('0px');
   viewport.scale = 2; viewport.height = 400; act(() => viewport.dispatchEvent(new Event('resize'))); frame(); expect(root.style.height).toBe('100dvh');
  });
+ it('detects a third-party keyboard that shrinks the layout viewport as well', () => {
+  viewport.height = 900;
+  const { root, frame } = setup();
+  const input=document.createElement('textarea');root.append(input);input.focus();
+  // innerHeight follows the keyboard, so it no longer differs from the visual viewport.
+  vi.stubGlobal('innerHeight',480); viewport.height = 480; act(() => viewport.dispatchEvent(new Event('resize'))); frame();
+  expect(root.style.height).toBe('480px');
+  input.blur(); vi.stubGlobal('innerHeight',900); viewport.height = 900; fireEvent(window, new Event('pageshow')); frame();
+  expect(root.style.height).toBe('100dvh');
+ });
  it.each(['fullscreenchange','webkitfullscreenchange'])('recovers a stale fullscreen height and offset without a resize (%s)', type => {
   const { root, frame }=setup();
   const input=document.createElement('textarea');root.append(input);input.focus();

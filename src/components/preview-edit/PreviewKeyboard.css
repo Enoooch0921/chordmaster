@@ -607,8 +607,8 @@
   grid-template-columns: repeat(12, minmax(min-content, 1fr));
 }
 [data-phone-note-dock] [data-chord-key-row="modifiers"] {
-  /* 拍號 · 轉調 · / · 種類 · 數字和弦: sus/add/alt/+ live in 種類, % and N.C. in 休止. */
-  grid-template-columns: repeat(5, minmax(min-content, 1fr));
+  /* 拍號 · 轉調 · / · sus · add · 種類 · 數字和弦: alt/+ live in 種類, % and N.C. in 休止. */
+  grid-template-columns: repeat(7, minmax(min-content, 1fr));
 }
 @media (max-width: 359px) {
   [data-phone-note-dock] [data-chord-key-row="modifiers"] { column-gap: 2px; }

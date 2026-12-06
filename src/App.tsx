@@ -44,6 +44,7 @@ import { useWorkspaceHistory } from './hooks/useWorkspaceHistory';
 import { useThreeFingerHistory } from './hooks/useThreeFingerHistory';
 import { applyWorkspaceHistory as applyHistoryToWorkspace, createWorkspaceHistoryEntry, historySignature, type WorkspaceHistoryEntry, type WorkspaceHistoryChange, type HistoryWorkspace } from './lib/workspaceHistory';
 import { useAppViewport } from './hooks/useAppViewport';
+import { getVisibleBounds } from './hooks/viewportBounds';
 import { usePerformanceChrome } from './hooks/usePerformanceChrome';
 import { usePerformanceNavigationHint, usePerformanceSwipe } from './hooks/usePerformanceSwipe';
 import CoveredPreview from './components/CoveredPreview';
@@ -15838,12 +15839,9 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
               const canPaste = clipboardCount > 0;
               const canInsertBars = canPaste && clipboardContent?.kind === 'bars';
               const menuWidth = 280;
-              const menuLeft = typeof window === 'undefined'
-                ? previewBarContextMenu.clientX
-                : Math.min(Math.max(8, previewBarContextMenu.clientX), Math.max(8, window.innerWidth - menuWidth - 8));
-              const menuTop = typeof window === 'undefined'
-                ? previewBarContextMenu.clientY
-                : Math.min(Math.max(8, previewBarContextMenu.clientY), Math.max(8, window.innerHeight - 380));
+              const visible = getVisibleBounds();
+              const menuLeft = Math.min(Math.max(visible.left + 8, previewBarContextMenu.clientX), Math.max(visible.left + 8, visible.left + visible.width - menuWidth - 8));
+              const menuTop = Math.min(Math.max(visible.top + 8, previewBarContextMenu.clientY), Math.max(visible.top + 8, visible.top + visible.height - 380));
               const menuButtonClass = 'flex min-h-10 w-full items-center gap-2.5 rounded-md px-3 py-2 text-left text-sm font-medium text-slate-700 transition-colors hover:bg-indigo-50 hover:text-indigo-700 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-slate-700';
               return (
                 <PresenceSurface

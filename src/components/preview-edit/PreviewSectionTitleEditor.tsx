@@ -6,6 +6,7 @@ import type { PreviewEditSession } from '../../lib/previewEditSession';
 import { useUiMotion } from '../../hooks/useUiMotion';
 import { popoverVariants } from '../../lib/uiMotion';
 import { PresenceSurface } from '../ui/InteractionMotion';
+import { useVisibleBounds } from '../../hooks/useVisibleBounds';
 
 interface PreviewSectionTitleEditorProps {
   session: PreviewEditSession;
@@ -84,6 +85,8 @@ const PreviewSectionTitleEditor: React.FC<PreviewSectionTitleEditorProps> = ({
   onCancel
 }) => {
   const uiMotion = useUiMotion();
+  // This editor always holds focus, so on a phone a keyboard is up even if the viewport hides it.
+  const visible = useVisibleBounds({ typing: isMobile });
   const section = session.draftSong.sections.find((candidate) => candidate.id === session.target.sectionId);
   const [draft, setDraft] = React.useState(section?.title ?? '');
   const [suggestionsOpen, setSuggestionsOpen] = React.useState(false);
@@ -158,13 +161,21 @@ const PreviewSectionTitleEditor: React.FC<PreviewSectionTitleEditorProps> = ({
   };
 
   const anchor = session.target.anchorRect;
-  const width = Math.min(Math.max(56, anchor.width), Math.max(56, window.innerWidth - 24));
-  const left = Math.min(Math.max(12, anchor.left), Math.max(12, window.innerWidth - width - 12));
-  const top = Math.min(Math.max(12, anchor.top), Math.max(12, window.innerHeight - Math.max(32, anchor.height) - 12));
-  const dropdownWidth = Math.max(width, Math.min(isMobile ? 240 : 220, window.innerWidth - left - 12));
-  const estimatedDropdownHeight = Math.min(suggestions.length, 6) * (isMobile ? 42 : 34) + 30;
-  const openSuggestionsAbove = top + Math.max(28, anchor.height) + estimatedDropdownHeight + 12 > window.innerHeight
-    && top > estimatedDropdownHeight + 12;
+  const editorHeight = Math.max(28, anchor.height);
+  const visibleRight = visible.left + visible.width;
+  const visibleBottom = visible.top + visible.height;
+  const width = Math.min(Math.max(56, anchor.width), Math.max(56, visible.width - 24));
+  const left = Math.min(Math.max(visible.left + 12, anchor.left), Math.max(visible.left + 12, visibleRight - width - 12));
+  // Keep the field above the software keyboard even when the tapped row is now behind it.
+  const top = Math.min(Math.max(visible.top + 12, anchor.top), Math.max(visible.top + 12, visibleBottom - editorHeight - 12));
+  const dropdownWidth = Math.max(width, Math.min(isMobile ? 240 : 220, visibleRight - left - 12));
+  const dropdownGap = 6;
+  const dropdownCap = isMobile ? 240 : 210;
+  const estimatedDropdownHeight = Math.min(dropdownCap, Math.min(suggestions.length, 6) * (isMobile ? 42 : 34) + 30);
+  const spaceBelow = visibleBottom - (top + editorHeight) - dropdownGap - 8;
+  const spaceAbove = top - visible.top - dropdownGap - 8;
+  const openSuggestionsAbove = spaceBelow < estimatedDropdownHeight && spaceAbove > spaceBelow;
+  const dropdownMaxHeight = Math.max(72, Math.min(dropdownCap, openSuggestionsAbove ? spaceAbove : spaceBelow));
   const showSuggestions = suggestionsOpen && suggestions.length > 0;
 
   return (
@@ -172,7 +183,7 @@ const PreviewSectionTitleEditor: React.FC<PreviewSectionTitleEditorProps> = ({
       ref={shellRef}
       data-preview-section-title-editor
       className="fixed z-[5200] flex items-stretch rounded-sm bg-white shadow-[0_0_0_2px_rgba(79,70,229,0.55),0_12px_28px_rgba(15,23,42,0.2)]"
-      style={{ left, top, width, height: Math.max(28, anchor.height) }}
+      style={{ left, top, width, height: editorHeight }}
       onMouseDown={(event) => event.stopPropagation()}
       onClick={(event) => event.stopPropagation()}
       onTouchStart={(event) => event.stopPropagation()}
@@ -270,10 +281,10 @@ const PreviewSectionTitleEditor: React.FC<PreviewSectionTitleEditorProps> = ({
           className="absolute z-[5210] overflow-y-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-[0_16px_36px_rgba(15,23,42,0.24)]"
           style={{
             left: 0,
-            top: openSuggestionsAbove ? undefined : 'calc(100% + 6px)',
-            bottom: openSuggestionsAbove ? 'calc(100% + 6px)' : undefined,
+            top: openSuggestionsAbove ? undefined : `calc(100% + ${dropdownGap}px)`,
+            bottom: openSuggestionsAbove ? `calc(100% + ${dropdownGap}px)` : undefined,
             width: dropdownWidth,
-            maxHeight: isMobile ? 240 : 210,
+            maxHeight: dropdownMaxHeight,
             transformOrigin: openSuggestionsAbove ? '0% 100%' : '0% 0%'
           }}
         >

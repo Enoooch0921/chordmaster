@@ -3,6 +3,7 @@ import { AnimatedPopover } from './ui/InteractionMotion';
 import React from 'react';
 import { ClipboardPaste, X } from 'lucide-react';
 import type { AppLanguage } from '../types';
+import { getVisibleBounds } from '../hooks/viewportBounds';
 
 export type NotationPasteKind = 'bars' | 'chords' | 'rhythm' | 'jianpu';
 export function PreviewPasteChoices({ language, count, disabled, onChoose }: {
@@ -50,7 +51,7 @@ export default function PreviewPasteMenu({ language, count, left, top, onChoose,
   }, [present]);
   return <AnimatedPopover open={present} animateOnMount propagate panelRef={menuRef} origin="0% 0%" role="menu" aria-label={language === 'zh' ? '選擇貼上內容' : 'Choose what to paste'} data-preview-edit-ui data-preview-paste-menu
     shellClassName="fixed z-[5400]" className="w-[280px] max-w-[calc(100vw-16px)] rounded-xl border border-gray-200 bg-white p-2 shadow-[0_18px_48px_rgba(15,23,42,0.22)]"
-    style={{ left: Math.min(Math.max(8, left), Math.max(8, window.innerWidth - 288)), top: Math.min(Math.max(8, top), Math.max(8, window.innerHeight - 148)) }}
+    style={(() => { const v = getVisibleBounds(); return { left: Math.min(Math.max(v.left + 8, left), Math.max(v.left + 8, v.left + v.width - 288)), top: Math.min(Math.max(v.top + 8, top), Math.max(v.top + 8, v.top + v.height - 148)) }; })()}
     onKeyDown={event => {
       event.stopPropagation();
       if (event.key === 'Escape' || event.key === 'Tab') { if (event.key === 'Escape') event.preventDefault(); onClose(); return; }

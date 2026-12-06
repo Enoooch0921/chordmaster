@@ -19,6 +19,7 @@ import { formatTempoBpm, isValidTempoDraft, normalizeTempoBpm, sanitizeTempoInpu
 import { getChordFontFamily } from '../constants/chordFonts';
 import SongMetadataPanel from './SongMetadataPanel';
 import type { PreviewEditorDeviceLayout } from '../lib/previewEditorLayout';
+import { getVisibleBounds, subscribeVisibleBounds } from '../hooks/viewportBounds';
 
 export interface PreviewWysiwygTarget {
   field: ChordSheetMetaField;
@@ -93,16 +94,20 @@ const getTempoEditBounds = (anchorKey: string, fallbackLeft: number, fallbackRig
   };
 };
 
+/** Bottom edge of what is visible above any software keyboard, in fixed-position coordinates. */
+const getVisibleBottom = () => { const visible = getVisibleBounds(); return visible.top + visible.height; };
+
 const getDesktopPosition = (anchorRect: PreviewAnchorRect, field: ChordSheetMetaField): React.CSSProperties => {
   if (typeof window === 'undefined') {
     return { left: anchorRect.left, top: anchorRect.top, width: Math.max(220, anchorRect.width) };
   }
 
   const margin = 12;
+  const visibleBottom = getVisibleBottom();
   if (field === 'metadata') {
     const width = Math.min(480, window.innerWidth - margin * 2);
-    const maxHeight = Math.min(640, window.innerHeight - margin * 2);
-    const below = window.innerHeight - anchorRect.bottom - margin - 8;
+    const maxHeight = Math.min(640, visibleBottom - margin * 2);
+    const below = visibleBottom - anchorRect.bottom - margin - 8;
     const above = anchorRect.top - margin - 8;
     const preferredTop = below >= maxHeight || below >= above
       ? anchorRect.bottom + 8
@@ -111,7 +116,7 @@ const getDesktopPosition = (anchorRect: PreviewAnchorRect, field: ChordSheetMeta
       width,
       maxHeight,
       left: Math.max(margin, Math.min(anchorRect.right - width, window.innerWidth - width - margin)),
-      top: Math.max(margin, Math.min(preferredTop, window.innerHeight - maxHeight - margin))
+      top: Math.max(margin, Math.min(preferredTop, visibleBottom - maxHeight - margin))
     };
   }
   const minimumWidth = field === 'title'
@@ -130,7 +135,7 @@ const getDesktopPosition = (anchorRect: PreviewAnchorRect, field: ChordSheetMeta
   const estimatedHeight = field === 'credits' ? 170 : 150;
   const top = Math.min(
     Math.max(margin, anchorRect.top - 8),
-    Math.max(margin, window.innerHeight - estimatedHeight - margin)
+    Math.max(margin, visibleBottom - estimatedHeight - margin)
   );
 
   return { left, top, width };
@@ -147,6 +152,7 @@ const getInlinePosition = (
   }
 
   const margin = 12;
+  const visibleBottom = getVisibleBottom();
   if (VALUE_OVERLAY_FIELDS.has(field)) {
     const tempoValueWidth = getTempoValueWidth(anchorRect, inlineValue);
     const preferredWidth = field === 'tempo'
@@ -171,7 +177,7 @@ const getInlinePosition = (
     );
     const top = Math.min(
       Math.max(margin, anchorRect.top),
-      Math.max(margin, window.innerHeight - height - margin)
+      Math.max(margin, visibleBottom - height - margin)
     );
 
     return { left, top, width, height };
@@ -209,7 +215,7 @@ const getInlinePosition = (
     Math.max(margin, field === 'title'
       ? anchorRect.top - 4
       : anchorRect.top - Math.max(2, (height - anchorRect.height) / 2)),
-    Math.max(margin, window.innerHeight - height - margin)
+    Math.max(margin, visibleBottom - height - margin)
   );
 
   return { left, top, width, height };
@@ -405,11 +411,10 @@ export default function PreviewWysiwygEditor({
     }
 
     const updateViewport = () => {
-      const viewport = window.visualViewport;
-      const height = viewport?.height ?? window.innerHeight;
-      const keyboardOffset = viewport
-        ? Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop)
-        : 0;
+      // Includes third-party keyboards that pan the page instead of shrinking the visual viewport.
+      const visible = getVisibleBounds();
+      const height = visible.height;
+      const keyboardOffset = Math.max(0, window.innerHeight - visible.top - visible.height);
       setVisualViewportState((current) => (
         Math.abs(current.height - height) < 1 && Math.abs(current.keyboardOffset - keyboardOffset) < 1
           ? current
@@ -418,13 +423,11 @@ export default function PreviewWysiwygEditor({
     };
 
     updateViewport();
-    window.visualViewport?.addEventListener('resize', updateViewport);
-    window.visualViewport?.addEventListener('scroll', updateViewport);
-    window.addEventListener('resize', updateViewport);
+    const timers = [150, 400].map(delay => window.setTimeout(updateViewport, delay));
+    const unsubscribe = subscribeVisibleBounds(updateViewport);
     return () => {
-      window.visualViewport?.removeEventListener('resize', updateViewport);
-      window.visualViewport?.removeEventListener('scroll', updateViewport);
-      window.removeEventListener('resize', updateViewport);
+      unsubscribe();
+      timers.forEach(timer => window.clearTimeout(timer));
     };
   }, [isTouchLayout, usesMetadataPanel]);
 
