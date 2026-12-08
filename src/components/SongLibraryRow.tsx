@@ -1,5 +1,5 @@
 import { memo, type TouchEvent } from 'react';
-import { Archive, ArchiveRestore, Copy, Download, Share2, Star, Trash2, Upload } from 'lucide-react';
+import { Copy, Download, Share2, Star, Trash2, Upload } from 'lucide-react';
 import type { AppLanguage, StoredSong } from '../types';
 import type { SongEditorPresence } from '../lib/songEditingPresence';
 import { getUiCopy } from '../constants/i18n';
@@ -10,7 +10,7 @@ import { ManagementActions } from './ProjectManagementPanel';
 import { SongEditingNotice } from './SongEditingNotice';
 import SongTitle from './SongTitle';
 
-export type SongLibraryAction = 'select' | 'share' | 'duplicate' | 'delete' | 'restore'
+export type SongLibraryAction = 'select' | 'share' | 'duplicate' | 'delete'
   | 'sync-team' | 'copy-to-team' | 'copy-to-personal' | 'toggle-selection' | 'toggle-favorite';
 export type SongLibraryActionMode = 'browse' | 'manage' | 'share';
 
@@ -80,7 +80,7 @@ export default memo(function SongLibraryRow({
     return <div data-library-song-id={item.id} className={`song-library-row${isSelected ? ' is-current' : ''}`}>
       <label className="song-library-edit-row song-library-share-choice">
         <span className="song-library-checkbox"><input type="checkbox" checked={isSelected} disabled={isCreatingSongShare} onChange={() => onAction('toggle-selection', item.id)} aria-label={language === 'zh' ? `選取：${title}` : `Select: ${title}`} /></span>
-        <span className="song-library-title"><SongTitle title={identity.title || title} />{item.archivedAt && <span className="song-library-archived">{language === 'zh' ? '已封存' : 'Archived'}</span>}</span>
+        <span className="song-library-title"><SongTitle title={identity.title || title} />{item.archivedAt && <span className="song-library-archived">{language === 'zh' ? '已移到垃圾桶' : 'In Trash'}</span>}</span>
         {metadata}
         {lyricsSnippet && <span className="song-library-lyrics-match">{lyricsSnippet}</span>}
       </label>
@@ -115,7 +115,7 @@ export default memo(function SongLibraryRow({
               placeholder={copy.untitledSong}
               aria-label={language === 'zh' ? `歌曲名稱：${title}` : `Song title: ${title}`}
             />
-            {item.archivedAt ? <span className="song-library-archived">{language === 'zh' ? '已封存' : 'Archived'}</span> : null}
+            {item.archivedAt ? <span className="song-library-archived">{language === 'zh' ? '已移到垃圾桶' : 'In Trash'}</span> : null}
             {metadata}
           </div>
         ) : (
@@ -133,7 +133,7 @@ export default memo(function SongLibraryRow({
           >
             <span className="song-library-title">
               <SongTitle title={identity.title || title}/>
-              {item.archivedAt ? <span className="song-library-archived">{language === 'zh' ? '已封存' : 'Archived'}</span> : null}
+              {item.archivedAt ? <span className="song-library-archived">{language === 'zh' ? '已移到垃圾桶' : 'In Trash'}</span> : null}
             </span>
             {metadata}
             {lyricsSnippet && <span className="song-library-lyrics-match" title={lyricsSnippet}>{language === 'zh' ? '歌詞：' : 'Lyrics: '}「{lyricsSnippet}」</span>}
@@ -159,13 +159,9 @@ export default memo(function SongLibraryRow({
               ...(hasLinkedTeamUpdate ? [{ label: language === 'zh' ? '同步團隊最新版' : 'Sync latest team version', icon: <Download size={16} />, run: () => onAction('sync-team', item.id) }] : []),
               ...(canCopyPersonalSongsToTeam && !item.archivedAt ? [{ label: language === 'zh' ? '複製到團隊…' : 'Copy to team…', icon: <Upload size={16} />, run: () => onAction('copy-to-team', item.id), disabled: isImportingPersonalSongs }] : []),
               ...(isTeamWorkspace ? [{ label: language === 'zh' ? '轉存到個人區' : 'Copy to personal', icon: <Download size={16} />, run: () => onAction('copy-to-personal', item.id) }] : []),
-              ...(item.archivedAt ? [
-                { label: language === 'zh' ? '取消封存' : 'Restore', icon: <ArchiveRestore size={16} />, run: () => onAction('restore', item.id) },
-                { label: language === 'zh' ? '永久刪除歌曲' : 'Permanently delete song', icon: <Trash2 size={16} />, run: () => onAction('delete', item.id), danger: true }
-              ] : [
-                { label: language === 'zh' ? '複製歌曲' : 'Duplicate song', icon: <Copy size={16} />, run: () => onAction('duplicate', item.id) },
-                { label: language === 'zh' ? '封存歌曲' : 'Archive song', icon: <Archive size={16} />, run: () => onAction('delete', item.id) }
-              ])
+              { label: language === 'zh' ? '複製歌曲' : 'Duplicate song', icon: <Copy size={16} />, run: () => onAction('duplicate', item.id) },
+              { label: language === 'zh' ? '移到垃圾桶' : 'Move to Trash', icon: <Trash2 size={16} />, run: () => onAction('delete', item.id) }
+
             ]} />}
           </div>
         )}

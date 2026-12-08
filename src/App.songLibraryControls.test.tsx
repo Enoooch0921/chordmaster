@@ -11,6 +11,8 @@ const state = vi.hoisted(() => ({
   cloud: false,
   libraryKind: 'team' as 'team' | 'personal',
   role: 'owner' as LibraryRole,
+  deleteTeamSongs: vi.fn(async (_library: string, ids: string[]) => ({ deletedCount: ids.length, songIds: ids })),
+  deletePersonalTrashedSongs: vi.fn(async (_library: string, ids: string[]) => ids),
   saveSong: vi.fn(async () => {}),
   shareBundle: vi.fn(async (_ids: string[]) => 'library-bundle-token'),
   shareSingle: vi.fn(async () => 'library-song-token'),
@@ -53,6 +55,7 @@ vi.mock('./lib/repository', () => ({
     }),
     getSetlistEditorAssignments: async () => ({ members: [], assignments: [] }),
     subscribeToLibraryChanges: () => () => {},
+    deleteTeamSongs: state.deleteTeamSongs, deletePersonalTrashedSongs: state.deletePersonalTrashedSongs,
     saveSong: state.saveSong, createSongBundleShare: state.shareBundle, createShareLink: state.shareSingle
   })
 }));
@@ -239,11 +242,11 @@ it.each(['personal', 'team'] as const)('shares the complete cross-search selecti
   const selection = within(screen.getByRole('region', { name: '已選歌曲' }));
   expect(selection.getByText('第一首歌曲')).toBeInTheDocument(); expect(selection.getByText('第二首歌曲')).toBeInTheDocument();
   if (kind === 'personal') {
-    expect(screen.queryByRole('button', { name: /刪除所選/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /移到垃圾桶/ })).toBeNull();
   } else {
-    fireEvent.click(screen.getByRole('button', { name: '刪除所選（可還原） (2)' }));
+    fireEvent.click(screen.getByRole('button', { name: '移到垃圾桶 (2)' }));
     const archiveDialog = await screen.findByRole('alertdialog');
-    expect(archiveDialog).toHaveTextContent('要封存選取的 2 首歌曲嗎？');
+    expect(archiveDialog).toHaveTextContent('將選取的 2 首歌曲移到垃圾桶？');
     fireEvent.click(within(archiveDialog).getByRole('button', { name: '取消' }));
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
   }
@@ -284,9 +287,9 @@ it('only deduplicates the selected songs, even when an unselected identical copy
   fireEvent.click(screen.getByRole('button', { name: '歌曲庫操作' }));
   fireEvent.click(await screen.findByRole('menuitem', { name: '管理歌曲' }));
   fireEvent.click(within(row('first')).getByRole('checkbox')); fireEvent.click(within(row('second')).getByRole('checkbox'));
-  fireEvent.click(screen.getByRole('button', { name: '封存所選重複歌曲' }));
+  fireEvent.click(screen.getByRole('button', { name: '移除所選重複歌曲' }));
   const dedupeDialog = await screen.findByRole('alertdialog');
-  expect(dedupeDialog).toHaveTextContent('要封存已選 2 首中的 1 首相同副本嗎？既有歌單保留原本引用，可用撤銷恢復。');
+  expect(dedupeDialog).toHaveTextContent('要將已選 2 首中的 1 首相同副本移到垃圾桶嗎？');
   fireEvent.click(within(dedupeDialog).getByRole('button', { name: '取消' }));
   await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
 });
@@ -317,7 +320,7 @@ it('keeps management actions without a full-editor entry and opens songs for pre
   fireEvent.click(trigger);
   expect(screen.queryByRole('menuitem', { name: '編輯歌曲' })).toBeNull();
   expect(screen.getByRole('menuitem', { name: '複製歌曲' })).toBeInTheDocument();
-  expect(screen.getByRole('menuitem', { name: '封存歌曲' })).toBeInTheDocument();
+  expect(screen.getByRole('menuitem', { name: '移到垃圾桶' })).toBeInTheDocument();
   fireEvent.keyDown(screen.getByRole('menu', { name: '歌曲操作：第二首歌曲' }), { key: 'Escape' });
   fireEvent.click(openSong('第二首歌曲'));
   await waitFor(() => expect(selectedSongId()).toBe('second'));
@@ -335,7 +338,7 @@ it('lets a team viewer select songs without exposing management or write actions
   const library = within(document.querySelector<HTMLElement>('[data-song-library]')!);
   expect(library.queryByRole('button', { name: '歌曲庫操作' })).toBeNull();
   expect(library.queryByRole('button', { name: /^歌曲操作：/ })).toBeNull();
-  expect(library.queryByRole('button', { name: /管理歌曲|匯出|新增歌曲|編輯歌曲|複製歌曲|封存歌曲/ })).toBeNull();
+  expect(library.queryByRole('button', { name: /管理歌曲|匯出|新增歌曲|編輯歌曲|複製歌曲|移到垃圾桶/ })).toBeNull();
   expect(library.queryByRole('checkbox')).toBeNull();
   fireEvent.click(openSong('第二首歌曲'));
   await waitFor(() => expect(selectedSongId()).toBe('second'));
@@ -469,10 +472,10 @@ it('long-presses into selection without native selection and exposes recoverable
     expect(within(row('second')).getByRole('checkbox', { name: '選取：第二首歌曲' })).toBeChecked();
     expect(within(row('first')).getByRole('checkbox')).not.toBeChecked();
     expect(within(row('second')).getByRole('textbox', { name: '歌曲名稱：第二首歌曲' })).toBeEnabled();
-    const deletion = screen.getByRole('button', { name: '刪除所選（可還原） (1)' });
+    const deletion = screen.getByRole('button', { name: '移到垃圾桶 (1)' });
     fireEvent.click(deletion);
     const deleteDialog = screen.getByRole('alertdialog');
-    expect(deleteDialog).toHaveTextContent('要封存選取的 1 首歌曲嗎？');
+    expect(deleteDialog).toHaveTextContent('將選取的 1 首歌曲移到垃圾桶？');
     fireEvent.click(within(deleteDialog).getByRole('button', { name: '取消' }));
     expect(within(row('second')).getByRole('checkbox')).toBeChecked();
   } finally { vi.useRealTimers(); window.getSelection()!.removeAllRanges(); }
@@ -490,4 +493,55 @@ it.each(['scroll', 'multitouch'])('does not select a song when a long press beco
     expect(within(row('second')).queryByRole('checkbox')).toBeNull();
     fireEvent.touchEnd(target, { touches: [] });
   } finally { vi.useRealTimers(); }
+});
+
+it('keeps trashed songs out of search, restores from Trash and confirms before emptying', async () => {
+  fixture.songs.push({ ...fixture.songs[0], id: 'legacy', title: '先前封存的歌曲', archivedAt: 42 });
+  await mount();
+  fireEvent.click(within(row('second')).getByRole('button', { name: '歌曲操作：第二首歌曲' }));
+  fireEvent.click(await screen.findByRole('menuitem', { name: '移到垃圾桶' }));
+  fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '移到垃圾桶' }));
+  await waitFor(() => expect(row('second')).toBeNull());
+  fireEvent.change(screen.getByRole('textbox', { name: '搜尋歌曲' }), { target: { value: '第二首歌曲' } });
+  expect(row('second')).toBeNull();
+  expect(row('legacy')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '歌曲庫操作' }));
+  fireEvent.click(await screen.findByRole('menuitem', { name: /垃圾桶/ }));
+  const trash = within(await screen.findByRole('region', { name: '垃圾桶' }));
+  expect(trash.queryByRole('textbox')).toBeNull();
+  fireEvent.click(trash.getByRole('button', { name: '還原：第二首歌曲' }));
+  await waitFor(() => expect(trash.queryByText('第二首歌曲')).toBeNull());
+  fireEvent.click(trash.getByRole('button', { name: '清空垃圾桶' }));
+  fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '取消' }));
+  expect(trash.getByText('先前封存的歌曲')).toBeInTheDocument();
+  fireEvent.click(trash.getByRole('button', { name: '清空垃圾桶' }));
+  fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '清空垃圾桶' }));
+  expect(await trash.findByText('垃圾桶是空的')).toBeInTheDocument();
+  expect(trash.getByRole('button', { name: '清空垃圾桶' })).toBeDisabled();
+  fireEvent.click(trash.getByRole('button', { name: '返回歌曲庫' }));
+  expect(await screen.findByRole('button', { name: '開啟歌曲：第二首歌曲' })).toBeInTheDocument();
+});
+
+it.each(['personal', 'team'] as const)('purges only trashed songs from the chosen %s library', async kind => {
+  state.cloud = true;
+  state.libraryKind = kind;
+  fixture.songs.push({ ...fixture.songs[0], id: 'trashed', title: '舊版歌曲', archivedAt: 42 });
+  await mount();
+  fireEvent.click(screen.getByRole('button', { name: '歌曲庫操作' }));
+  fireEvent.click(await screen.findByRole('menuitem', { name: /垃圾桶/ }));
+  const trash = within(screen.getByRole('region', { name: '垃圾桶' }));
+  const confirmDeletion = async () => {
+    fireEvent.click(trash.getByRole('button', { name: '清空垃圾桶' }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '清空垃圾桶' }));
+  };
+  if (kind === 'team') {
+    state.deleteTeamSongs.mockRejectedValueOnce({ message: 'One or more songs are still referenced by a setlist' });
+    await confirmDeletion();
+    expect(await screen.findByText(/有歌曲仍用於歌單或分享連結/)).toBeInTheDocument();
+    expect(trash.getByText('舊版歌曲')).toBeInTheDocument();
+  }
+  await confirmDeletion();
+  expect(await trash.findByText('垃圾桶是空的')).toBeInTheDocument();
+  expect(kind === 'team' ? state.deleteTeamSongs : state.deletePersonalTrashedSongs).toHaveBeenLastCalledWith(kind, ['trashed']);
+  expect(kind === 'team' ? state.deletePersonalTrashedSongs : state.deleteTeamSongs).not.toHaveBeenCalled();
 });

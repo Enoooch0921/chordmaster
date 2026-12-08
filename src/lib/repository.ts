@@ -371,6 +371,7 @@ export interface WorkspaceRepository {
   inspectTeamSongImport(teamLibraryId: string, sourceSongIds: string[]): Promise<TeamSongImportInspection>;
   importPersonalSongsToTeam(teamLibraryId: string, items: TeamSongImportRequestItem[]): Promise<TeamSongImportResult>;
   archiveTeamSongs(libraryId: string, songIds: string[], archived: boolean): Promise<TeamSongArchiveResult>;
+  deletePersonalTrashedSongs(libraryId: string, songIds: string[]): Promise<string[]>;
   deleteTeamSongs(libraryId: string, songIds: string[]): Promise<TeamSongDeleteResult>;
   subscribeToLibraryChanges(libraryId: string, onChange: (kind: LibraryChangeKind) => void): () => void;
   copySongToPersonal(song: StoredSong): Promise<StoredSong>;
@@ -989,6 +990,7 @@ export const createLocalRepository = (): WorkspaceRepository => ({
   async archiveTeamSongs(_libraryId, _songIds, archived) {
     return { archivedCount: 0, changedCount: 0, songIds: [], archived };
   },
+  async deletePersonalTrashedSongs() { throw new Error('Local trash is managed on device.'); },
   async deleteTeamSongs() {
     return { deletedCount: 0, songIds: [] };
   },
@@ -2167,6 +2169,14 @@ export const createCloudRepository = (params: {
       });
       if (error) throw error;
       return normalizeTeamSongArchiveResult(data, archived);
+    },
+
+    async deletePersonalTrashedSongs(libraryId, songIds) {
+      if (!supabase || libraryId !== await ensurePersonalLibraryId()) throw new Error('Personal library required.');
+      const { data, error } = await supabase.from('songs').delete().eq('library_id', libraryId)
+        .in('id', songIds).not('archived_at', 'is', null).select('id');
+      if (error) throw error;
+      return (data ?? []).map(row => row.id);
     },
 
     async deleteTeamSongs(libraryId, songIds) {

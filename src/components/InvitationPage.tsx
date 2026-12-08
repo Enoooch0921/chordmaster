@@ -32,7 +32,7 @@ function Songs({ setlist, language }: { setlist: SharedSetlistPayload; language:
     const tempo = typeof item.song.tempo === 'number' && Number.isFinite(item.song.tempo) ? `${item.song.tempo} BPM` : null;
     return <li key={item.id}>
       <span className="invitation-song-number" aria-hidden="true">{index + 1}</span>
-      <span className="invitation-song-title">{item.title}{item.archivedAt && <small>{language === 'zh' ? '已封存' : 'Archived'}</small>}</span>
+      <span className="invitation-song-title">{item.title}{item.archivedAt && <small>{language === 'zh' ? '已移到垃圾桶' : 'In Trash'}</small>}</span>
       <span className="invitation-song-meta">{[key, tempo].filter(Boolean).join(' · ')}</span>
     </li>;
   })}</ol>;

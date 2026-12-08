@@ -1745,7 +1745,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   const [setlistSortMode, setSetlistSortMode] = useState<SetlistSortMode>(loadSetlistSortPreference);
   const [showArchivedSetlists, setShowArchivedSetlists] = useState(false);
   const [librarySortMode, setLibrarySortMode] = useState<LibrarySortMode>(loadLibrarySortPreference);
-  const [showArchivedSongs, setShowArchivedSongs] = useState(false);
+  const [songTrashOpen, setSongTrashOpen] = useState(false);
   const [setlistPanelView, setSetlistPanelView] = useState<SetlistPanelView>('list');
   const [isSetlistSongSortMode, setIsSetlistSongSortMode] = useState(false);
   useEffect(() => { setIsSetlistSongSortMode(false); }, [selectedSetlistId, setlistPanelView]);
@@ -2028,9 +2028,10 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   const personalCopyTeams = cloudLibraries.filter(library => library.kind === 'team' && TEAM_EDIT_ROLES.has(library.role));
   const canCopyPersonalSongsToTeam = !usingStartupCache && !isTeamWorkspace && activeCloudLibrary?.kind === 'personal'
     && Boolean(cloudRepositoryRef.current) && personalCopyTeams.length > 0;
-  const isShowingArchivedSongs = showArchivedSongs && canEditTeamSongs;
+  const inSongTrash = songTrashOpen && canEditTeamSongs;
+  useEffect(() => { setSongTrashOpen(false); }, [activeLibraryId, authenticatedUser?.id, workspaceMode]);
   const userLibrarySongs = React.useMemo(() => songs.filter(item => !isLocalOnlySymbolTestSong(item)), [songs]);
-  const hasSongs = userLibrarySongs.some(item => !item.archivedAt) || (isShowingArchivedSongs && userLibrarySongs.length > 0);
+  const hasSongs = userLibrarySongs.some(item => !item.archivedAt);
   const linkedTeamSourceSignature = React.useMemo(
     () => songs
       .filter((item) => item.teamSource)
@@ -2043,9 +2044,8 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   // Keep the create-team form collapsed by default so it never permanently
   // compresses the sidebar; it only expands when the user opens it explicitly.
   const shouldShowCreateTeamForm = isCreateTeamOpen;
-  const song = userLibrarySongs.find((item) => item.id === selectedSongId && (!item.archivedAt || isShowingArchivedSongs))
+  const song = userLibrarySongs.find((item) => item.id === selectedSongId && !item.archivedAt)
     ?? userLibrarySongs.find((item) => !item.archivedAt)
-    ?? (isShowingArchivedSongs ? userLibrarySongs[0] : null)
     ?? EMPTY_LIBRARY_PREVIEW_SONG;
   const libraryIsDirty = React.useMemo(() => serializeSongLibrary(songs) !== serializeSongLibrary(savedSongs), [songs, savedSongs]);
   const workspaceIsDirty = React.useMemo(() => hasUnsavedWorkspaceChanges(
@@ -3146,18 +3146,13 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   const previewZoomNextLabel = previewZoomFit === 'height'
     ? (language === 'zh' ? '點一下符合寬度' : 'Tap to fit width') : (language === 'zh' ? '點一下符合高度' : 'Tap to fit height');
   useEffect(() => {
-    if (!canEditTeamSongs && showArchivedSongs) {
-      setShowArchivedSongs(false);
+    if (!canEditTeamSongs && songTrashOpen) {
+      setSongTrashOpen(false);
     }
-  }, [activeLibraryId, canEditTeamSongs, showArchivedSongs]);
+  }, [activeLibraryId, canEditTeamSongs, songTrashOpen]);
   const activeLibrarySongs = React.useMemo(() => userLibrarySongs.filter((item) => !item.archivedAt), [userLibrarySongs]);
-  const archivedSongCount = userLibrarySongs.length - activeLibrarySongs.length;
-  useEffect(() => {
-    // After the last archived song is restored or deleted there is nothing left
-    // to show; drop the mode so the library returns to its normal view.
-    if (showArchivedSongs && archivedSongCount === 0) setShowArchivedSongs(false);
-  }, [showArchivedSongs, archivedSongCount]);
-  const visibleLibrarySongs = isShowingArchivedSongs ? userLibrarySongs : activeLibrarySongs;
+  const trashedSongs = React.useMemo(() => userLibrarySongs.filter(item => item.archivedAt)
+    .sort((a, b) => b.archivedAt! - a.archivedAt!), [userLibrarySongs]);
   const libraryPreferences = useSongLibraryPreferences(authenticatedUser?.id, activeLibraryId);
   const observedPreferenceSongs = useRef<{ scope: string; ids: Set<string> } | null>(null);
   useEffect(() => { libraryPreferences.retryPending(); }, [savedSongs, libraryPreferences.retryPending]);
@@ -3171,9 +3166,9 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     }
   }, [userLibrarySongs, workspaceBootstrap?.ready, workspaceOwnerId, authenticatedUser?.id, activeLibraryId, usingStartupCache, isLoadingCloudWorkspace, isSwitchingLibrary, libraryPreferences.forgetSongs]);
   const libraryFilterOptions = React.useMemo(() => ({
-    keys: [...new Set(userLibrarySongs.filter(item => !item.originalKeyUnspecified).map(libraryKey))].sort(),
-    meters: [...new Set(userLibrarySongs.filter(item => !item.timeSignatureUnspecified).map(item => item.timeSignature).filter(Boolean))].sort(),
-  }), [userLibrarySongs]);
+    keys: [...new Set(activeLibrarySongs.filter(item => !item.originalKeyUnspecified).map(libraryKey))].sort(),
+    meters: [...new Set(activeLibrarySongs.filter(item => !item.timeSignatureUnspecified).map(item => item.timeSignature).filter(Boolean))].sort(),
+  }), [activeLibrarySongs]);
   useEffect(() => { setLibraryScope('all'); setLibraryFilters(EMPTY_LIBRARY_FILTERS); }, [authenticatedUser?.id, activeLibraryId]);
   const recentSourceId = isSetlistMode ? selectedSetlistSong?.songId : song.id;
   const lastLibraryUse = useRef({ scope: '', id: '' });
@@ -3184,7 +3179,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     // Restoration is not a new use; record only a subsequent real song change.
     if (previous.scope === scope && previous.id && recentSourceId && previous.id !== recentSourceId && userLibrarySongs.some(item => item.id === recentSourceId)) libraryPreferences.recordUsed(recentSourceId);
   }, [recentSourceId, authenticatedUser?.id, activeLibraryId, libraryPreferences.recordUsed, userLibrarySongs]);
-  const sortedLibrarySongs = React.useMemo(() => sortSongsForDisplay(visibleLibrarySongs, librarySortMode), [visibleLibrarySongs, librarySortMode]);
+  const sortedLibrarySongs = React.useMemo(() => sortSongsForDisplay(activeLibrarySongs, librarySortMode), [activeLibrarySongs, librarySortMode]);
   const libraryResults = React.useMemo(() => {
     if (isPickingShareSongs) return searchItemsWithMatches<StoredSong>(sortedLibrarySongs, librarySearch, getSongSearchFields, item => item.lyricsDoc);
     const scoped = sortedLibrarySongs.filter(item => matchesLibraryFilters(item, libraryFilters)
@@ -3197,15 +3192,15 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   const filteredSongs = React.useMemo(() => libraryResults.map(result => result.item), [libraryResults]);
   const libraryLyricMatches = React.useMemo(() => new Set(libraryResults.filter(result => result.match === 'lyrics').map(result => result.item.id)), [libraryResults]);
   const selectedLibrarySongs = React.useMemo(() => {
-    const byId = new Map(userLibrarySongs.map(item => [item.id, item]));
+    const byId = new Map(activeLibrarySongs.map(item => [item.id, item]));
     return librarySelectionIds.flatMap(id => byId.has(id) ? [byId.get(id)!] : []);
-  }, [userLibrarySongs, librarySelectionIds]);
+  }, [activeLibrarySongs, librarySelectionIds]);
   const selectedLibrarySongIds = React.useMemo(() => selectedLibrarySongs.map(item => item.id), [selectedLibrarySongs]);
   const hasLibraryFilters = !isPickingShareSongs && (libraryScope !== 'all' || libraryFilterCount(libraryFilters) > 0);
   useEffect(() => {
-    const available = new Set(userLibrarySongs.map(item => item.id));
+    const available = new Set(activeLibrarySongs.map(item => item.id));
     setSelectedLibrarySongIds(current => current.every(id => available.has(id)) ? current : current.filter(id => available.has(id)));
-  }, [userLibrarySongs]);
+  }, [activeLibrarySongs]);
   const getSetlistSongSource = React.useCallback((item: SetlistSong): StoredSong | null => {
     const libSong = songs.find((songItem) => songItem.id === item.songId);
     return libSong ?? (item.songData ? {
@@ -3397,7 +3392,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   // Filter from the full library (not filteredSongs) so the song-library search
   // query never leaks into the setlist "add songs" list.
   const filteredSongsForSetlist = React.useMemo(() => searchItems<StoredSong>(
-    isJoinedSetlist ? (catalogue?.key === scopedListKey ? catalogue.songs : []) : activeLibrarySongs,
+    isJoinedSetlist ? (catalogue?.key === scopedListKey ? catalogue.songs.filter(item => !item.archivedAt) : []) : activeLibrarySongs,
     setlistSongSearch, getSongSearchFields, item => item.lyricsDoc
   ), [activeLibrarySongs, setlistSongSearch, searchDictionaryState, isJoinedSetlist, catalogue, scopedListKey]);
 
@@ -4255,7 +4250,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       const code = (error as { code?: string })?.code;
       const messages: Record<string, string> = {
         'original-tempo-exists': '歌曲庫已有人設定速度，未覆蓋來源。請重新開啟速度選單。',
-        'original-tempo-source-unavailable': '找不到此工作區的未封存來源歌曲，請重新確認歌曲庫。',
+        'original-tempo-source-unavailable': '找不到這首歌的來源，請確認它是否已移到歌曲庫的垃圾桶。',
         'original-tempo-conflict': '來源歌曲已變更或存取權不足，未覆蓋來源。請重新確認。'
       };
       if (language === 'zh' && code && messages[code]) throw new Error(messages[code]);
@@ -6817,15 +6812,15 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       return;
     }
     const confirmed = await appDialog.confirm({
-      title: language === 'zh' ? '封存重複歌曲' : 'Archive duplicates',
+      title: language === 'zh' ? '移除重複歌曲' : 'Move duplicates to Trash',
       message: language === 'zh'
-        ? `要封存已選 ${selectedLibrarySongs.length} 首中的 ${duplicateIds.length} 首相同副本嗎？既有歌單保留原本引用，可用撤銷恢復。`
-        : `Archive ${duplicateIds.length} identical copies among ${selectedLibrarySongs.length} selected songs? Existing setlist references are preserved. You can undo this.`,
-      confirmLabel: language === 'zh' ? '封存副本' : 'Archive copies',
+        ? `要將已選 ${selectedLibrarySongs.length} 首中的 ${duplicateIds.length} 首相同副本移到垃圾桶嗎？`
+        : `Move ${duplicateIds.length} identical copies among ${selectedLibrarySongs.length} selected songs to Trash?`,
+      confirmLabel: language === 'zh' ? '移到垃圾桶' : 'Move to Trash',
       cancelLabel: copy.cancel,
     });
     if (!confirmed) return;
-    try { await updateTeamSongArchiveState(duplicateIds, true); }
+    try { await setSongsInTrash(duplicateIds, true); }
     catch (error) { toast.error(error instanceof Error ? error.message : copy.cloudSyncFailed); }
   };
 
@@ -7282,9 +7277,9 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       }
       setSongs(nextSongs);
       setSavedSongs(cloneSong(nextSongs));
-      setSelectedSongId((currentId) => nextSongs.some((item) => item.id === currentId && (!item.archivedAt || isShowingArchivedSongs))
+      setSelectedSongId((currentId) => nextSongs.some((item) => item.id === currentId && !item.archivedAt)
         ? currentId
-        : nextSongs.find((item) => !item.archivedAt)?.id ?? (isShowingArchivedSongs ? nextSongs[0]?.id ?? null : null));
+        : nextSongs.find((item) => !item.archivedAt)?.id ?? null);
 
       setSelectedLibrarySongIds([]);
       setLibraryActionMode('browse');
@@ -7625,7 +7620,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         setProjectPicker(null);
         setIsCreateSetlistOpen(false);
         setNewSetlistProjectId('');
-        setShowArchivedSongs(false);
+        setSongTrashOpen(false);
         setPreviewEditSession(null);
         setTeamLibraryUpdatePending(false);
         setIsRefreshingTeamLibrary(false);
@@ -7832,147 +7827,134 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     }
   };
 
-  const updateTeamSongArchiveState = async (songIds: string[], archived: boolean) => {
+  const setSongsInTrash = async (songIds: string[], archived: boolean) => {
     const repository = cloudRepositoryRef.current;
-    if (!canEditTeamSongs || historyForwardBusy) {
+    if (!canEditTeamSongs || historyForwardBusy || (!archived && !inSongTrash)) {
       throw new Error(language === 'zh'
         ? '你沒有管理這個團隊曲庫的權限。'
         : 'You do not have permission to manage this team song library.');
     }
 
-    const originals = songs.filter(item=>songIds.includes(item.id) && Boolean(item.archivedAt)!==archived);
-    const now=Date.now(),requestScope=historyScope;
-    const entry=createWorkspaceHistoryEntry({zh:archived?'歌曲封存':'取消歌曲封存',en:archived?'song archive':'song unarchive'},
-      originals.map(item=>({resource:'song',id:item.id,before:item,after:{...item,archivedAt:archived?now:null}})));
-    if(!entry)return;
-    if(repository&&!navigator.onLine)throw new Error(language==='zh'?'請連線後再封存雲端歌曲。':'Go online to archive cloud songs.');
-    const release=beginCloudMutation();setHistoryForwardBusy(true);
-    try {
-      if(repository){
-        await persistHistoryBaseline.current(songs,setlists,projects);
-        await repository.applyWorkspaceHistory(entry,'redo',activeLibraryId??undefined);
-      } else {
-        await persistHistoryBaseline.current(songs.map(item=>songIds.includes(item.id)?{...item,archivedAt:archived?now:null}:item),setlists,projects);
-      }
-      if(historyLive.current.scope!==requestScope||cloudRepositoryRef.current!==repository)return;
-      const update=(items:StoredSong[])=>items.map(item=>originals.some(original=>original.id===item.id)?{...item,archivedAt:archived?now:null,updatedAt:now}:item);
-      setSongs(update);setSavedSongs(update);globalHistory.record(entry);setSelectedLibrarySongIds([]);
-      toast.success(language==='zh'?`已${archived?'封存':'取消封存'} ${originals.length} 首歌曲。`:`${archived?'Archived':'Restored'} ${originals.length} songs.`,
-        {id:'workspace-history-action',duration:6500,action:{label:language==='zh'?'撤銷':'Undo',run:()=>{void globalHistory.undo(entry.id);}}});
-    } finally {release();setHistoryForwardBusy(false);}
-  };
-
-  const permanentlyDeleteTeamSongs = async (songIds: string[]) => {
-    const repository = cloudRepositoryRef.current;
-    if (!repository || !activeLibraryId || !isTeamWorkspace || !canEditTeamSongs) {
-      throw new Error(language === 'zh'
-        ? '你沒有管理這個團隊曲庫的權限。'
-        : 'You do not have permission to manage this team song library.');
-    }
-
-    await flushTeamSongDraftsBeforeMutation();
-    const result = await repository.deleteTeamSongs(activeLibraryId, songIds);
-    await globalHistory.clear();
-    toast.dismiss('workspace-history-action');
-    await refreshActiveTeamSongs(true);
-    setSelectedLibrarySongIds([]);
-    toast.success(language === 'zh'
-      ? `已永久刪除 ${result.deletedCount} 首歌曲。`
-      : `Permanently deleted ${result.deletedCount} song${result.deletedCount === 1 ? '' : 's'}.`);
-  };
-
-  const permanentlyDeletePersonalSongs = async (songIds: string[]) => {
-    const requestScope = historyScope;
-    const ids = new Set(songIds);
-    const remaining = songs.filter(item => !ids.has(item.id));
-    const nextSongs = remaining.length ? remaining : [createEmptySong(copy.newSong)];
-    const nextSetlists = setlists.map(list => ({ ...list,
-      songs: reindexSetlistSongs(list.songs.filter(item => !ids.has(item.songId))), updatedAt: Date.now() }));
+    const targetIds = new Set(songIds);
+    const originals = songs.filter(item => targetIds.has(item.id) && Boolean(item.archivedAt) !== archived);
+    if (!originals.length) return;
+    const now = Date.now();
+    const archivedAt = archived ? now : null;
+    const changedIds = new Set(originals.map(item => item.id));
+    const update = (items: StoredSong[]) => items.map(item =>
+      changedIds.has(item.id) ? { ...item, archivedAt, updatedAt: now } : item);
+    const entry = createWorkspaceHistoryEntry(
+      { zh: archived ? '移到垃圾桶' : '還原歌曲', en: archived ? 'move songs to Trash' : 'restore songs' },
+      originals.map(item => ({ resource: 'song', id: item.id, before: item, after: { ...item, archivedAt } }))
+    );
+    if (!entry) return;
+    if (repository && !navigator.onLine) throw new Error(language === 'zh' ? '請連線後再管理垃圾桶。' : 'Go online to manage Trash.');
+    const current = () => historyLive.current.scope === historyScope && cloudRepositoryRef.current === repository;
     const release = beginCloudMutation();
     setHistoryForwardBusy(true);
     try {
-      await persistHistoryBaseline.current(nextSongs, nextSetlists, projects);
-      if (historyLive.current.scope !== requestScope) return;
-      setSongs(nextSongs); setSetlists(nextSetlists);
-      setSavedSongs(cloneSong(nextSongs)); setSavedSetlists(cloneSong(nextSetlists));
+      if (repository) {
+        await persistHistoryBaseline.current(songs, setlists, projects);
+        if (!current()) return;
+        await repository.applyWorkspaceHistory(entry, 'redo', activeLibraryId ?? undefined);
+      } else {
+        await persistHistoryBaseline.current(update(songs), setlists, projects);
+      }
+      if (!current()) return;
+      setSongs(update);
+      setSavedSongs(update);
       setSelectedLibrarySongIds([]);
-      if (ids.has(selectedSongId)) setSelectedSongId(nextSongs[0].id);
-      await globalHistory.clear();
-      toast.dismiss('workspace-history-action');
-      toast.success(language === 'zh' ? `已永久刪除 ${songIds.length} 首歌曲。` : `Permanently deleted ${songIds.length} songs.`);
-    } finally { release(); setHistoryForwardBusy(false); }
+      toast.success(language === 'zh'
+        ? (archived ? `已將 ${originals.length} 首歌曲移到垃圾桶。` : `已還原 ${originals.length} 首歌曲。`)
+        : (archived ? `Moved ${originals.length} songs to Trash.` : `Restored ${originals.length} songs.`));
+    } finally {
+      release();
+      if (current()) setHistoryForwardBusy(false);
+    }
   };
 
-  const handleDeleteSong = async (songId: string) => {
-    if (!canEditTeamSongs) {
-      toast.error(language === 'zh' ? '你沒有刪除這個團隊歌曲的權限。' : 'You do not have permission to delete this team song.');
-      return;
-    }
-    const targetSong = songs.find((item) => item.id === songId);
-    if (!targetSong) {
-      return;
-    }
-
-    if(!isTeamWorkspace&&!targetSong.archivedAt){
-      const confirmedArchive = await appDialog.confirm({
-        title: language === 'zh' ? '封存歌曲' : 'Archive song',
-        message: language==='zh'?`要封存「${targetSong.title||copy.untitledSong}」嗎？可用「撤銷」恢復，既有歌單會保留。`:`Archive "${targetSong.title||copy.untitledSong}"? Undo restores it and existing setlists stay intact.`,
-        confirmLabel: language === 'zh' ? '封存歌曲' : 'Archive',
-        cancelLabel: copy.cancel,
-      });
-      if(!confirmedArchive)return;
-      try{await updateTeamSongArchiveState([songId],true);}catch(error){toast.error(error instanceof Error?error.message:copy.cloudSyncFailed);}
-      return;
-    }
-
-    if (isTeamWorkspace) {
-      const isArchived = Boolean(targetSong.archivedAt);
-      const confirmed = await appDialog.confirm({
-        title: isArchived
-          ? (language === 'zh' ? '永久刪除歌曲' : 'Permanently delete song')
-          : (language === 'zh' ? '封存歌曲' : 'Archive song'),
-        message: isArchived
-          ? (language === 'zh'
-            ? `要永久刪除「${targetSong.title || copy.untitledSong}」嗎？\n\n只有沒有任何歌單或有效分享引用時才能刪除。此操作無法撤銷，並會清除本工作區的撤銷記錄。`
-            : `Permanently delete "${targetSong.title || copy.untitledSong}"?\n\nDeletion is allowed only when no setlist or active share still references it. This cannot be undone and clears this workspace’s undo history.`)
-          : (language === 'zh'
-            ? `要封存「${targetSong.title || copy.untitledSong}」嗎？\n\n它會從曲庫與新增歌曲搜尋中隱藏，但既有歌單仍可顯示。`
-            : `Archive "${targetSong.title || copy.untitledSong}"?\n\nIt will be hidden from library and add-song search, while existing setlists keep working.`),
-        confirmLabel: isArchived
-          ? (language === 'zh' ? '永久刪除' : 'Delete permanently')
-          : (language === 'zh' ? '封存歌曲' : 'Archive'),
-        cancelLabel: copy.cancel,
-        tone: isArchived ? 'danger' : 'default',
-      });
-      if (!confirmed) return;
-
-      try {
-        if (isArchived) {
-          await permanentlyDeleteTeamSongs([songId]);
-        } else {
-          await updateTeamSongArchiveState([songId], true);
-        }
-      } catch (error) {
-        toast.error(error instanceof Error ? error.message : copy.cloudSyncFailed);
-      }
-      return;
-    }
-
-    const confirmed = await appDialog.confirm({
-      title: language === 'zh' ? '永久刪除歌曲' : 'Permanently delete song',
-      message: language === 'zh'
-        ? `要永久刪除「${targetSong.title || copy.untitledSong}」嗎？這會移除歌單引用，無法撤銷，並會清除本工作區的撤銷記錄。`
-        : `Permanently delete "${targetSong.title || copy.untitledSong}" and its setlist references? This cannot be undone and clears this workspace’s undo history.`,
-      confirmLabel: language === 'zh' ? '永久刪除' : 'Delete permanently',
-      cancelLabel: copy.cancel,
-      tone: 'danger',
+  const purgeTrashedSongs = async (ids: string[]) => {
+    const repository = cloudRepositoryRef.current;
+    const requestScope = historyScope;
+    const release = beginCloudMutation();
+    setHistoryForwardBusy(true);
+    const deleted = new Set<string>();
+    const removeSongs = (items: StoredSong[]) => items.filter(item => !deleted.has(item.id));
+    const removeEntries = (lists: Setlist[]) => lists.map(list => {
+      const entries = list.songs.filter(item => !deleted.has(item.songId));
+      return entries.length === list.songs.length ? list : { ...list, songs: reindexSetlistSongs(entries) };
     });
-    if (!confirmed) {
+    const current = () => historyLive.current.scope === requestScope && cloudRepositoryRef.current === repository;
+    try {
+      if (repository) {
+        if (!activeLibraryId) throw new Error(copy.cloudSyncFailed);
+        await persistHistoryBaseline.current(songs, setlists, projects);
+        // Limit both the team RPC batch and the personal REST request URL.
+        for (let start = 0; start < ids.length && current(); start += 100) {
+          const batch = ids.slice(start, start + 100);
+          const removed = isTeamWorkspace ? (await repository.deleteTeamSongs(activeLibraryId, batch)).songIds
+            : await repository.deletePersonalTrashedSongs(activeLibraryId, batch);
+          for (const id of removed) deleted.add(id);
+        }
+      } else {
+        for (const id of ids) deleted.add(id);
+        await persistHistoryBaseline.current(removeSongs(songs), removeEntries(setlists), projects)
+          .catch(error => { deleted.clear(); throw error; });
+      }
+      if (current()) toast.success(language === 'zh' ? `已永久刪除 ${deleted.size} 首歌曲。` : `Permanently deleted ${deleted.size} songs.`);
+    } finally {
+      try {
+        if (current() && deleted.size) {
+          setSongs(removeSongs);
+          setSavedSongs(removeSongs);
+          setSetlists(removeEntries);
+          setSavedSetlists(removeEntries);
+          setSelectedLibrarySongIds([]);
+          await globalHistory.clear();
+          toast.dismiss('workspace-history-action');
+        }
+        if (repository && current()) setLibrarySongRefreshVersion(value => value + 1);
+      } finally { release(); if (current()) setHistoryForwardBusy(false); }
+    }
+  };
+
+  const moveSongsToTrash = async (ids: string[]) => {
+    if (!canEditTeamSongs || !ids.length || historyForwardBusy) return;
+    const confirmed = await appDialog.confirm({
+      title: language === 'zh' ? '移到垃圾桶' : 'Move to Trash',
+      message: language === 'zh' ? `將選取的 ${ids.length} 首歌曲移到垃圾桶？之後可在垃圾桶還原。`
+        : `Move ${ids.length} selected songs to Trash? You can restore them from Trash.`,
+      confirmLabel: language === 'zh' ? '移到垃圾桶' : 'Move to Trash', cancelLabel: copy.cancel
+    });
+    if (!confirmed || historyLive.current.scope !== historyScope) return;
+    try { await setSongsInTrash(ids, true); }
+    catch (error) { toast.error(error instanceof Error ? error.message : copy.cloudSyncFailed); }
+  };
+
+  const deleteFromSongTrash = async (targets: StoredSong[], empty: boolean) => {
+    if (!inSongTrash || historyForwardBusy || !targets.length) return;
+    const label = empty ? (language === 'zh' ? '清空垃圾桶' : 'Empty Trash')
+      : (language === 'zh' ? '永久刪除' : 'Delete permanently');
+    const affected = targets.length === 1 ? `「${targets[0].title || copy.untitledSong}」` : `${targets.length} 首歌曲`;
+    const confirmed = await appDialog.confirm({
+      title: label, confirmLabel: label, cancelLabel: copy.cancel, tone: 'danger',
+      message: language === 'zh'
+        ? `永久刪除${affected}？${isTeamWorkspace ? '歌單或分享仍在使用的歌曲無法刪除。' : '這也會移除歌單中的引用。'}刪除後會清除目前工作區的撤銷紀錄。`
+        : `Permanently delete ${targets.length} songs? ${isTeamWorkspace ? 'Songs in use by setlists or shares cannot be deleted.' : 'Their setlist entries will also be removed.'} This clears the workspace undo history.`
+    });
+    const latest = historyLive.current;
+    if (!confirmed || latest.scope !== historyScope || latest.songs !== songs || latest.setlists !== setlists || latest.projects !== projects) {
+      if (confirmed) toast.info(language === 'zh' ? '曲庫已更新，請重新確認垃圾桶。' : 'The library changed. Please review Trash again.');
       return;
     }
-
-    try { await permanentlyDeletePersonalSongs([songId]); }
-    catch (error) { toast.error(error instanceof Error ? error.message : copy.cloudSyncFailed); }
+    const ids = targets.map(item => item.id);
+    try {
+      await purgeTrashedSongs(ids);
+    } catch (error) {
+      const message = error && typeof error === 'object' && 'message' in error ? String(error.message) : copy.cloudSyncFailed;
+      const referenced = /referenced by a setlist|active share link|active shared bundle/.test(message);
+      toast.error(referenced && language === 'zh' ? '有歌曲仍用於歌單或分享連結，請先移除引用後再永久刪除。' : message);
+    }
   };
 
   const handleToggleSongBulkSelection = (songId: string) => {
@@ -7994,87 +7976,6 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       return Array.from(nextIds);
     });
   };
-
-  const handleArchiveSelectedSongs = async (archived: boolean) => {
-    if (selectedLibrarySongIds.length === 0) return;
-    const confirmed = await appDialog.confirm({
-      title: language === 'zh' ? (archived ? '封存選取歌曲' : '取消封存歌曲') : (archived ? 'Archive selected songs' : 'Restore selected songs'),
-      message: language === 'zh'
-        ? `要${archived ? '封存' : '取消封存'}選取的 ${selectedLibrarySongIds.length} 首歌曲嗎？`
-        : `${archived ? 'Archive' : 'Restore'} ${selectedLibrarySongIds.length} selected song${selectedLibrarySongIds.length === 1 ? '' : 's'}?`,
-      confirmLabel: language === 'zh' ? (archived ? '封存' : '取消封存') : (archived ? 'Archive' : 'Restore'),
-      cancelLabel: copy.cancel,
-    });
-    if (!confirmed) return;
-    try {
-      await updateTeamSongArchiveState(selectedLibrarySongIds, archived);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : copy.cloudSyncFailed);
-    }
-  };
-
-  const handleDeleteSelectedSongs = async () => {
-    if (!canEditTeamSongs) {
-      toast.error(language === 'zh' ? '你沒有刪除這些團隊歌曲的權限。' : 'You do not have permission to delete these team songs.');
-      return;
-    }
-    if (selectedLibrarySongIds.length === 0) {
-      return;
-    }
-
-    if(!isTeamWorkspace && songs.some(item=>selectedLibrarySongIds.includes(item.id)&&!item.archivedAt)){
-      await handleArchiveSelectedSongs(true);return;
-    }
-
-    if (isTeamWorkspace) {
-      const targets = songs.filter((item) => selectedLibrarySongIds.includes(item.id));
-      if (targets.some((item) => !item.archivedAt)) {
-        await handleArchiveSelectedSongs(true);
-        return;
-      }
-
-      const confirmedPermanentDelete = await appDialog.confirm({
-        title: language === 'zh' ? '永久刪除封存歌曲' : 'Permanently delete archived songs',
-        message: language === 'zh'
-          ? `要永久刪除選取的 ${targets.length} 首封存歌曲嗎？\n\n有任何歌單或有效分享引用時，資料庫會拒絕整批刪除。成功後會清除本工作區的撤銷記錄。`
-          : `Permanently delete ${targets.length} selected archived song${targets.length === 1 ? '' : 's'}?\n\nThe database will reject the whole operation if a setlist or active share still references any song. Successful deletion clears this workspace’s undo history.`,
-        confirmLabel: language === 'zh' ? '永久刪除' : 'Delete permanently',
-        cancelLabel: copy.cancel,
-        tone: 'danger',
-      });
-      if (!confirmedPermanentDelete) return;
-      try {
-        await permanentlyDeleteTeamSongs(targets.map((item) => item.id));
-      } catch (error) {
-        toast.error(error instanceof Error ? error.message : copy.cloudSyncFailed);
-      }
-      return;
-    }
-
-    const confirmed = await appDialog.confirm({
-      title: language === 'zh' ? '永久刪除封存歌曲' : 'Permanently delete archived songs',
-      message: language === 'zh'
-        ? `要永久刪除選取的 ${selectedLibrarySongIds.length} 首封存歌曲嗎？這會移除歌單引用，無法撤銷，並會清除本工作區的撤銷記錄。`
-        : `Permanently delete ${selectedLibrarySongIds.length} archived songs and their setlist references? This cannot be undone and clears this workspace’s undo history.`,
-      confirmLabel: language === 'zh' ? '永久刪除' : 'Delete permanently',
-      cancelLabel: copy.cancel,
-      tone: 'danger',
-    });
-    if (!confirmed) {
-      return;
-    }
-
-    try { await permanentlyDeletePersonalSongs(selectedLibrarySongIds); }
-    catch (error) { toast.error(error instanceof Error ? error.message : copy.cloudSyncFailed); }
-  };
-
-
-
-
-
-
-
-
 
   const handleActiveUndo = () => {
     if (activePreviewEditSession) {
@@ -11425,12 +11326,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         if (target) void handleShareLibrarySongs(target);
         break;
       }
-      case 'delete': void handleDeleteSong(id); break;
-      case 'restore':
-        void updateTeamSongArchiveState([id], false).catch(error => {
-          toast.error(error instanceof Error ? error.message : copy.cloudSyncFailed);
-        });
-        break;
+      case 'delete': void moveSongsToTrash([id]); break;
       case 'sync-team': void handleSyncPersonalSongFromTeam(id); break;
       case 'copy-to-team': void handleOpenTeamSongImport([id]); break;
       case 'copy-to-personal': void handleCopyTeamSongToPersonal(id); break;
@@ -13402,7 +13298,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                       <span className="setlist-song-title-line">
                         <span className="setlist-song-title"><SongTitle title={songTitle}/></span>
                         {isActive && <Check size={16} aria-label={language === 'zh' ? '目前顯示' : 'Current song'} className="setlist-song-current" />}
-                        {sourceSong.archivedAt || item.sourceArchivedAt ? <span className="setlist-song-archived">{language === 'zh' ? '已封存' : 'Archived'}</span> : null}
+                        {sourceSong.archivedAt || item.sourceArchivedAt ? <span className="setlist-song-archived">{language === 'zh' ? '已移到垃圾桶' : 'In Trash'}</span> : null}
                       </span>
                       {songInfoSummary ? <span className="setlist-song-summary">{songInfoSummary}</span> : null}
                       {performanceRows?.[item.id]?.notes && <span className="setlist-song-summary whitespace-pre-wrap break-words">{performanceRows[item.id].notes}</span>}
@@ -14199,6 +14095,34 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
               />
               </SwipeActionGroup>
             ) : (
+              inSongTrash ? <section className="song-library-panel" data-song-library aria-label={language === 'zh' ? '垃圾桶' : 'Trash'}>
+                <header className="song-library-header">
+                  <div className="song-library-bulk-heading">
+                    <button type="button" autoFocus className="song-library-button ui-press" onClick={() => { setSongTrashOpen(false); focusLibraryActions(); }}>
+                      <ChevronLeft size={16}/>{language === 'zh' ? '返回歌曲庫' : 'Back to library'}
+                    </button>
+                    <button type="button" disabled={!trashedSongs.length || historyForwardBusy} className="song-library-button is-danger ui-press" onClick={() => void deleteFromSongTrash(trashedSongs, true)}>
+                      {language === 'zh' ? '清空垃圾桶' : 'Empty Trash'}
+                    </button>
+                  </div>
+                  <h2 className="font-bold">{language === 'zh' ? '垃圾桶' : 'Trash'} ({trashedSongs.length})</h2>
+                </header>
+                <SongLibraryResults items={trashedSongs} language={language} queryKey={historyScope} renderRow={item => (
+                  <div className="song-library-row flex flex-wrap items-center gap-2 p-2" key={item.id}>
+                    <span className="min-w-0 flex-1 break-words">{item.title || copy.untitledSong}</span>
+                    <button type="button" className="song-library-button ui-press" disabled={historyForwardBusy}
+                      aria-label={language === 'zh' ? `還原：${item.title}` : `Restore: ${item.title}`}
+                      onClick={() => void setSongsInTrash([item.id], false).catch(error => toast.error(error instanceof Error ? error.message : copy.cloudSyncFailed))}>
+                      {language === 'zh' ? '還原' : 'Restore'}
+                    </button>
+                    <button type="button" className="song-library-button is-danger ui-press" disabled={historyForwardBusy}
+                      aria-label={language === 'zh' ? `永久刪除：${item.title}` : `Delete permanently: ${item.title}`}
+                      onClick={() => void deleteFromSongTrash([item], false)}><Trash2 size={16}/></button>
+                  </div>
+                )}>
+                  {!trashedSongs.length && <p className="song-library-empty" role="status">{language === 'zh' ? '垃圾桶是空的' : 'Trash is empty'}</p>}
+                </SongLibraryResults>
+              </section> :
               <div className="song-library-panel" data-song-library>
                 <header className="song-library-header">
                   {isPickingShareSongs ? <div className="song-library-bulk-heading">
@@ -14223,8 +14147,8 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                         </button>
                         <ManagementActions label={language === 'zh' ? '歌曲庫操作' : 'Song library actions'} actions={[
                           { label: isLibraryEditing ? (language === 'zh' ? '完成管理' : 'Finish managing') : (language === 'zh' ? '管理歌曲' : 'Manage songs'), icon: <Edit3 size={16} />, run: handleToggleLibraryEditing },
-                          ...(!isTeamWorkspace && !isLibraryEditing ? [{ label: language === 'zh' ? '批次分享歌曲…' : 'Share multiple songs…', icon: <Share2 size={16} aria-hidden="true" />, run: openShareSongPicker, disabled: userLibrarySongs.length === 0 }] : []),
-                          ...(archivedSongCount > 0 || showArchivedSongs ? [{ label: showArchivedSongs ? (language === 'zh' ? '隱藏已封存歌曲' : 'Hide archived songs') : (language === 'zh' ? `包含封存歌曲 (${archivedSongCount})` : `Include archived songs (${archivedSongCount})`), icon: <Archive size={16} />, run: () => setShowArchivedSongs(current => !current) }] : []),
+                          ...(!isTeamWorkspace && !isLibraryEditing ? [{ label: language === 'zh' ? '批次分享歌曲…' : 'Share multiple songs…', icon: <Share2 size={16} aria-hidden="true" />, run: openShareSongPicker, disabled: activeLibrarySongs.length === 0 }] : []),
+                          { label: language === 'zh' ? `垃圾桶 (${trashedSongs.length})` : `Trash (${trashedSongs.length})`, icon: <Trash2 size={16} />, run: () => { setLibraryActionMode('browse'); setSelectedLibrarySongIds([]); setSongTrashOpen(true); } },
                           { label: copy.exportJson, icon: <Download size={16} />, run: handleExportSongLibraryJson },
                           ...(canCopyPersonalSongsToTeam ? [{ label: language === 'zh' ? '複製到團隊…' : 'Copy to team…', icon: <Upload size={16} />, run: () => void handleOpenTeamSongImport(), disabled: isImportingPersonalSongs }] : []),
                           ...(!isTeamWorkspace ? [{ label: copy.importJson, icon: <Upload size={16} />, run: handleImportSongLibraryClick }] : []),
@@ -14253,7 +14177,6 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                   </>}
                   {libraryActionMode !== 'browse' && (() => {
                     const selectedSongs = selectedLibrarySongs;
-                    const allArchived = selectedSongs.length > 0 && selectedSongs.every((item) => Boolean(item.archivedAt));
                     const visibleSelectedCount = filteredSongs.filter((item) => selectedLibrarySongIds.includes(item.id)).length;
                     const hiddenSelectedCount = selectedLibrarySongIds.length - visibleSelectedCount;
                     return (
@@ -14273,7 +14196,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                         </div>
                         {hiddenSelectedCount > 0 && <p className="song-library-bulk-note">{language === 'zh' ? `另有 ${hiddenSelectedCount} 首在其他搜尋結果中` : `${hiddenSelectedCount} selected songs are outside these results`}</p>}
                         <div className="song-library-bulk-actions">
-                          {isLibraryEditing && canCopyPersonalSongsToTeam && <button type="button" className="song-library-button ui-press" disabled={isImportingPersonalSongs || !selectedSongs.length || selectedSongs.some(item => item.archivedAt)} title={selectedSongs.some(item => item.archivedAt) ? (language === 'zh' ? '請先還原選取的封存歌曲，再複製全部所選歌曲。' : 'Restore selected archived songs before copying the whole selection.') : undefined} onClick={() => void handleOpenTeamSongImport(selectedSongs.map(item => item.id))}><Upload size={15}/><span>{language === 'zh' ? `複製到團隊 (${selectedSongs.length})…` : `Copy to team (${selectedSongs.length})…`}</span></button>}
+                          {isLibraryEditing && canCopyPersonalSongsToTeam && <button type="button" className="song-library-button ui-press" disabled={isImportingPersonalSongs || !selectedSongs.length} onClick={() => void handleOpenTeamSongImport(selectedSongs.map(item => item.id))}><Upload size={15}/><span>{language === 'zh' ? `複製到團隊 (${selectedSongs.length})…` : `Copy to team (${selectedSongs.length})…`}</span></button>}
                           <button
                             type="button"
                             onClick={() => void handleShareLibrarySongs()}
@@ -14284,36 +14207,21 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                             {isCreatingSongShare ? <LoaderCircle size={15} aria-hidden="true" className="motion-safe:animate-spin" /> : <Share2 size={15} aria-hidden="true" />}
                             <span aria-live="polite">{isCreatingSongShare ? (language === 'zh' ? '準備分享中…' : 'Preparing link…') : (language === 'zh' ? `分享 (${selectedSongs.length})` : `Share (${selectedSongs.length})`)}</span>
                           </button>
-                          {isLibraryEditing && (isTeamWorkspace ? (
-                            <>
-                              <button type="button" onClick={() => void (allArchived ? handleArchiveSelectedSongs(false) : handleDeleteSelectedSongs())} disabled={selectedLibrarySongIds.length === 0} className={`song-library-button ${allArchived ? 'is-warning' : 'is-danger'}`}>
-                                {allArchived ? <ArchiveRestore size={15} /> : <Trash2 size={15} />}
-                                <span>{language === 'zh' ? `${allArchived ? '還原所選' : '刪除所選（可還原）'} (${selectedLibrarySongIds.length})` : `${allArchived ? 'Restore selected' : 'Delete selected (recoverable)'} (${selectedLibrarySongIds.length})`}</span>
-                              </button>
-                              {allArchived && (
-                                <button type="button" onClick={() => void handleDeleteSelectedSongs()} className="song-library-button is-danger">
-                                  <Trash2 size={15} /><span>{language === 'zh' ? `永久刪除所選 (${selectedLibrarySongIds.length})` : `Permanently delete selected (${selectedLibrarySongIds.length})`}</span>
-                                </button>
-                              )}
-                            </>
-                          ) : (
-                            <>
-                              <button type="button" onClick={() => void (allArchived ? handleArchiveSelectedSongs(false) : handleDeleteSelectedSongs())} disabled={selectedLibrarySongIds.length === 0} className={`song-library-button ${allArchived ? 'is-warning' : 'is-danger'}`}>
-                                {allArchived?<ArchiveRestore size={15}/>:<Trash2 size={15}/>}<span>{language==='zh'?`${allArchived?'取消封存':'刪除所選（可還原）'} (${selectedLibrarySongIds.length})`:`${allArchived?'Restore':'Delete selected (recoverable)'} (${selectedLibrarySongIds.length})`}</span>
-                              </button>
-                              {allArchived&&<button type="button" onClick={()=>void handleDeleteSelectedSongs()} className="song-library-button is-danger"><Trash2 size={15}/><span>{language==='zh'?`永久刪除所選 (${selectedLibrarySongIds.length})`:`Permanently delete selected (${selectedLibrarySongIds.length})`}</span></button>}
-                              <button type="button" disabled={selectedSongs.length < 2} onClick={() => void handleRemoveLibrarySongDuplicates()} className="song-library-button is-muted">
-                                <Copy size={15} /><span>{language === 'zh' ? '封存所選重複歌曲' : 'Archive selected duplicates'}</span>
-                              </button>
-                            </>
-                          ))}
+                          {isLibraryEditing && <>
+                            <button type="button" disabled={!selectedSongs.length} className="song-library-button is-danger" onClick={() => void moveSongsToTrash(selectedLibrarySongIds)}>
+                              <Trash2 size={15}/>{language === 'zh' ? '移到垃圾桶' : 'Move to Trash'} ({selectedSongs.length})
+                            </button>
+                            {!isTeamWorkspace && <button type="button" disabled={selectedSongs.length < 2} onClick={() => void handleRemoveLibrarySongDuplicates()} className="song-library-button is-muted">
+                              <Copy size={15}/>{language === 'zh' ? '移除所選重複歌曲' : 'Move selected duplicates to Trash'}
+                            </button>}
+                          </>}
                         </div>
                       </fieldset>
                     );
                   })()}
                 </header>
                 <SongLibraryResults items={filteredSongs} language={language}
-                  queryKey={JSON.stringify([normalizedLibrarySearchQuery, libraryScope, libraryFilters, librarySortMode, authenticatedUser?.id, activeLibraryId, isTeamWorkspace, showArchivedSongs, isPickingShareSongs])}
+                  queryKey={JSON.stringify([normalizedLibrarySearchQuery, libraryScope, libraryFilters, librarySortMode, authenticatedUser?.id, activeLibraryId, isTeamWorkspace, songTrashOpen, isPickingShareSongs])}
                   renderRow={item => (
                     <SongLibraryRow
                       key={item.id}
@@ -14341,19 +14249,14 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                       onTouchCancel={handleLibraryRowTouchCancel}
                     />
                   )}>
-                  {(filteredSongs.length > 0 || showArchivedSongs) && <div className="song-library-options">
+                  {filteredSongs.length > 0 && <div className="song-library-options">
                     <span className="song-library-count">
                       {normalizedLibrarySearchQuery || hasLibraryFilters
-                        ? (language === 'zh' ? `${filteredSongs.length} / ${visibleLibrarySongs.length} 首` : `${filteredSongs.length} / ${visibleLibrarySongs.length} songs`)
-                        : (language === 'zh' ? `${visibleLibrarySongs.length} 首歌曲` : `${visibleLibrarySongs.length} songs`)}
+                        ? (language === 'zh' ? `${filteredSongs.length} / ${activeLibrarySongs.length} 首` : `${filteredSongs.length} / ${activeLibrarySongs.length} songs`)
+                        : (language === 'zh' ? `${activeLibrarySongs.length} 首歌曲` : `${activeLibrarySongs.length} songs`)}
                       {libraryScope === 'recent' && <span className="song-library-sort-note">{language === 'zh' ? ' · 依最近開啟排序' : ' · Last opened first'}</span>}
                     </span>
-                    {showArchivedSongs && <button type="button" className="song-library-archive-state"
-                      onClick={() => setShowArchivedSongs(false)}
-                      title={language === 'zh' ? '隱藏已封存歌曲' : 'Hide archived songs'}
-                      aria-label={language === 'zh' ? '目前包含封存歌曲，點擊隱藏' : 'Archived songs shown. Click to hide'}>
-                      {language === 'zh' ? '含封存' : 'incl. archived'}<X size={12} aria-hidden="true" />
-                    </button>}
+
                   </div>}
                   {filteredSongs.length === 0 && (
                     <div className="song-library-empty">

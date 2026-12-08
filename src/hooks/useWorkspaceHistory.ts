@@ -18,7 +18,9 @@ async function readHistory(key: string): Promise<WorkspaceHistoryState> {
       const stored = request.result;
       const valid = stored?.version === 1 && Array.isArray(stored.state?.past) && Array.isArray(stored.state?.future)
         && [...stored.state.past, ...stored.state.future].every(entry => typeof entry?.id === 'string' && entry.label && Array.isArray(entry.changes));
-      resolve(valid ? { past: stored.state.past.slice(-50), future: stored.state.future.slice(0,50) } : EMPTY_WORKSPACE_HISTORY);
+      // Older versions recorded song archive/restore in Undo, outside the song trash.
+      const keep = (entry: WorkspaceHistoryEntry) => !['song archive', 'song unarchive'].includes(entry.label.en);
+      resolve(valid ? { past: stored.state.past.filter(keep).slice(-50), future: stored.state.future.filter(keep).slice(0,50) } : EMPTY_WORKSPACE_HISTORY);
     };
     request.onerror = () => reject(request.error);
   }); } finally { db.close(); }

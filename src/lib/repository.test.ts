@@ -20,7 +20,7 @@ import { syncWorkspaceDiff } from './sync';
 
 const makeBuilder = (overrides: Record<string, unknown> = {}) => {
   const builder: Record<string, ReturnType<typeof vi.fn>> = {};
-  ['select', 'eq', 'in', 'order', 'limit', 'delete', 'update', 'abortSignal'].forEach((method) => {
+  ['select', 'eq', 'in', 'not', 'order', 'limit', 'delete', 'update', 'abortSignal'].forEach((method) => {
     builder[method] = vi.fn(() => builder);
   });
   builder.maybeSingle = vi.fn().mockResolvedValue({ data: null, error: null });
@@ -93,6 +93,26 @@ describe('cloud repository personal workspace imports', () => {
     expect(library.insert).not.toHaveBeenCalled();
     expect(profile.upsert).not.toHaveBeenCalled();
     expect(membership.insert).not.toHaveBeenCalled();
+  });
+
+  it('limits permanent deletion to selected songs still in the user’s personal trash', async () => {
+    const existing = (data: object) => makeBuilder({ maybeSingle: vi.fn().mockResolvedValue({ data, error: null }) });
+    const songs = makeBuilder({ select: vi.fn().mockResolvedValue({ data: [{ id: 'trashed' }], error: null }) });
+    const tables: Record<string, typeof songs> = {
+      libraries: existing({ id: 'personal-1', owner_user_id: 'user-1', kind: 'personal' }),
+      profiles: existing({ email: 'user@example.com', display_name: 'User One', avatar_url: null }),
+      library_members: existing({ role: 'owner' }),
+      songs
+    };
+    mocks.from.mockImplementation((table: string) => tables[table]);
+    const repo = createRepository();
+    await expect(repo.deletePersonalTrashedSongs('other', ['trashed'])).rejects.toThrow();
+    expect(songs.delete).not.toHaveBeenCalled();
+    const requested = ['trashed', 'restored-elsewhere'];
+    expect(await repo.deletePersonalTrashedSongs('personal-1', requested)).toEqual(['trashed']);
+    expect(songs.eq).toHaveBeenCalledWith('library_id', 'personal-1');
+    expect(songs.in).toHaveBeenCalledWith('id', requested);
+    expect(songs.not).toHaveBeenCalledWith('archived_at', 'is', null);
   });
 
   it('uses the same primary key on concurrent first logins and a distinct key for another account', async () => {
