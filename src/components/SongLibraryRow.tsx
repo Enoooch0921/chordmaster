@@ -160,7 +160,7 @@ export default memo(function SongLibraryRow({
               ...(canCopyPersonalSongsToTeam && !item.archivedAt ? [{ label: language === 'zh' ? '複製到團隊…' : 'Copy to team…', icon: <Upload size={16} />, run: () => onAction('copy-to-team', item.id), disabled: isImportingPersonalSongs }] : []),
               ...(isTeamWorkspace ? [{ label: language === 'zh' ? '轉存到個人區' : 'Copy to personal', icon: <Download size={16} />, run: () => onAction('copy-to-personal', item.id) }] : []),
               { label: language === 'zh' ? '複製歌曲' : 'Duplicate song', icon: <Copy size={16} />, run: () => onAction('duplicate', item.id) },
-              { label: language === 'zh' ? '移到垃圾桶' : 'Move to Trash', icon: <Trash2 size={16} />, run: () => onAction('delete', item.id) }
+              { label: language === 'zh' ? '移到垃圾桶' : 'Move to Trash', danger: true, icon: <Trash2 size={16} />, run: () => onAction('delete', item.id) }
 
             ]} />}
           </div>

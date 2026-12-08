@@ -14105,7 +14105,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                       {language === 'zh' ? '清空垃圾桶' : 'Empty Trash'}
                     </button>
                   </div>
-                  <h2 className="font-bold">{language === 'zh' ? '垃圾桶' : 'Trash'} ({trashedSongs.length})</h2>
+                  <h2 className="font-bold text-danger">{language === 'zh' ? '垃圾桶' : 'Trash'} ({trashedSongs.length})</h2>
                 </header>
                 <SongLibraryResults items={trashedSongs} language={language} queryKey={historyScope} renderRow={item => (
                   <div className="song-library-row flex flex-wrap items-center gap-2 p-2" key={item.id}>
@@ -14148,11 +14148,11 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                         <ManagementActions label={language === 'zh' ? '歌曲庫操作' : 'Song library actions'} actions={[
                           { label: isLibraryEditing ? (language === 'zh' ? '完成管理' : 'Finish managing') : (language === 'zh' ? '管理歌曲' : 'Manage songs'), icon: <Edit3 size={16} />, run: handleToggleLibraryEditing },
                           ...(!isTeamWorkspace && !isLibraryEditing ? [{ label: language === 'zh' ? '批次分享歌曲…' : 'Share multiple songs…', icon: <Share2 size={16} aria-hidden="true" />, run: openShareSongPicker, disabled: activeLibrarySongs.length === 0 }] : []),
-                          { label: language === 'zh' ? `垃圾桶 (${trashedSongs.length})` : `Trash (${trashedSongs.length})`, icon: <Trash2 size={16} />, run: () => { setLibraryActionMode('browse'); setSelectedLibrarySongIds([]); setSongTrashOpen(true); } },
                           { label: copy.exportJson, icon: <Download size={16} />, run: handleExportSongLibraryJson },
                           ...(canCopyPersonalSongsToTeam ? [{ label: language === 'zh' ? '複製到團隊…' : 'Copy to team…', icon: <Upload size={16} />, run: () => void handleOpenTeamSongImport(), disabled: isImportingPersonalSongs }] : []),
                           ...(!isTeamWorkspace ? [{ label: copy.importJson, icon: <Upload size={16} />, run: handleImportSongLibraryClick }] : []),
-                          ...(isTeamWorkspace && personalCloudLibrary && personalCloudLibrary.id !== activeLibraryId ? [{ label: language === 'zh' ? '從個人區批量匯入' : 'Import personal songs', icon: <Copy size={16} />, run: () => void handleOpenTeamSongImport(), disabled: isImportingPersonalSongs }] : [])
+                          ...(isTeamWorkspace && personalCloudLibrary && personalCloudLibrary.id !== activeLibraryId ? [{ label: language === 'zh' ? '從個人區批量匯入' : 'Import personal songs', icon: <Copy size={16} />, run: () => void handleOpenTeamSongImport(), disabled: isImportingPersonalSongs }] : []),
+                          { label: language === 'zh' ? `垃圾桶 (${trashedSongs.length})` : `Trash (${trashedSongs.length})`, danger: true, icon: <Trash2 size={16} />, run: () => { setLibraryActionMode('browse'); setSelectedLibrarySongIds([]); setSongTrashOpen(true); } }
                         ]} />
                       </div>
                     )}
