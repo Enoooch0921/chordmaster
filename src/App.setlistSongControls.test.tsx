@@ -41,6 +41,11 @@ const mount = async (expectedEntryId = 'entry-second') => {
   await waitFor(() => expect(row(expectedEntryId)).not.toBeNull());
   await waitFor(() => expect(currentSong()).toBe('entry-first'));
 };
+// Tablet and desktop keep multi-select in the setlist menu; only phones show it inline.
+const openSongSelection = async () => {
+  fireEvent.click(screen.getByRole('button', { name: '歌單操作' }));
+  fireEvent.click(await screen.findByRole('menuitem', { name: '多選移除' }));
+};
 
 beforeAll(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
@@ -306,6 +311,7 @@ it('keeps keys and tempo read-only for a viewer while saving personal Capo from 
   await waitFor(() => expect(within(row('entry-second')).getByRole('button', { name: 'Key D' })).toBeDisabled());
   expect(within(row('entry-second')).getByRole('button', { name: '速度 未設定 BPM' })).toBeDisabled();
   expect(screen.queryByRole('button', { name: /^拖動排序：/ })).toBeNull();
+  expect(screen.queryByRole('button', { name: '歌單操作' })).toBeNull();
   expect(screen.queryByRole('button', { name: '多選移除' })).toBeNull();
   expect(within(row('entry-second')).queryByText('Capo')).toBeNull();
   const height = screen.getByRole('group', { name: '歌單小節高度' });
@@ -358,7 +364,7 @@ it('removes only checked entries, including repeated songs, and restores them to
   setlist.songs.push({ ...setlist.songs[1], id: 'entry-repeat', order: 2 });
   await mount();
   const originalSongs = structuredClone(liveWorkspace().songs);
-  fireEvent.click(screen.getByRole('button', { name: '多選移除' }));
+  await openSongSelection();
   const first = screen.getByRole('checkbox', { name: '選取第 1 首：第一首歌曲' });
   const second = screen.getByRole('checkbox', { name: '選取第 2 首：第二首歌曲' });
   const repeated = screen.getByRole('checkbox', { name: '選取第 3 首：第二首歌曲' });
@@ -386,7 +392,7 @@ it('removes only checked entries, including repeated songs, and restores them to
   await waitFor(() => expect(rowOrder()).toEqual(['entry-first']));
   expect(currentSong()).toBe('entry-first');
   expect(liveWorkspace().songs).toEqual(originalSongs);
-  expect(screen.getByRole('button', { name: '多選移除' })).toHaveFocus();
+  expect(document.querySelector('[data-setlist-detail-header] .pm-new-button')).toHaveFocus();
 
   const undo = screen.getByRole('button', { name: '復原 (Cmd/Ctrl+Z)' });
   await waitFor(() => expect(undo).toBeEnabled());
@@ -402,7 +408,7 @@ it('keeps checked cloud entries in place if the atomic removal fails and lets th
     { type: 'entry', id: 'entry-second', trashId: 'receipt-second' }
   ]);
   await mount();
-  fireEvent.click(screen.getByRole('button', { name: '多選移除' }));
+  await openSongSelection();
   for (const checkbox of screen.getAllByRole('checkbox')) fireEvent.click(checkbox);
   const remove = screen.getByRole('button', { name: '移出選取' });
   const confirmRemoval = async () => {

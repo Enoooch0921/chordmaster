@@ -310,6 +310,20 @@ it('archives from the project title menu and restores the folder through archive
  await screen.findByRole('button',{name:'專案操作：洛杉磯烈火'});
  expect(document.querySelector('[data-project-folder="la"]')).toBeInTheDocument();
 });
+it('keeps the archived setlist toggle and the archived projects entry apart below the list', async () => {
+ fixture.projects.push({id:'old-project',name:'舊專案',archived:true,createdAt:1,updatedAt:1});
+ fixture.setlists.push({...fixture.setlists[0],id:'old',name:'舊聚會',projectId:undefined,archived:true});
+ saveNavigationLocation(getNavigationStorageKey(null,null),{...remembered,filter:{kind:'all'},view:'list'});mount();
+ const toggle=await screen.findByRole('button',{name:'顯示已歸檔歌單 (1)'});
+ expect(toggle.closest('[data-setlist-browser-header]')).toBeNull();
+ expect(screen.queryByText('舊聚會')).toBeNull();
+ fireEvent.click(toggle);
+ expect(await screen.findByText('舊聚會')).toBeInTheDocument();
+ fireEvent.click(screen.getByRole('button',{name:'隱藏已歸檔歌單 (1)'}));
+ await waitFor(()=>expect(screen.queryByText('舊聚會')).toBeNull());
+ fireEvent.click(screen.getByRole('button',{name:'已歸檔專案 (1)'}));
+ expect(await screen.findByRole('button',{name:/^舊專案/})).toBeInTheDocument();
+});
 it('lets viewers pin a project without exposing rename, archive or deletion', async () => {
  state.cloud=true;state.role='viewer';state.load.mockResolvedValue(fixture);
  saveNavigationLocation(getNavigationStorageKey('user','team'),{...remembered,filter:{kind:'all'},view:'list'});mount();

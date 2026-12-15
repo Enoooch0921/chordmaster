@@ -235,7 +235,7 @@ import {
   resolveSetlistSongCapo
 } from './utils/setlistUtils';
 import { formatInitialCaps } from './utils/textUtils';
-import { ArrowDownWideNarrow, ArrowLeftRight, Edit3, ChevronRight, ChevronLeft, ChevronUp, ChevronDown, Save, Hash, Music2, Mic2, Plus, FileText, FileDown, Trash2, Undo2, Redo2, Search, Copy, ClipboardPaste, LogIn, LogOut, Upload, Download, Info, BookOpen, ExternalLink, ListMusic, GripVertical, MoreHorizontal, SlidersHorizontal, Share2, Cloud, CloudOff, CloudCheck, CloudAlert, LoaderCircle, HardDrive, RefreshCw, Play, Users, UserPlus, Sun, Moon, MonitorSmartphone, Archive, ArchiveRestore, FolderTree, Folder, FolderInput, Guitar, Check, Minus, Keyboard, Pin, PinOff, X } from 'lucide-react';
+import { ArrowDownWideNarrow, ArrowLeftRight, Edit3, ChevronRight, ChevronLeft, ChevronUp, ChevronDown, Save, Hash, Music2, Mic2, Plus, FileText, FileDown, Trash2, Undo2, Redo2, Search, Copy, ClipboardPaste, LogIn, LogOut, Upload, Download, Info, BookOpen, ExternalLink, ListChecks, ListMusic, GripVertical, MoreHorizontal, SlidersHorizontal, Share2, Cloud, CloudOff, CloudCheck, CloudAlert, LoaderCircle, HardDrive, RefreshCw, Play, Users, UserPlus, Sun, Moon, MonitorSmartphone, Archive, ArchiveRestore, FolderTree, Folder, FolderInput, Guitar, Check, Minus, Keyboard, Pin, PinOff, X } from 'lucide-react';
 import { motion, AnimatePresence, useAnimationControls } from 'motion/react';
 import { useSupabaseAuth } from './lib/auth';
 import { createCloudRepository } from './lib/repository';
@@ -12906,7 +12906,6 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
               ? <ManagementActions label={language === 'zh' ? '專案操作' : 'Project actions'} actions={[projectPinAction(selectedJoinedProject.id)]}/>
               : null}
         contextAction={projectMembersAction}
-        archiveAction={archivedSetlistCount > 0 && <button type="button" className="pm-archive-toggle" aria-pressed={showArchivedSetlists} onClick={() => setShowArchivedSetlists(current => !current)}><Archive size={14}/>{showArchivedSetlists ? copy.hideArchivedSetlists : copy.showArchivedSetlists}{' (' + archivedSetlistCount + ')'}</button>}
       />
 
       <div data-setlist-scroll className={`min-h-0 flex-1 overflow-y-auto overscroll-contain p-3 ${isMultiSelectMode ? 'pb-40' : ''}`}>
@@ -13117,11 +13116,27 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         )}
       </div>
 
-      {isSetlistRoot && archivedProjectsCount > 0 && <div className="px-4"><button type="button" className="pm-archive-toggle" onClick={()=>{setShowArchivedProjects(true);setSetlistSearchQuery('');handleOpenProjectManagement();}}><Archive size={15}/>{language==='zh'?'已歸檔專案':'Archived projects'}{' ('+archivedProjectsCount+')'}</button></div>}
+      {(archivedSetlistCount > 0 || (isSetlistRoot && archivedProjectsCount > 0)) && <div className="setlist-archive-bar">
+        {archivedSetlistCount > 0 && <button type="button" className="setlist-archive-button ui-press" aria-pressed={showArchivedSetlists}
+          aria-label={`${showArchivedSetlists ? copy.hideArchivedSetlists : copy.showArchivedSetlists} (${archivedSetlistCount})`}
+          onClick={() => setShowArchivedSetlists(current => !current)}>
+          <ListMusic size={16} aria-hidden="true"/>{language === 'zh' ? '歌單歸檔' : 'Archived setlists'}<span>{archivedSetlistCount}</span></button>}
+        {isSetlistRoot && archivedProjectsCount > 0 && <button type="button" className="setlist-archive-button ui-press"
+          aria-label={`${language === 'zh' ? '已歸檔專案' : 'Archived projects'} (${archivedProjectsCount})`}
+          onClick={() => { setShowArchivedProjects(true); setSetlistSearchQuery(''); handleOpenProjectManagement(); }}>
+          <Folder size={16} aria-hidden="true"/>{language === 'zh' ? '專案歸檔' : 'Archived projects'}<span>{archivedProjectsCount}</span><ChevronRight size={14} aria-hidden="true"/></button>}
+      </div>}
       {desktopSetlistSavedFooter}
     </>
   ) : null;
 
+  const canSelectSetlistSongs = Boolean(setlistSongSelectionKey) && !isSetlistSongSortMode && setlistSongsWithSource.length > 0;
+  const startSetlistSongSelection = () => {
+    if (!setlistSongSelectionKey) return;
+    finishSetlistSongPointerDrag();
+    setlistSongSelectionFocus.current = 'first';
+    setSetlistSongSelection({ key: setlistSongSelectionKey, ids: new Set() });
+  };
   const desktopSetlistDetailPanel = selectedSetlist && isSetlistMode && setlistPanelView === 'detail' ? (
     <>
       <div className="setlist-browser-header" data-setlist-detail-header>
@@ -13130,11 +13145,13 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
           {isJoinedSetlist || !canEditSelectedSetlist ? <h2 tabIndex={-1}>{selectedSetlist.name || copy.untitledSetlist}</h2> : <input aria-label={language==='zh'?'歌單名稱':'Setlist name'} className="setlist-title-input" value={selectedSetlist.name}
             onFocus={()=>{historyRenameGroup.current=crypto.randomUUID();}} onBlur={()=>{historyRenameGroup.current=undefined;}}
             onChange={event=>handleSetlistNameChange(selectedSetlist.id,event.target.value)} placeholder={copy.untitledSetlist}/>}
-          {isPhoneViewport && <button type="button" className="drummer-entry drummer-entry-compact" data-drummer-trigger onClick={openDrummerMode} disabled={!setlistPreviewSongs.length}>
+          <button type="button" className="drummer-entry drummer-entry-compact" data-drummer-trigger onClick={openDrummerMode} disabled={!setlistPreviewSongs.length}>
             <Drum size={16}/><span>{language === 'zh' ? '鼓手模式' : 'Drummer mode'}</span>
-          </button>}
+          </button>
           {isSetlistSongSortMode ? <button type="button" className="pm-text-button" onClick={()=>{finishSetlistSongPointerDrag();setIsSetlistSongSortMode(false);}}><Check size={15}/>{language==='zh'?'完成排序':'Done'}</button> : !setlistSongSelectionActive && (isJoinedSetlist || canEditSelectedSetlist || canShareSelectedSetlist || canReorderSelectedSetlist) && <ManagementActions label={language==='zh'?'歌單操作':'Setlist actions'} actions={[
             ...(canReorderSelectedSetlist ? [{label:language==='zh'?'調整歌曲順序':'Reorder songs',icon:<ListMusic size={16}/>,run:()=>setIsSetlistSongSortMode(true)}] : []),
+            // The narrow tablet sidebar has no room for this beside the members and add buttons.
+            ...(!isPhoneViewport && canSelectSetlistSongs ? [{label:language==='zh'?'多選移除':'Select to remove',icon:<ListChecks size={16}/>,run:startSetlistSongSelection}] : []),
             ...(canShareSelectedSetlist ? [{label:copy.shareCurrentSetlist,icon:<Share2 size={16}/>,run:()=>{void handleCreateShareLink('setlist');},disabled:isExportingPdf||isRevokingSetlistShare}] : []),
             ...(canManageJoinedList ? [
               { label: language === 'zh' ? '重新命名歌單' : 'Rename setlist', icon: <Edit3 size={16}/>, run: () => void editScopedSetlistHeader('rename') },
@@ -13186,21 +13203,14 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
               loading={isLoadingSetlistShareStatus} error={setlistShareStatusError} onClick={() => setSetlistPanelView('setlistMembers')}/>}
           </div>
           <div className="setlist-detail-actions">
-            {setlistSongSelectionKey && !isSetlistSongSortMode && setlistSongsWithSource.length > 0 && (
+            {isPhoneViewport && canSelectSetlistSongs && (
               <button ref={setlistSongSelectionTrigger} type="button" className="pm-text-button ui-press"
-                onClick={() => {
-                  finishSetlistSongPointerDrag();
-                  setlistSongSelectionFocus.current = 'first';
-                  setSetlistSongSelection({ key: setlistSongSelectionKey, ids: new Set() });
-                }}>{language === 'zh' ? '多選移除' : 'Select to remove'}</button>
+                onClick={startSetlistSongSelection}>{language === 'zh' ? '多選移除' : 'Select to remove'}</button>
             )}
             {canChangeSetlistEntries && !isSetlistSongSortMode && <button ref={setlistAddSongsTrigger} type="button" className="pm-new-button" aria-label={copy.addToSetlist}
               onClick={() => { setSetlistAddSongSelection([]); setSetlistPanelView('addSongs'); }}><Plus size={16}/>{language === 'zh' ? '加入歌曲' : 'Add songs'}</button>}
           </div>
         </div>}
-        {!isPhoneViewport && <button type="button" className="drummer-entry" data-drummer-trigger onClick={openDrummerMode} disabled={!setlistPreviewSongs.length}>
-          <Drum size={18}/><span>{language === 'zh' ? '鼓手模式' : 'Drummer mode'}</span><ChevronRight size={16}/>
-        </button>}
       </div>
 
       <div data-setlist-detail-scroll className="setlist-detail-scroll">

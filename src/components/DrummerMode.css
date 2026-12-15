@@ -663,14 +663,12 @@
   .drummer-mode[data-stage] .drummer-list-scroll { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
-/* Keep the phone entry in the title row instead of consuming song-list height. */
+/* Keep the entry in the title row instead of consuming song-list height. */
 .setlist-browser-header .drummer-entry-compact {
   flex-shrink: 0; width: auto; min-height: 44px; margin: 0;
   padding: 6px 8px; gap: 5px; font-size: 12px; white-space: nowrap;
 }
-@media (max-width: 639px) {
-  [data-setlist-detail-header] .setlist-browser-title { gap: 6px; }
-}
+[data-setlist-detail-header] .setlist-browser-title { gap: 6px; }
 /* RhythmNotation owns its SVG height; stretching its inner SVG shifts triplets. */
 .drummer-subdivisions [data-rhythm-geometry-svg] { height: 100%; }
 

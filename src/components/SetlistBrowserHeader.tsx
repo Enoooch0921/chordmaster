@@ -19,7 +19,6 @@ interface Props {
   newAction?: ReactNode;
   projectAction?: ReactNode;
   contextAction?: ReactNode;
-  archiveAction?: ReactNode;
 }
 
 const isSearchTarget = (target: EventTarget | null, ...elements: Array<HTMLElement | null>) =>
@@ -28,7 +27,7 @@ const isSearchTarget = (target: EventTarget | null, ...elements: Array<HTMLEleme
 export default function SetlistBrowserHeader({
   title, isRoot, backLabel, onBack, searchLabel, closeSearchLabel, searchQuery,
   onSearchChange, sortLabel, sortMode, sortOptions, onSortChange, countLabel,
-  newAction, projectAction, contextAction, archiveAction
+  newAction, projectAction, contextAction
 }: Props) {
   const [searchOpen, setSearchOpen] = useState(false);
   const searchVisible = searchOpen || Boolean(searchQuery);
@@ -145,6 +144,5 @@ export default function SetlistBrowserHeader({
       </div>
       <AnimatedDisclosure open={searchVisible}>{searchField}</AnimatedDisclosure>
     </>}
-    {archiveAction}
   </div>;
 }
