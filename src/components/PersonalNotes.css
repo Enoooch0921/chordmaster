@@ -10,7 +10,7 @@ body[data-handwriting-active] input, body[data-handwriting-active] textarea,
 body[data-handwriting-active] [contenteditable="true"], body[data-handwriting-active] [contenteditable="true"] * {
   -webkit-user-select: text; user-select: text; -webkit-touch-callout: default;
 }
-.personal-notes-tools { position: fixed; right: max(16px, env(safe-area-inset-right)); bottom: calc(var(--personal-notes-bottom-offset, 80px) + env(safe-area-inset-bottom)); z-index: 350; max-width: calc(100vw - 32px); color: var(--color-text); font-size: 12px; }
+.personal-notes-tools { position: fixed; right: max(16px, env(safe-area-inset-right)); bottom: calc(var(--personal-notes-bottom-offset, 80px) + max(var(--reference-inset, 0px), env(safe-area-inset-bottom))); z-index: 350; max-width: calc(100vw - 32px); color: var(--color-text); font-size: 12px; }
 .personal-notes-tools[data-notes-open] { padding: 10px; border: 1px solid var(--color-border-strong); border-radius: 14px; background: var(--color-surface-raised); box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16); }
 .personal-notes-tools button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 36px; height: 40px; padding: 0 8px; border-radius: 7px; cursor: pointer; transition: background-color 140ms ease-out, color 140ms ease-out; }
 .personal-notes-tools button:hover { background: var(--color-indigo-50); }

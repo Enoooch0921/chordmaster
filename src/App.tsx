@@ -16939,6 +16939,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
           currentKey={activeReferenceCurrentKey}
           activeKind={activeReferenceKind}
           language={language}
+          performing={isPerformanceMode}
           onKindChange={setActiveReferenceKind}
           onClose={() => setActiveReferenceKind(null)}
         />

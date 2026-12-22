@@ -1,7 +1,8 @@
 import React from 'react';
+import { useIsPresent } from 'motion/react';
 import {
   Bookmark, ChevronDown, ChevronUp, ExternalLink, LoaderCircle, Mic2, Minus, Music2,
-  Pause, Play, Plus, Repeat, RotateCcw, RotateCw, SlidersHorizontal, Trash2, Volume2, VolumeX, X
+  Pause, Play, Plus, Repeat, RotateCcw, RotateCw, SkipBack, SkipForward, SlidersHorizontal, Trash2, Volume2, VolumeX, X
 } from 'lucide-react';
 import { AppLanguage, Key, Song, SongReferenceKind } from '../types';
 import { getTransposeOffset } from '../utils/musicUtils';
@@ -16,6 +17,7 @@ import {
   practiceBpm, savePractice, setLoopEnd, setLoopStart, snapRate, stepRate, type PracticeData, type PracticeMarker
 } from '../lib/referencePractice';
 import { buildSectionRoute, estimateMarkers, markerVisit } from '../lib/sectionEstimate';
+import { songMapLabel } from '../lib/songMap';
 import { PresenceSurface } from './ui/InteractionMotion';
 import SlidingSelection from './ui/SlidingSelection';
 import './ReferencePlayer.css';
@@ -25,11 +27,12 @@ interface ReferencePlayerProps {
   currentKey: Key;
   activeKind: SongReferenceKind;
   language: AppLanguage;
+  /** Performance mode: the score matters most, so the player starts as a slim bar. */
+  performing?: boolean;
   onKindChange: (kind: SongReferenceKind) => void;
   onClose: () => void;
 }
 
-const COMPACT_KEY = 'chordmaster.reference-compact.v1';
 const TRANSPOSE_EXTENSION_URL =
   'https://chromewebstore.google.com/detail/transpose-%E2%96%B2%E2%96%BC-%E9%9F%B3%E9%AB%98-%E2%96%B9-%E9%80%9F%E5%BA%A6-%E2%96%B9-%E5%BE%AA%E7%92%B0/ioimlbgefgadofblnajllknopjboejda';
 const RATE_PRESETS = [0.5, 0.75, 1];
@@ -49,24 +52,37 @@ const button = 'ui-press inline-flex h-11 shrink-0 items-center justify-center g
 const quiet = `${button} text-gray-600 hover:bg-gray-100 hover:text-gray-900`;
 const selected = `${button} border border-indigo-200 bg-indigo-50 text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950 dark:text-indigo-300`;
 const primary = `${button} bg-indigo-700 text-white shadow-sm hover:bg-indigo-800`;
+const outlined = `${button} border border-gray-200 bg-white text-gray-700 hover:bg-gray-100`;
 const group = 'flex items-center gap-0.5 rounded-xl border border-gray-200 bg-white p-0.5';
 const field = 'h-11 min-w-0 rounded-lg border border-gray-200 bg-white px-2 text-xs font-semibold text-gray-700 sm:h-9';
 
 const ReferencePlayer: React.FC<ReferencePlayerProps> = (props) => {
   const uiMotion = useUiMotion();
-  const [compact, setCompact] = React.useState(() => {
-    try { return localStorage.getItem(COMPACT_KEY) === 'true'; } catch { return false; }
-  });
+  const present = useIsPresent();
   const videoId = parseYouTubeVideoId(props.song.references?.[props.activeKind]?.url);
-  if (!videoId) return null;
+  const performing = Boolean(props.performing);
+  // The full panel is for setting up. Once a song has marks, practising only needs the bar.
+  const [compact, setCompact] = React.useState(() => performing || Boolean(videoId && loadPractice(videoId).markers.length));
+  React.useLayoutEffect(() => { if (performing) setCompact(true); }, [performing]);
 
-  const changeCompact = (next: boolean) => {
-    setCompact(next);
-    try { localStorage.setItem(COMPACT_KEY, String(next)); } catch { /* Keep the choice for this visit. */ }
-  };
+  // The score, its toolbar and the performance page all give up this height, so nothing sits behind the player.
+  const panelRef = React.useRef<HTMLDivElement>(null);
+  const shown = present && Boolean(videoId);
+  React.useLayoutEffect(() => {
+    const panel = panelRef.current;
+    if (!shown || !panel) return;
+    const root = document.documentElement;
+    const publish = () => root.style.setProperty('--reference-inset', `${panel.offsetHeight}px`);
+    publish();
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(publish) : null;
+    observer?.observe(panel);
+    return () => { observer?.disconnect(); root.style.removeProperty('--reference-inset'); };
+  }, [shown]);
+  if (!videoId) return null;
 
   return (
     <PresenceSurface
+      ref={panelRef}
       custom={uiMotion}
       variants={drawerVariants}
       initial={uiMotion.instant ? false : 'hidden'}
@@ -74,9 +90,10 @@ const ReferencePlayer: React.FC<ReferencePlayerProps> = (props) => {
       exit="exit"
       role="region"
       aria-label={props.language === 'zh' ? '參考音源播放器' : 'Reference player'}
-      className="reference-panel fixed inset-x-0 bottom-0 z-[210] border-t border-gray-200 bg-white shadow-[0_-12px_36px_rgba(15,23,42,0.14)] dark:border-[color:var(--color-border)] dark:bg-[color:var(--color-surface)]"
+      data-performing={performing || undefined}
+      className="reference-panel fixed inset-x-0 bottom-0 border-t border-gray-200 bg-white shadow-[0_-12px_36px_rgba(15,23,42,0.14)] dark:border-[color:var(--color-border)] dark:bg-[color:var(--color-surface)]"
     >
-      <ReferenceDeck key={videoId} {...props} videoId={videoId} compact={compact} onCompactChange={changeCompact} />
+      <ReferenceDeck key={videoId} {...props} videoId={videoId} compact={compact} onCompactChange={setCompact} />
     </PresenceSurface>
   );
 };
@@ -95,6 +112,7 @@ function ReferenceDeck({ song, currentKey, activeKind, language, onKindChange, o
   const [trainerEvery, setTrainerEvery] = React.useState(0);
   const [markerChoice, setMarkerChoice] = React.useState<number | null>(null);
   const [showMore, setShowMore] = React.useState(false);
+  const deckRef = React.useRef<HTMLDivElement>(null);
   const timelineRef = React.useRef<HTMLDivElement>(null);
   const [time, setTime] = React.useState(0);
   const [scrub, setScrub] = React.useState<number | null>(null);
@@ -182,12 +200,16 @@ function ReferenceDeck({ song, currentKey, activeKind, language, onKindChange, o
     startLoop(range.a);
     return true;
   };
-  const toggleLoop = () => {
-    if (looping) { setLooping(false); return; }
-    // With no A-B range, loop the section that is playing.
-    if (!loop) { if (lastMarker) loopSection(lastMarker); return; }
+  const resumeLoop = () => {
+    if (!loop) return;
     const now = getTime();
     if (now >= loop.a && now < loop.b) { setLooping(true); setLoopCount(0); } else startLoop(loop.a);
+  };
+  // One button: loop the section that is playing. A range trimmed within it, or drawn around it, is kept.
+  const toggleLoop = () => {
+    if (looping) setLooping(false);
+    else if (keepsRange) resumeLoop();
+    else if (lastMarker) loopSection(lastMarker);
   };
   // While looping, choosing another section moves the loop there.
   const openSection = (marker: PracticeMarker) => {
@@ -214,6 +236,16 @@ function ReferenceDeck({ song, currentKey, activeKind, language, onKindChange, o
     return [...practice.markers, ...estimates].sort((x, y) => x.time - y.time);
   }, [route, practice, duration]);
   const lastMarker = markers.filter(marker => marker.time <= time + 0.05).at(-1) ?? null;
+  const nextMarker = markers.find(marker => marker.time > time + 0.05);
+  // Like a music player: first back to the start of this section, then to the one before.
+  const previousMarker = lastMarker && time - lastMarker.time > 3 ? lastMarker
+    : markers.filter(marker => lastMarker && marker.time < lastMarker.time).at(-1) ?? lastMarker;
+  const currentRange = lastMarker ? markerRange(markers, lastMarker.id, duration) : null;
+  const middle = (range: { a: number; b: number }) => (range.a + range.b) / 2;
+  const contains = (range: { a: number; b: number }, value: number) => value >= range.a && value < range.b;
+  const keepsRange = loop !== null && (!currentRange || contains(currentRange, middle(loop)) || contains(loop, middle(currentRange)));
+  const loopsWholeSection = !loop || !keepsRange || (currentRange !== null
+    && Math.abs(loop.a - currentRange.a) < 0.05 && Math.abs(loop.b - currentRange.b) < 0.05);
   const sectionLabels = route ? route.visits.map(visit => visit.label)
     : song.sections.map((section, index) => section.title.trim() || t(`段落 ${index + 1}`, `Section ${index + 1}`));
   const visitOf = (marker: PracticeMarker) => route ? markerVisit(route, marker) : undefined;
@@ -261,7 +293,11 @@ function ReferenceDeck({ song, currentKey, activeKind, language, onKindChange, o
     setPractice({ ...practice, markers: left,
       skipped: !left.length ? [] : visit === undefined ? practice.skipped : [...practice.skipped.filter(item => item !== visit), visit] });
   };
-  const markLabel = choice >= 0 ? optionLabel(choice) : t('位置', 'position');
+  const markLabel = choice >= 0 ? optionLabel(choice) : t('這個位置', 'this spot');
+  const correcting = Boolean(route) && choice >= 0 && markers.some(marker => visitOf(marker) === choice);
+  const markAction = !markers.length && choice >= 0 ? t(`${markLabel} 開始時按這裡`, `Press when ${markLabel} starts`)
+    : correcting ? t(`校正 ${markLabel} 起點`.replace('） ', '）'), `Fix ${markLabel} start`) : t(`標記 ${markLabel}`, `Mark ${markLabel}`);
+  const loopAction = looping ? t('循環中', 'Looping') : loopsWholeSection ? t('循環這段', 'Loop section') : t('循環 A–B', 'Loop A–B');
 
   const bpm = typeof referenceBpm === 'number' ? practiceBpm(referenceBpm, rate) : null;
   const percent = `${Math.round(rate * 100)}%`;
@@ -304,6 +340,13 @@ function ReferenceDeck({ song, currentKey, activeKind, language, onKindChange, o
     event.stopPropagation();
     if (!event.repeat || 'jl-='.includes(event.key.toLowerCase())) action();
   };
+  // A button that disappears or is disabled by its own click would take the shortcuts away with it.
+  const keepFocus = () => requestAnimationFrame(() => {
+    const active = document.activeElement;
+    if (!active || active === document.body || (active instanceof HTMLButtonElement && active.disabled && deckRef.current?.contains(active))) {
+      deckRef.current?.focus({ preventScroll: true });
+    }
+  });
   const onKeyUp = (event: React.KeyboardEvent) => {
     if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) event.stopPropagation();
   };
@@ -312,6 +355,28 @@ function ReferenceDeck({ song, currentKey, activeKind, language, onKindChange, o
     <button type="button" onClick={togglePlay} aria-label={playLabel} title={`${playLabel} (K)`} className={`${primary} w-12`}>
       {player.buffering ? <LoaderCircle size={18} className="animate-spin" /> : playing ? <Pause size={18} /> : <Play size={18} />}
     </button>
+  );
+  const skipButton = (seconds: number) => {
+    const label = seconds < 0 ? t(`倒退 ${-seconds} 秒`, `Back ${-seconds} seconds`) : t(`前進 ${seconds} 秒`, `Forward ${seconds} seconds`);
+    return (
+      <button type="button" onClick={() => seekTo(getTime() + seconds)} className={`${quiet} w-11 px-0`} aria-label={label} title={`${label} (${seconds < 0 ? 'J' : 'L'})`}>
+        {seconds < 0 ? <><RotateCcw size={14} />{-seconds}</> : <>{seconds}<RotateCw size={14} /></>}
+      </button>
+    );
+  };
+  const sectionButton = (marker: PracticeMarker | null | undefined, label: string, icon: React.ReactNode) => (
+    <button type="button" onClick={() => marker && openSection(marker)} disabled={!marker} className={`${quiet} w-11 px-0 sm:w-9`} aria-label={label} title={label}>{icon}</button>
+  );
+  const previousButton = sectionButton(previousMarker, t('上一段', 'Previous section'), <SkipBack size={16} />);
+  const nextButton = sectionButton(nextMarker, t('下一段', 'Next section'), <SkipForward size={16} />);
+  const markPicker = sectionLabels.length > 1 && (
+    <span className={`${quiet} relative w-11 px-0 sm:w-8`}>
+      <ChevronDown size={14} aria-hidden="true" />
+      <select value={choice} onChange={event => setMarkerChoice(Number(event.target.value))} aria-label={t('要標記的段落', 'Section to mark')}
+        className="absolute inset-0 h-full w-full cursor-pointer opacity-0">
+        {sectionLabels.map((_, index) => <option key={index} value={index}>{optionLabel(index)}</option>)}
+      </select>
+    </span>
   );
   const problem = player.errorCode !== null
     ? player.errorCode === 100
@@ -322,7 +387,7 @@ function ReferenceDeck({ song, currentKey, activeKind, language, onKindChange, o
     : player.timedOut ? t('無法載入 YouTube 播放器', "Couldn't load YouTube") : null;
 
   return (
-    <div data-compact={compact} tabIndex={-1} onKeyDown={onKeyDown} onKeyUp={onKeyUp}
+    <div ref={deckRef} data-compact={compact} data-more={showMore || undefined} tabIndex={-1} onClick={keepFocus} onKeyDown={onKeyDown} onKeyUp={onKeyUp}
       className="reference-layout mx-auto w-full max-w-6xl px-3 py-3 outline-none sm:px-4">
       <div className="reference-video relative aspect-video overflow-hidden rounded-xl border border-gray-200 bg-gray-900">
         <iframe
@@ -345,13 +410,16 @@ function ReferenceDeck({ song, currentKey, activeKind, language, onKindChange, o
       <div className="reference-header">
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-1.5 text-sm font-bold text-gray-900">
-            {activeKind === 'band' ? <Music2 size={14} className="shrink-0" /> : <Mic2 size={14} className="shrink-0" />}
-            <span className="truncate">{song.title || t('未命名歌曲', 'Untitled Song')} · {getKindLabel(activeKind, language)}</span>
+            {(!compact || !lastMarker) && <span className={compact ? 'reference-wide' : 'shrink-0'}>{activeKind === 'band' ? <Music2 size={14} /> : <Mic2 size={14} />}</span>}
+            {compact && lastMarker
+              ? <span className="reference-now truncate" data-long={lastMarker.label.length > 6 || undefined}>
+                  <span className="reference-full">{lastMarker.label}</span><span className="reference-short">{songMapLabel(lastMarker.label).code}</span>
+                </span>
+              : <span className="truncate">{song.title || t('未命名歌曲', 'Untitled Song')} · {getKindLabel(activeKind, language)}</span>}
           </div>
           {compact ? (
             <div className="mt-0.5 truncate text-xs font-medium tabular-nums text-gray-600">
-              {formatTime(time)} / {formatTime(duration)} · {bpm !== null ? `${bpm} BPM` : percent}
-              {looping && loop && ` · ${t('循環中', 'Looping')}`}
+              {formatTime(time)}<span className="reference-wide"> / {formatTime(duration)} · {bpm !== null ? `${bpm} BPM` : percent}</span>
             </div>
           ) : (
             <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-medium text-gray-600">
@@ -364,9 +432,17 @@ function ReferenceDeck({ song, currentKey, activeKind, language, onKindChange, o
           )}
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          {compact && playButton}
+          {compact && <>
+            {markers.length ? previousButton : skipButton(-5)}
+            {playButton}
+            {markers.length ? nextButton : skipButton(5)}
+            {(loop || markers.length > 0) && <button type="button" onClick={toggleLoop} disabled={!loop && !lastMarker} aria-pressed={looping} aria-label={loopAction}
+              title={`${loopAction} (\\)`} className={`${looping ? primary : quiet} w-11 px-0 sm:w-auto sm:px-2.5`}>
+              <Repeat size={16} /><span className="reference-wide">{loopAction}</span>
+            </button>}
+          </>}
           {!compact && kinds.length > 1 && (
-            <div className={`${group} relative`}>
+            <div className={`${group} reference-wide relative`}>
               <SlidingSelection index={Math.max(0, kinds.indexOf(activeKind))} count={kinds.length} inset={2} gap={2}
                 className="border border-indigo-200 bg-indigo-50 dark:border-indigo-800 dark:bg-indigo-950" style={{ borderRadius: 8 }} />
               {kinds.map(kind => (
@@ -382,7 +458,7 @@ function ReferenceDeck({ song, currentKey, activeKind, language, onKindChange, o
             title={compact ? t('展開播放器', 'Expand player') : t('縮小播放器', 'Minimize player')}>
             {compact ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
           </button>
-          <button type="button" onClick={onClose} className={`${quiet} w-11 sm:w-9`} aria-label={t('關閉 Reference', 'Close Reference')}>
+          <button type="button" onClick={onClose} className={`${quiet} ${compact ? 'reference-wide' : ''} w-11 sm:w-9`} aria-label={t('關閉 Reference', 'Close Reference')}>
             <X size={17} />
           </button>
         </div>
@@ -404,20 +480,30 @@ function ReferenceDeck({ song, currentKey, activeKind, language, onKindChange, o
                 const active = marker.id === lastMarker?.id;
                 return (
                   <button key={marker.visit ?? marker.id} type="button" onClick={() => openSection(marker)} aria-current={active || undefined} data-estimated={marker.estimated || undefined}
-                    className="reference-section" title={`${marker.label} · ${formatTime(marker.time)}${marker.estimated ? t('（預估）', ' (estimated)') : ''}`}
+                    className="reference-section" data-long={marker.label.length > 6 || undefined} aria-label={marker.label} title={`${marker.label} · ${formatTime(marker.time)}${marker.estimated ? t('（預估）', ' (estimated)') : ''}`}
                     style={{ '--start': at(marker.time), '--size': at(Math.max(0, end - marker.time)) } as React.CSSProperties}>
-                    <span>{marker.label}</span>
+                    <span className="reference-full">{marker.label}</span>
+                    <span className="reference-short">{songMapLabel(marker.label).code}</span>
                   </button>
                 );
               })}
             </div>
           ) : (
-            <p className="px-2 text-xs text-gray-600">{route
-              ? t(`播到「${markLabel}」開頭時按標記，其餘段落會依譜面自動預估。`, `Press Mark when ${markLabel} starts. The other sections are estimated from the chart.`)
-              : t('邊聽邊按下方的標記鍵，段落就會出現在這條時間軸上，點一下即可跳播。', 'Press Mark as you listen. Sections appear on this timeline; click one to jump there.')}</p>
+            <div className="reference-start">
+              <div className="flex min-w-0 items-center">
+                {/* Play is the first step; this lights up once there is something to listen to. */}
+                <button type="button" onClick={addSection} disabled={!duration} className={`${playing || time > 0 ? primary : selected} min-w-0 shrink`} title={`${markAction} (M)`}>
+                  <Bookmark size={15} className="shrink-0" /><span className="truncate">{markAction}</span>
+                </button>
+                {markPicker}
+              </div>
+              <p>{route && practice.estimate
+                ? route.scale === null ? t('標好兩段，其他會自動排好', 'Mark two and the rest fall into place') : t('其他段落會自動排好', 'The rest fall into place')
+                : t('標好的段落點一下就能跳播', 'Tap a marked section to jump there')}</p>
+            </div>
           )}
 
-          <div>
+          <div className="reference-scrubber">
             <div ref={timelineRef} className="reference-timeline" data-flags={practice.a !== null}>
               <div className="reference-rail"><span className="reference-played" style={{ width: at(shownTime) }} /></div>
               <div className="reference-marks">
@@ -444,7 +530,7 @@ function ReferenceDeck({ song, currentKey, activeKind, language, onKindChange, o
                   if (value === null) return null;
                   const name = point.toUpperCase();
                   return (
-                    <div key={point} role="slider" tabIndex={0} data-point={point} className="reference-flag" style={{ left: at(value) }}
+                    <div key={point} role="slider" tabIndex={0} data-point={point} data-active={looping} className="reference-flag" style={{ left: at(value) }}
                       aria-label={point === 'a' ? t('循環起點 A', 'Loop start A') : t('循環終點 B', 'Loop end B')}
                       aria-valuemin={0} aria-valuemax={duration} aria-valuenow={value} aria-valuetext={formatTime(value, true)} aria-disabled={!loop}
                       title={t('拖曳調整；方向鍵每次 0.1 秒', 'Drag to adjust; arrow keys move 0.1 s')}
@@ -464,45 +550,21 @@ function ReferenceDeck({ song, currentKey, activeKind, language, onKindChange, o
                 })}
               </div>
             </div>
-            <div className="flex items-center justify-between gap-2 px-1 text-xs font-semibold tabular-nums text-gray-600">
-              <span className="w-14">{formatTime(shownTime)}</span>
-              <div className="flex min-w-0 items-center">
-                <button type="button" onClick={addSection} disabled={!duration} className={`${quiet} min-w-0 shrink`}
-                  aria-label={t(`在這裡標記 ${markLabel}`, `Mark ${markLabel} here`)} title={`${t(`在這裡標記 ${markLabel}`, `Mark ${markLabel} here`)} (M)`}>
-                  <Bookmark size={14} className="shrink-0" /><span className="truncate">{t('標記', 'Mark')} {markLabel}</span>
-                </button>
-                {sectionLabels.length > 1 && (
-                  <span className={`${quiet} relative w-11 px-0 sm:w-7`}>
-                    <ChevronDown size={14} aria-hidden="true" />
-                    <select value={choice} onChange={event => setMarkerChoice(Number(event.target.value))} aria-label={t('要標記的段落', 'Section to mark')}
-                      className="absolute inset-0 h-full w-full cursor-pointer opacity-0">
-                      {sectionLabels.map((_, index) => <option key={index} value={index}>{optionLabel(index)}</option>)}
-                    </select>
-                  </span>
-                )}
-              </div>
-              <span className="w-14 text-right">{formatTime(duration)}</span>
+            <div className="flex justify-between px-1 text-xs font-semibold tabular-nums text-gray-600">
+              <span>{formatTime(shownTime)}</span><span>{formatTime(duration)}</span>
             </div>
           </div>
 
           <div className="reference-bar">
-            <div className="flex items-center gap-0.5">
-              {[-10, -5].map(seconds => (
-                <button key={seconds} type="button" onClick={() => seekTo(getTime() + seconds)} className={`${quiet} ${seconds === -10 ? 'reference-wide' : ''} reference-skip`}
-                  aria-label={t(`倒退 ${-seconds} 秒`, `Back ${-seconds} seconds`)} title={`${t(`倒退 ${-seconds} 秒`, `Back ${-seconds} seconds`)}${seconds === -5 ? ' (J)' : ''}`}>
-                  <RotateCcw size={14} />{-seconds}
-                </button>
-              ))}
+            <div className={group} role="group" aria-label={t('播放控制', 'Playback')}>
+              {markers.length > 0 && <span className="reference-wide">{previousButton}</span>}
+              {skipButton(-5)}
               {playButton}
-              {[5, 10].map(seconds => (
-                <button key={seconds} type="button" onClick={() => seekTo(getTime() + seconds)} className={`${quiet} ${seconds === 10 ? 'reference-wide' : ''} reference-skip`}
-                  aria-label={t(`前進 ${seconds} 秒`, `Forward ${seconds} seconds`)} title={`${t(`前進 ${seconds} 秒`, `Forward ${seconds} seconds`)}${seconds === 5 ? ' (L)' : ''}`}>
-                  {seconds}<RotateCw size={14} />
-                </button>
-              ))}
+              {skipButton(5)}
+              {markers.length > 0 && <span className="reference-wide">{nextButton}</span>}
             </div>
 
-            <div className="flex items-center" role="group" aria-label={t('練習速度', 'Practice tempo')}>
+            <div className={group} role="group" aria-label={t('練習速度', 'Practice tempo')}>
               <button type="button" className={`${quiet} w-11 sm:w-9`} disabled={rate <= MIN_RATE} onClick={() => player.setRate(stepRate(rate, -1))}
                 aria-label={t('放慢 5%', 'Slower by 5%')} title={`${t('放慢 5%', 'Slower by 5%')} (-)`}><Minus size={16} /></button>
               <button type="button" onClick={() => player.setRate(1)} disabled={rate === 1}
@@ -514,21 +576,20 @@ function ReferenceDeck({ song, currentKey, activeKind, language, onKindChange, o
                 aria-label={t('加快 5%', 'Faster by 5%')} title={`${t('加快 5%', 'Faster by 5%')} (=)`}><Plus size={16} /></button>
             </div>
 
-            <div className="flex items-center gap-0.5" role="group" aria-label={t('A-B 循環', 'A-B loop')}>
-              <button type="button" onClick={markA} className={practice.a !== null ? `${quiet} reference-point` : quiet} title={`${t('把目前位置設為循環起點', 'Start the loop here')} ([)`}>
-                {practice.a !== null ? `A ${formatTime(practice.a, true)}` : t('設 A', 'Set A')}
-              </button>
-              <button type="button" onClick={markB} disabled={practice.b === null && !canMarkB} className={practice.b !== null ? `${quiet} reference-point` : quiet} title={`${t('把目前位置設為循環終點', 'End the loop here')} (])`}>
-                {practice.b !== null ? `B ${formatTime(practice.b, true)}` : t('設 B', 'Set B')}
-              </button>
-              <button type="button" onClick={toggleLoop} disabled={!loop && !lastMarker} aria-pressed={looping} className={looping ? primary : quiet}
-                title={`${loop ? t('循環 A-B', 'Loop A-B') : t('循環目前段落', 'Loop this section')} (\\)`}>
-                <Repeat size={15} />{t('循環', 'Loop')}{looping && loopCount > 0 && ` ×${loopCount}`}
-              </button>
-              {practice.a !== null && (
-                <button type="button" onClick={clearLoop} className={`${quiet} w-9 px-0 sm:w-7`} aria-label={t('清除循環', 'Clear loop')} title={t('清除循環', 'Clear loop')}><X size={14} /></button>
-              )}
-            </div>
+            <button type="button" onClick={toggleLoop} disabled={!loop && !lastMarker} aria-pressed={looping} className={looping ? primary : outlined}
+              title={`${loopAction} (\\)`}>
+              <Repeat size={15} />{loopAction}{looping && loopCount > 0 && ` ×${loopCount}`}
+            </button>
+
+            {markers.length > 0 && (
+              <div className="reference-mark flex min-w-0 items-center">
+                <button type="button" onClick={addSection} aria-label={markAction} disabled={!duration} className={`${quiet} min-w-0 shrink`} title={`${markAction} (M)`}>
+                  <Bookmark size={14} className="shrink-0" />
+                  <span className="truncate">{markAction.replace(/起點$/, '')}{markAction.endsWith('起點') && <span className="reference-wide">起點</span>}</span>
+                </button>
+                {markPicker}
+              </div>
+            )}
 
             <button type="button" aria-expanded={showMore} onClick={() => setShowMore(!showMore)} className={`${showMore ? selected : quiet} ml-auto w-11 px-0 sm:w-9`}
               aria-label={t('更多練習設定', 'More practice settings')} title={t('更多練習設定', 'More practice settings')}>
@@ -538,6 +599,7 @@ function ReferenceDeck({ song, currentKey, activeKind, language, onKindChange, o
 
           {showMore && (
             <div className="reference-more">
+              <div className="flex min-w-0 flex-col gap-4">
               <section>
                 <h3>{t('速度', 'Tempo')}</h3>
                 <div className="flex flex-wrap items-center gap-1">
@@ -562,6 +624,20 @@ function ReferenceDeck({ song, currentKey, activeKind, language, onKindChange, o
                     })}
                   </select>
                 )}
+              </section>
+
+              <section role="group" aria-label={t('A–B 循環', 'A–B loop')}>
+                <h3>{t('自訂循環範圍', 'Custom loop')}</h3>
+                <div className="flex flex-wrap items-center gap-1">
+                  <button type="button" onClick={markA} className={outlined} title={`${t('把目前位置設為循環起點', 'Start the loop here')} ([)`}>
+                    {t('起點', 'Start')} {practice.a !== null ? formatTime(practice.a, true) : 'A'}
+                  </button>
+                  <button type="button" onClick={markB} disabled={practice.b === null && !canMarkB} className={outlined} title={`${t('把目前位置設為循環終點', 'End the loop here')} (])`}>
+                    {t('終點', 'End')} {practice.b !== null ? formatTime(practice.b, true) : 'B'}
+                  </button>
+                  {practice.a !== null && <button type="button" onClick={clearLoop} className={quiet}>{t('清除', 'Clear')}</button>}
+                </div>
+                {practice.a === null && <p>{t('播到想要的地方按起點，再按終點。', 'Press Start, then End, as the recording plays.')}</p>}
                 <select className={field} value={trainerEvery} onChange={event => { setTrainerEvery(Number(event.target.value)); setLoopCount(0); }}
                   aria-label={t('漸進加速', 'Speed trainer')}>
                   <option value={0}>{t('漸進加速：關', 'Speed trainer: off')}</option>
@@ -569,6 +645,7 @@ function ReferenceDeck({ song, currentKey, activeKind, language, onKindChange, o
                 </select>
                 {trainerEvery > 0 && <p>{t('先放慢再開始循環，會自動加快到原速為止。', 'Slow down, then start a loop. It speeds up until it reaches the original tempo.')}</p>}
               </section>
+              </div>
 
               <section>
                 <h3>{t('段落標記', 'Section marks')}</h3>
@@ -579,7 +656,7 @@ function ReferenceDeck({ song, currentKey, activeKind, language, onKindChange, o
                     </label>
                   : <p>{t('這份譜的拍號或小節長度不明，無法自動預估。', 'This chart has no known meter or bar lengths, so sections cannot be estimated.')}</p>}
                 {route && practice.estimate && route.scale === null && practice.markers.length === 1 && <p>{t('譜面和音源都沒有 BPM，再標一段就能推算。', 'No BPM on the chart or recording. Mark one more section to estimate.')}</p>}
-                {hasEstimates && <p>{t('虛線和 ≈ 是預估。播到換段時按標記，或在這裡微調，後面會跟著對齊。', 'Dashed and ≈ are estimates. Mark or trim one and the later ones follow.')}</p>}
+                {hasEstimates && <p>{t('虛線和 ≈ 是預估。播到換段時按「校正」，或在這裡微調，後面會跟著對齊。', 'Dashed and ≈ are estimates. Fix or trim one and the later ones follow.')}</p>}
                 {markers.length === 0 && <p>{t('還沒有標記。標記會存在這台裝置。', 'No marks yet. Marks are saved on this device.')}</p>}
                 <div className="reference-mark-list">
                   {markers.map(marker => (

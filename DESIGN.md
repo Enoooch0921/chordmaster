@@ -395,7 +395,11 @@ Use the existing semantic raised surface, text and border roles. The compact pan
 
 ### Reference Player
 
-The timeline is the main control. Marked sections sit over their own stretch of it on wide screens and become a swipeable strip on phones; A and B are draggable amber flags. One row below holds transport, tempo and loop. Presets, chart tempo, speed trainer, mark editing, volume and pitch advice stay behind the settings button. The minimized bar keeps the same iframe mounted.
+The timeline is the main control. Marked sections sit over their own stretch of it on wide screens and become a swipeable strip on phones; A and B are draggable amber flags. Blocks too narrow for their name use the song map's code. Before the first mark, one labelled button above the timeline says when to press; it turns solid green once playback starts. Later the same action reads Mark or Fix, matching what it will do.
+
+One row below groups transport, tempo and loop. A single loop button repeats the section being heard and keeps a range trimmed inside it. Exact A/B points, the speed trainer, presets, chart tempo, mark editing, volume and pitch advice stay behind the settings button. The minimized bar keeps the same iframe mounted and offers previous/next section and the loop, so practice does not need the full panel; on phones its close button lives in the expanded view.
+
+The player never covers the score. It publishes its height as `--reference-inset`; the app root and the performance page end above it, so the last bars, the floating toolbar and the fitted page all stay visible. Songs with marks and performance mode start in the minimized bar. Open settings scroll inside a player of about half the screen. Editors, sheets and dialogs open above the player.
 
 YouTube plays only 5% speed steps and silently floors anything else, so tempo changes always snap to those steps and the BPM readout shows what is really heard. Player shortcuts are letters and symbols handled only while focus is inside the player; arrows, Space and Page keys remain available to page-turn pedals. Marks and loop points are stored per video on the device, not in the shared score.
 

@@ -84,7 +84,7 @@ it('loops A to B, ignores late position reports, and speeds up with the trainer'
   fireEvent.click(screen.getByRole('button', { name: '50%' }));
   report({ playbackRate: 0.5 });
   fireEvent.change(screen.getByLabelText('漸進加速'), { target: { value: '1' } });
-  fireEvent.click(screen.getByRole('button', { name: '循環' }));
+  fireEvent.click(screen.getByRole('button', { name: '循環 A–B' }));
   report({ currentTime: 12.05 });
   pass(40);
   expect(commands('seekTo')).toEqual([[10, true]]);
@@ -100,16 +100,17 @@ it('loops A to B, ignores late position reports, and speeds up with the trainer'
 it('marks chart sections in order, remembers them, and loops one', () => {
   const view = open();
   report({ playerState: 2, duration: 200, currentTime: 5 });
-  fireEvent.click(screen.getByRole('button', { name: '在這裡標記 Verse' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Verse 開始時按這裡' }));
   report({ currentTime: 30 }); pass(600);
-  fireEvent.click(screen.getByRole('button', { name: '在這裡標記 Chorus' }));
+  fireEvent.click(screen.getByRole('button', { name: '標記 Chorus' }));
   expect(loadPractice(VIDEO).markers.map(({ label, time }) => [label, time])).toEqual([['Verse', 5], ['Chorus', 30]]);
   view.unmount();
   open();
+  fireEvent.click(screen.getByRole('button', { name: '展開播放器' }));
   report({ playerState: 2, duration: 200, currentTime: 0 });
   fireEvent.click(screen.getByRole('button', { name: 'Verse' }));
   expect(commands('seekTo').at(-1)).toEqual([5, true]);
-  fireEvent.click(screen.getByRole('button', { name: '循環' }));
+  fireEvent.click(screen.getByRole('button', { name: '循環這段' }));
   expect(loadPractice(VIDEO)).toMatchObject({ a: 5, b: 30 });
   // Choosing another section while looping moves the loop there; flags trim by 0.1 s.
   fireEvent.click(screen.getByRole('button', { name: 'Chorus' }));
@@ -153,12 +154,12 @@ it('estimates the other sections from one mark and follows a correction', () => 
   const strip = () => Array.from(container.querySelectorAll('.reference-section'), node => [node.getAttribute('title'), node.hasAttribute('data-estimated')]);
   report({ playerState: 2, duration: 200, currentTime: 5 });
   expect(strip()).toEqual([]);
-  fireEvent.click(screen.getByRole('button', { name: '在這裡標記 Intro' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Intro 開始時按這裡' }));
   expect(strip()).toEqual([['Intro · 0:05', false], ['Verse · 0:21（預估）', true], ['Chorus · 0:53（預估）', true]]);
   expect(loadPractice(VIDEO).markers).toHaveLength(1);
   // Near the estimated Verse, the button offers to correct Verse; Chorus moves with it.
   report({ currentTime: 24 }); pass(600);
-  fireEvent.click(screen.getByRole('button', { name: '在這裡標記 Verse' }));
+  fireEvent.click(screen.getByRole('button', { name: '校正 Verse 起點' }));
   expect(strip()).toEqual([['Intro · 0:05', false], ['Verse · 0:24', false], ['Chorus · 0:56（預估）', true]]);
   fireEvent.click(screen.getByRole('button', { name: '更多練習設定' }));
   fireEvent.click(screen.getByRole('button', { name: '刪除標記 Chorus' }));
@@ -166,4 +167,61 @@ it('estimates the other sections from one mark and follows a correction', () => 
   fireEvent.click(screen.getByLabelText('依譜面自動預估其他段落'));
   fireEvent.click(screen.getByLabelText('依譜面自動預估其他段落'));
   expect(strip()).toHaveLength(3);
+});
+
+it('loops the section being heard but keeps a range trimmed inside it', () => {
+  savePractice(VIDEO, { ...emptyPractice(), a: 8, b: 20, markers: [{ id: '1', label: 'Verse', time: 5 }, { id: '2', label: 'Chorus', time: 30 }] });
+  open();
+  report({ playerState: 2, duration: 200, currentTime: 10 }); pass(600);
+  // The slim bar has the same loop button.
+  fireEvent.click(screen.getByRole('button', { name: '循環 A–B' }));
+  expect(loadPractice(VIDEO)).toMatchObject({ a: 8, b: 20 });
+  fireEvent.click(screen.getByRole('button', { name: '循環中' }));
+  report({ currentTime: 40 }); pass(600);
+  fireEvent.click(screen.getByRole('button', { name: '循環這段' }));
+  expect(loadPractice(VIDEO)).toMatchObject({ a: 30, b: 200 });
+});
+
+it('moves between sections from the minimized bar', () => {
+  savePractice(VIDEO, { ...emptyPractice(), markers: [{ id: '1', label: 'Verse', time: 5 }, { id: '2', label: 'Chorus', time: 30 }] });
+  open();
+  report({ playerState: 2, duration: 200, currentTime: 10 }); pass(600);
+  expect(screen.getByText('Verse')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '下一段' }));
+  expect(commands('seekTo').at(-1)).toEqual([30, true]);
+  expect(screen.getByText('Chorus')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '下一段' })).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: '上一段' }));
+  expect(commands('seekTo').at(-1)).toEqual([5, true]);
+});
+
+it('keeps the shortcuts after the first-mark button replaces itself', () => {
+  open();
+  report({ playerState: 1, duration: 200, currentTime: 5 });
+  const first = screen.getByRole('button', { name: 'Verse 開始時按這裡' });
+  first.focus();
+  fireEvent.click(first);
+  pass(50);
+  fireEvent.keyDown(document.activeElement!, { key: 'k' });
+  expect(commands('pauseVideo')).toHaveLength(1);
+});
+
+it('gives the score its space back and starts slim for marked songs and performances', () => {
+  const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(210);
+  const inset = () => document.documentElement.style.getPropertyValue('--reference-inset');
+  const player = (performing: boolean) => <ReferencePlayer song={song} currentKey="E" activeKind="band" language="zh" performing={performing} onKindChange={() => {}} onClose={() => {}} />;
+  const view = render(player(false));
+  expect(inset()).toBe('210px');
+  expect(screen.getByLabelText('播放位置')).toBeInTheDocument();
+  // Entering performance mode slims it down; it can still be opened by hand.
+  view.rerender(player(true));
+  expect(screen.queryByLabelText('播放位置')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '展開播放器' }));
+  expect(screen.getByLabelText('播放位置')).toBeInTheDocument();
+  view.unmount();
+  expect(inset()).toBe('');
+  savePractice(VIDEO, { ...emptyPractice(), markers: [{ id: '1', label: 'Verse', time: 5 }] });
+  render(player(false));
+  expect(screen.queryByLabelText('播放位置')).toBeNull();
+  height.mockRestore();
 });
