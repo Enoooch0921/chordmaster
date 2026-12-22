@@ -8908,7 +8908,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       window.removeEventListener('online', handleOnline);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [usingStartupCache, authenticatedUser, activeLibraryId, isTeamWorkspace, isLoadingCloudWorkspace, language, toast]);
+  }, [usingStartupCache, authenticatedUser?.id, activeLibraryId, isTeamWorkspace, isLoadingCloudWorkspace, language, toast]);
 
   // A failed write can have committed on the server. Always reload and compare
   // the intended values before sending another mutation.

@@ -117,7 +117,9 @@ export const useLibraryWorkspaceRefresh = (options: Options) => {
         if (!cancelled && canRefresh()) {
           const delay = failures > 0
             ? Math.min(30000, 5000 * 2 ** Math.min(failures, 3))
-            : queued && !latest.current.paused && latest.current.canApply()
+            // An IndexedDB check may still hold the save guard when a realtime
+            // event arrives. Recheck it in refresh() after the debounce.
+            : queued && !latest.current.paused
               ? CHANGE_DEBOUNCE_MS
               : refreshCollections ? collectionRefreshMs : SUCCESS_REFRESH_MS;
           timer = setTimeout(() => void refresh(), delay);

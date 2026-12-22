@@ -243,6 +243,28 @@ describe('owned library cross-device updates', () => {
     expect(props.onUpdate).toHaveBeenCalledExactlyOnceWith(updated());
   });
 
+  it('keeps a realtime change queued while the startup draft check holds the save guard', async () => {
+    let finish!: (pending: boolean) => void;
+    const hasPendingSync = vi.fn().mockImplementationOnce(() => new Promise<boolean>(done => { finish = done; }))
+      .mockResolvedValue(false);
+    let saving = false;
+    const loadLibraryContent = vi.fn().mockResolvedValue(updated());
+    const options = {
+      repository: { loadLibraryContent } as unknown as WorkspaceRepository,
+      scope: 'personal', libraryId: 'personal', enabled: true, paused: false, refreshVersion: 0,
+      workspace: initial, canApply: () => !saving, hasPendingSync, onUpdate: vi.fn()
+    };
+    const { rerender } = renderHook(props => useLibraryWorkspaceRefresh(props), { initialProps: options });
+    saving = true;
+    rerender({ ...options, refreshVersion: 1 });
+    await act(async () => finish(false));
+    expect(loadLibraryContent).not.toHaveBeenCalled();
+    saving = false;
+    await tick(250);
+    expect(loadLibraryContent).toHaveBeenCalledOnce();
+    expect(options.onUpdate).toHaveBeenCalledExactlyOnceWith(updated());
+  });
+
   it('discards a read racing a local edit even when that edit has already been saved', async () => {
     let resolve!: (value: LibraryContent) => void;
     const load = vi.fn().mockReturnValue(new Promise((done) => { resolve = done; }));
