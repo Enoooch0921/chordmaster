@@ -521,5 +521,17 @@ export const KEYBOARD_SHORTCUT_SECTIONS: KeyboardShortcutSection[] = [
         action: { en: 'Close picker menus and edit panels', zh: '關閉選單與編輯面板' }
       }
     ]
+  },
+  {
+    id: 'reference',
+    title: { en: 'Reference player', zh: '參考音源' },
+    shortcuts: [
+      { keys: ['K'], action: { en: 'Play or pause the recording', zh: '播放或暫停音源' }, context: { en: 'Click the player first', zh: '先點一下播放器' } },
+      { keys: ['J', 'L'], action: { en: 'Back or forward 5 seconds', zh: '倒退或前進 5 秒' } },
+      { keys: ['-', '='], action: { en: 'Slow down or speed up by 5%', zh: '放慢或加快 5%' } },
+      { keys: ['[', ']'], action: { en: 'Set loop start (A) or end (B)', zh: '設定循環起點 A 或終點 B' } },
+      { keys: ['\\'], action: { en: 'Turn the loop on or off', zh: '開關循環' } },
+      { keys: ['M'], action: { en: 'Mark the section at the current position', zh: '在目前位置標記段落' } }
+    ]
   }
 ];

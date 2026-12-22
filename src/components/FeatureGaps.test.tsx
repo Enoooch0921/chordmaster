@@ -127,13 +127,12 @@ it('offers chart tempo events in the reference player and applies the selected p
     sections: [{ ...source.sections[0], tempo: 65 }] };
   const { container } = render(<ReferencePlayer song={song} currentKey="D" activeKind="band" language="zh" onKindChange={() => {}} onClose={() => {}} />);
   const post = vi.spyOn(container.querySelector('iframe')!.contentWindow!, 'postMessage');
-  const apply = screen.getByRole('button', { name: '套用練習速度' });
-  expect(apply).toBeDisabled();
-  fireEvent.change(screen.getByLabelText('譜面速度位置'), { target: { value: '0:0' } });
-  expect(screen.getByRole('option', { name: 'Verse · 小節 1 · 65 BPM' })).toBeInTheDocument();
-  fireEvent.click(apply);
-  expect(post).toHaveBeenCalledWith(JSON.stringify({ event: 'command', func: 'setPlaybackRate', args: [65 / 72.5] }), 'https://www.youtube.com');
-  expect(screen.getByText('65 BPM')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '更多練習設定' }));
+  // YouTube only plays 5% steps, so 65 of 72.5 becomes 90% and the readout shows what is really heard.
+  expect(screen.getByRole('option', { name: 'Verse · 小節 1 · 65 BPM（最接近 65.3）' })).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('套用譜面速度'), { target: { value: '0:0' } });
+  expect(post).toHaveBeenCalledWith(JSON.stringify({ event: 'command', func: 'setPlaybackRate', args: [0.9] }), 'https://www.youtube.com');
+  expect(screen.getByText('65.3 BPM')).toBeInTheDocument();
 });
 
 it.each(['timing-unspecified', 'key-unspecified', 'unmetered'] as const)('preserves annotation case in %s score blocks', kind => {

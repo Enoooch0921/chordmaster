@@ -1,6 +1,6 @@
 import React from 'react';
 import { useIsPresent } from 'motion/react';
-import { AudioLines, BookOpen, Keyboard, ListMusic, PencilLine, Search, SlidersHorizontal, SquareDashedMousePointer, X } from 'lucide-react';
+import { AudioLines, BookOpen, Keyboard, ListMusic, Music2, PencilLine, Search, SlidersHorizontal, SquareDashedMousePointer, X } from 'lucide-react';
 import type { AppLanguage } from '../types';
 import { KEYBOARD_SHORTCUT_SECTIONS as sections, shortcutKeyLabel, type KeyboardShortcutEntry } from '../constants/keyboardShortcuts';
 import { useModalFocus } from '../hooks/useModalFocus';
@@ -16,7 +16,7 @@ interface Props {
   onClose: () => void;
 }
 
-const icons = { global: Keyboard, performance: BookOpen, preview: PencilLine, rhythm: AudioLines, jianpu: ListMusic, fields: SlidersHorizontal };
+const icons = { global: Keyboard, performance: BookOpen, preview: PencilLine, rhythm: AudioLines, jianpu: ListMusic, fields: SlidersHorizontal, reference: Music2 };
 
 function Rows({ entries, language }: { entries: KeyboardShortcutEntry[]; language: AppLanguage }) {
   const mac = /Mac|iPhone|iPad|iPod/i.test(navigator.platform);
