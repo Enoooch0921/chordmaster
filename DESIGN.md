@@ -393,6 +393,14 @@ The same anchored tempo picker serves the setlist rail and the main toolbar besi
 
 Use the existing semantic raised surface, text and border roles. The compact panel is at most (276px) wide with (12px) viewport margins; numeric entry and step targets are (48px) high, and footer actions retain (44px) targets. Apply uses the existing green-700 with white text and green-800 on hover. This is a local control extension; its incidental label sizing, corner radius and shadow are not new global primitives.
 
+### Reference Player
+
+The timeline is the main control. Marked sections sit over their own stretch of it on wide screens and become a swipeable strip on phones; A and B are draggable amber flags. One row below holds transport, tempo and loop. Presets, chart tempo, speed trainer, mark editing, volume and pitch advice stay behind the settings button. The minimized bar keeps the same iframe mounted.
+
+YouTube plays only 5% speed steps and silently floors anything else, so tempo changes always snap to those steps and the BPM readout shows what is really heard. Player shortcuts are letters and symbols handled only while focus is inside the player; arrows, Space and Page keys remain available to page-turn pedals. Marks and loop points are stored per video on the device, not in the shared score.
+
+One mark places the remaining sections from the chart: performance order, bar lengths and tempo, scaled to the recording BPM. Estimates have a dashed outline, are recalculated rather than saved, and realign after every mark or trim. Free-time bars and unknown meters end the estimate instead of guessing.
+
 ### Song Library
 
 The library uses the same flat divided rows as the sidebar, with wrapping titles followed by a (64px) minimum metadata area: authors/translator on a (20px) line, version and lyric-language labels on a (20px) line, then musical facts on a (24px) line. Keep those identity slots present for same-name comparison, with explicit missing-author/version labels. Display-only version suffix extraction does not rename the stored song; language labels come from the current lyric document. Editing presence and linked-source status occupy their own area and never replace identity. The displayed key leads musical facts in a compact neutral tile (26px minimum width, 24px height), followed by tempo and meter. Favourite and permitted overflow controls are separate (44px) sibling targets on the right. The current song uses soft green selection; semantic surfaces, text and borders inherit the active theme, with dedicated green and warning foregrounds for dark mode. Library and setlist headers share the quiet muted surface.

@@ -29,7 +29,7 @@ function sectionCandidates(label: string, sections: Section[]) {
   return [];
 }
 
-function barsForVisit(bars: Bar[], pass: number, visits: number): Bar[] {
+export function barsForVisit(bars: Bar[], pass: number, visits: number): Bar[] {
   const playable = bars.filter(bar => !isClosedBar(bar));
   const result: Bar[] = [];
   const add = (bar: Bar, traversal: number) => {
