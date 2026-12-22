@@ -413,6 +413,30 @@ it('returns to the last written rhythm in the same auxiliary voice across measur
   expect(bar(0).querySelector('[data-rhythm-voice="primary"] [data-rhythm-cursor-unit]')).toBeNull();
 }, 15000);
 
+it.each(['songs', 'setlists'])('inserts multiple blank bars with a single undo in %s', async mode => {
+  await start(mode);
+  const order = () => [...document.querySelectorAll<HTMLElement>('[data-preview-clipboard-bar]')].map(node => node.dataset.previewClipboardBar);
+  const original = order();
+  fireEvent.contextMenu(bar(0), { clientX: 150, clientY: 150 });
+  fireEvent.click(screen.getByRole('menuitem', { name: '插入多小節…' }));
+  const input = screen.getByRole('textbox', { name: '小節數量' });
+  expect(input).toHaveValue('4');
+  fireEvent.change(input, { target: { value: '0' } });
+  expect(screen.getByRole('menuitem', { name: '在後面插入小節' })).toBeDisabled();
+  fireEvent.click(screen.getByRole('menuitemradio', { name: '8' }));
+  expect(input).toHaveValue('8');
+  fireEvent.change(input, { target: { value: '3' } });
+  const before = mode === 'songs';
+  fireEvent.click(screen.getByRole('menuitem', { name: before ? '在前面插入 3 小節' : '在後面插入 3 小節' }));
+  const updated = order();
+  const inserted = updated.splice(before ? 0 : 1, 3);
+  expect(new Set(inserted).size).toBe(3);
+  expect(updated).toEqual(original);
+  expect(document.querySelectorAll('[data-preview-selected-bar]')).toHaveLength(3);
+  fireEvent.click(document.querySelector<HTMLButtonElement>('[data-preview-undo]')!);
+  await waitFor(() => expect(order()).toEqual(original));
+}, 20000);
+
 it.each(['songs', 'setlists'])('inserts one blank bar before the right-clicked bar and restores it with undo in %s', async mode => {
   await start(mode);
   const originalOrder = [...document.querySelectorAll<HTMLElement>('[data-preview-clipboard-bar]')].map(node => node.dataset.previewClipboardBar);

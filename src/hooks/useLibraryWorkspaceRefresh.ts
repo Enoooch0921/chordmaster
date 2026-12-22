@@ -24,6 +24,7 @@ interface Options {
   workspace: Pick<LibraryContent, 'songs' | 'setlists' | 'projects'>;
   // Check synchronous mutation/storage guards too, before React has rerendered.
   canApply: () => boolean;
+  hasPendingSync?: () => Promise<boolean>;
   onUpdate: (content: LibraryContent) => void;
   onRefreshFailure?: (consecutiveFailures: number) => void;
 }
@@ -61,6 +62,7 @@ export const useLibraryWorkspaceRefresh = (options: Options) => {
       let timeout: ReturnType<typeof setTimeout> | undefined;
       try {
         if (snapshot.paused || !snapshot.canApply()) return;
+        if (snapshot.hasPendingSync && (await snapshot.hasPendingSync() || cancelled || !latest.current.canApply())) return;
         controller = new AbortController();
         const requestController = controller;
         timeout = setTimeout(() => requestController.abort(), 15000);
@@ -86,9 +88,11 @@ export const useLibraryWorkspaceRefresh = (options: Options) => {
         if (cancelled) return;
         failures = 0;
         setRefreshFailed(false);
+        const pending = snapshot.hasPendingSync && await snapshot.hasPendingSync();
+        if (cancelled) return;
         const current = latest.current;
         // Even a completed edit/save invalidates a response started before it.
-        if (current.paused || !current.canApply()
+        if (pending || current.paused || !current.canApply()
             || current.workspace.songs !== snapshot.workspace.songs
             || current.workspace.setlists !== snapshot.workspace.setlists
             || current.workspace.projects !== snapshot.workspace.projects) {

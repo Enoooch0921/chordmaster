@@ -95,6 +95,26 @@ describe('cloud repository personal workspace imports', () => {
     expect(membership.insert).not.toHaveBeenCalled();
   });
 
+  it('never updates or upserts on a legacy recovery collision, and pins the destination to personal', async () => {
+    const existing = (data: object) => makeBuilder({ maybeSingle: vi.fn().mockResolvedValue({ data, error: null }) });
+    const songs = makeBuilder({ insert: vi.fn().mockResolvedValue({ error: { code: '23505' } }) });
+    const tables: Record<string, typeof songs> = {
+      libraries: existing({ id: 'personal-1', owner_user_id: 'user-1', kind: 'personal' }),
+      profiles: existing({ email: 'user@example.com', display_name: 'User One', avatar_url: null }),
+      library_members: existing({ role: 'owner' }), songs
+    };
+    mocks.from.mockImplementation((table: string) => tables[table]);
+    const repo = createRepository();
+    const rows = { songs: [makeSong()], projects: [], setlists: [], entries: [] };
+    await expect(repo.insertRecoveryRows('other', rows, vi.fn())).rejects.toThrow();
+    expect(songs.insert).not.toHaveBeenCalled();
+    await expect(repo.insertRecoveryRows('personal-1', rows, vi.fn())).rejects.toMatchObject({ code: '23505' });
+    expect(songs.insert).toHaveBeenCalledWith([expect.objectContaining({ id: 'song-1', library_id: 'personal-1' })]);
+    expect(songs.update).not.toHaveBeenCalled();
+    expect(songs.upsert).not.toHaveBeenCalled();
+    expect(songs.delete).not.toHaveBeenCalled();
+  });
+
   it('limits permanent deletion to selected songs still in the user’s personal trash', async () => {
     const existing = (data: object) => makeBuilder({ maybeSingle: vi.fn().mockResolvedValue({ data, error: null }) });
     const songs = makeBuilder({ select: vi.fn().mockResolvedValue({ data: [{ id: 'trashed' }], error: null }) });

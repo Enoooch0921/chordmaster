@@ -1,3 +1,4 @@
+import type { RecoveryInserts } from './legacyDraftRecovery';
 import { teamOwnership } from './teamOwnership';
 import { scopedSetlistContent } from './scopedSetlistContent';
 import { getAdminResourceLibrary } from './adminResourceLibrary';
@@ -333,6 +334,7 @@ export interface WorkspaceRepository {
   checkConnection?(signal: AbortSignal): Promise<void>;
   loadWorkspace(): Promise<WorkspaceSnapshot>;
   loadLibraryWorkspace(libraryId: string): Promise<WorkspaceSnapshot>;
+  insertRecoveryRows(libraryId: string, rows: RecoveryInserts, check: () => void): Promise<void>;
   loadLibraryContent(libraryId: string, signal?: AbortSignal): Promise<Pick<WorkspaceSnapshot, 'songs' | 'setlists' | 'projects' | 'lastSavedAt'>>;
   /** null means an older server; callers retain the legacy refresh path. */
   loadLibraryDelta?(libraryId: string, signal?: AbortSignal): Promise<Pick<WorkspaceSnapshot, 'songs' | 'setlists' | 'projects' | 'lastSavedAt'> | null>;
@@ -906,6 +908,7 @@ export const createLocalRepository = (): WorkspaceRepository => ({
   async loadWorkspace() {
     return loadPersistentWorkspaceSnapshot();
   },
+  async insertRecoveryRows() { throw new Error('Personal cloud library required.'); },
   async loadLibraryWorkspace() {
     return loadPersistentWorkspaceSnapshot();
   },
@@ -2539,6 +2542,28 @@ export const createCloudRepository = (params: {
       if (error) {
         throw withWorkspaceResponseStatus(error, status);
       }
+    },
+
+    async insertRecoveryRows(libraryId, rows, check) {
+      if (!supabase || libraryId !== await ensurePersonalImportLibraryId()) throw new Error('Wrong recovery destination.');
+      const user = params.userId;
+      const header = (item: { id: string; updatedAt: number }) => ({
+        id: item.id, library_id: libraryId, created_by: user, updated_by: user,
+        updated_at: new Date(item.updatedAt || Date.now()).toISOString()
+      });
+      // Never upsert. A conflicting insert after the snapshot must fail closed.
+      const insert = async (table: WritableLibraryTable | 'setlist_songs', items: Record<string, unknown>[]) => {
+        if (!items.length) return;
+        check();
+        const { error } = await supabase!.from(table).insert(items);
+        if (error) throw error;
+      };
+      await insert('projects', rows.projects.map(item => ({ ...header(item), name: item.name, archived: !!item.archived })));
+      await insert('songs', rows.songs.map(item => ({ ...header(item), title: item.title,
+        content_json: { ...normalizeSongBars(item), createdBy: user, updatedBy: user } })));
+      await insert('setlists', rows.setlists.map(item => ({ ...header(item), name: item.name,
+        display_mode: item.displayMode, project_id: item.projectId ?? null, archived: !!item.archived })));
+      await insert('setlist_songs', rows.entries.flatMap(list => setlistEntryChanges(list).rows));
     },
 
     async importLocalWorkspace(localWorkspace) {

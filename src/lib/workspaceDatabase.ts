@@ -130,3 +130,54 @@ export const mutateWorkspaceDatabase = async (
     });
   } finally { db.close(); }
 };
+
+/** Compare, change and verify a single durable record under one cross-tab lock. */
+export const updateWorkspaceRecord = async (
+  key: string, update: (current: string | null) => string | null
+): Promise<string | null> => {
+  const db = await openDatabase();
+  try {
+    return await new Promise((resolve, reject) => {
+      const transaction = db.transaction(STORE, 'readwrite');
+      const store = transaction.objectStore(STORE);
+      let failure: unknown;
+      let next: string | null;
+      transaction.oncomplete = () => resolve(next);
+      transaction.onabort = () => reject(failure ?? transaction.error ?? new Error('Local record write failed.'));
+      const request = store.get(key);
+      request.onsuccess = () => {
+        try {
+          const current: unknown = request.result;
+          if (current !== undefined && typeof current !== 'string') throw new Error('Invalid local record.');
+          const previous = typeof current === 'string' ? current : null;
+          next = update(previous);
+          if (next === previous) return;
+          if (next === null) store.delete(key);
+          else store.put(next, key);
+          const verify = store.get(key);
+          verify.onsuccess = () => {
+            if (verify.result !== (next ?? undefined)) {
+              failure = new Error('Local record verification failed.');
+              transaction.abort();
+            }
+          };
+        } catch (error) {
+          failure = error;
+          transaction.abort();
+        }
+      };
+    });
+  } finally { db.close(); }
+};
+
+export async function hasWorkspaceRecord(key: string) {
+  const db = await openDatabase();
+  try {
+    return await new Promise<boolean>((resolve, reject) => {
+      const tx = db.transaction(STORE, 'readonly');
+      const request = tx.objectStore(STORE).getKey(key);
+      tx.oncomplete = () => resolve(request.result !== undefined);
+      tx.onabort = () => reject(tx.error);
+    });
+  } finally { db.close(); }
+}

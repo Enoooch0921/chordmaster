@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { IDBFactory } from 'fake-indexeddb';
+import { vi, beforeEach, describe, expect, it } from 'vitest';
 import type { SharedResourcePayload, Song, StoredSong, Setlist } from '../types';
 import { migrateChordTimingArrows } from './chordTimingMigration';
 import { normalizeSharedSongs } from './sharedSongNormalization';
@@ -70,7 +71,9 @@ describe('chord timing format migration', () => {
     expect(source).toEqual(before);
   });
 
-  it('migrates a legacy library, setlist copies and pending sync, then stays stable after saving', () => {
+  it('migrates a legacy library, setlist copies and pending sync, then stays stable after saving', async () => {
+    vi.stubGlobal('indexedDB', new IDBFactory());
+    const scope = { userId: 'user', libraryId: 'personal' };
     const source = legacySong();
     window.localStorage.setItem(SONG_LIBRARY_STORAGE_KEY, JSON.stringify([source]));
     expect(chords(loadLocalWorkspaceSnapshot().songs[0])).toEqual(expected);
@@ -86,12 +89,12 @@ describe('chord timing format migration', () => {
     const second = loadLocalWorkspaceSnapshot();
     expect(second.songs).toEqual(first.songs);
     expect(second.setlists).toEqual(first.setlists);
-    savePendingSync({ songs: [source], setlists: [setlist], projects: [], savedAt: 123 });
-    const pending = loadPendingSync()!;
+    await savePendingSync({ ...scope, songs: [source], setlists: [setlist], projects: [], savedAt: 123 });
+    const pending = (await loadPendingSync(scope))!;
     expect(chords(pending.songs[0])).toEqual(expected);
     expect(chords(pending.setlists[0].songs[0].songData!)).toEqual(expected);
-    savePendingSync(pending);
-    expect(loadPendingSync()).toEqual(pending);
+    await savePendingSync(pending);
+    expect(await loadPendingSync(scope)).toEqual(pending);
   });
 
   it('normalizes malformed chord arrays before migration', () => {

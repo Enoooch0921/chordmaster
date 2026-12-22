@@ -1,5 +1,5 @@
 import { LibraryRole, Project, Setlist, StoredSong } from '../types';
-import { PendingSyncPayload, savePendingSync, serializeProjects, serializeSetlists, serializeSongLibrary } from './workspace';
+import { serializeProjects, serializeSetlists, serializeSongLibrary } from './workspace';
 import type { WorkspaceRepository } from './repository';
 import { isLocalOnlySymbolTestSong } from './symbolTestSongs';
 import { markTeamSaveOperation, type TeamSaveOperation } from './teamSaveDiagnostics';
@@ -181,8 +181,4 @@ export const syncWorkspaceDiff = async (params: {
   return {
     savedAt: Date.now()
   };
-};
-
-export const queuePendingWorkspace = (payload: PendingSyncPayload | null) => {
-  savePendingSync(payload);
 };

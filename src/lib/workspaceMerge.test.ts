@@ -1,9 +1,10 @@
+import { IDBFactory } from 'fake-indexeddb';
 import { describe, expect, it, vi } from 'vitest';
 import type { Setlist } from '../types';
 import { collectWorkspaceDeletions, conflictingAiSetlist, editedSetlistRevisions, mergeWorkspaceByUpdatedAt, type WorkspaceData } from './workspaceMerge';
 import { syncWorkspaceDiff } from './sync';
 import type { WorkspaceRepository } from './repository';
-import { loadPendingSync, savePendingSync } from './workspace';
+import { clearPendingSync, readPendingSyncRaw, loadPendingSync, savePendingSync } from './workspace';
 
 const empty = (): WorkspaceData => ({ songs: [], setlists: [], projects: [] });
 const project = (id: string, updatedAt: number) => ({ id, name: id, updatedAt, createdAt: 1 });
@@ -58,17 +59,18 @@ describe('offline workspace reconciliation', () => {
     expect(collectWorkspaceDeletions(baseline, baseline, deletions).projects).toEqual({});
   });
 
-  it('round-trips deletion evidence without clearing another account queue', () => {
+  it('round-trips deletion evidence without clearing another account queue', async () => {
+    vi.stubGlobal('indexedDB', new IDBFactory());
     localStorage.clear();
     const baseline = { ...empty(), projects: [project('deleted', 100)] };
     const deletions = collectWorkspaceDeletions(empty(), baseline);
     const a = { userId: 'a', libraryId: 'personal-a' };
     const b = { userId: 'b', libraryId: 'personal-b' };
-    savePendingSync({ ...empty(), ...a, savedAt: 300, deletions });
-    savePendingSync({ ...empty(), ...b, savedAt: 400 });
-    savePendingSync(null, b);
-    expect(loadPendingSync(b)).toBeNull();
-    expect(loadPendingSync(a)?.deletions).toEqual(deletions);
-    expect(mergeWorkspaceByUpdatedAt(loadPendingSync(a)!, baseline).projects).toEqual([]);
+    await savePendingSync({ ...empty(), ...a, savedAt: 300, deletions });
+    await savePendingSync({ ...empty(), ...b, savedAt: 400 });
+    await clearPendingSync(b, (await readPendingSyncRaw(b))!);
+    expect(await loadPendingSync(b)).toBeNull();
+    expect((await loadPendingSync(a))?.deletions).toEqual(deletions);
+    expect(mergeWorkspaceByUpdatedAt((await loadPendingSync(a))!, baseline).projects).toEqual([]);
   });
 });

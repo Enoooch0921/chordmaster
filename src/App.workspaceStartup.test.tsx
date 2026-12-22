@@ -1,3 +1,4 @@
+import { IDBFactory } from 'fake-indexeddb';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { MemoryRouter, Routes, Route, useNavigate } from 'react-router-dom';
@@ -473,19 +474,21 @@ it('retries a queued personal save when the NAS recovers on the same network', a
     .mockRejectedValueOnce({ code: 'request_timeout', message: 'Gateway timeout' })
     .mockResolvedValue(remoteWorkspace);
   const queuedSong = { ...makeSong('queued', '離線修改'), updatedAt: 42 };
-  savePendingSync({ ...scope, songs: [queuedSong], projects: [], setlists: [], savedAt: 42 });
+  const originalDatabase = window.indexedDB;
+  vi.stubGlobal('indexedDB', new IDBFactory());
+  await savePendingSync({ ...scope, songs: [queuedSong], projects: [], setlists: [], savedAt: 42 });
   const schedule = vi.spyOn(window, 'setTimeout');
   try {
     render(view());
-    await waitFor(() => expect(schedule.mock.calls.some(([, delay]) => delay === 15_000)).toBe(true));
-    expect(loadPendingSync(scope)).not.toBeNull();
+    await waitFor(() => expect(schedule.mock.calls.some(([, delay]) => delay === 15_000)).toBe(true), { timeout: 10_000 });
+    expect(await loadPendingSync(scope)).not.toBeNull();
     expect(state.saveSong).not.toHaveBeenCalled();
     const retry = schedule.mock.calls.find(([, delay]) => delay === 15_000)![0] as () => void;
     await act(async () => { retry(); });
-    await waitFor(() => expect(loadPendingSync(scope)).toBeNull());
+    await waitFor(async () => expect(await loadPendingSync(scope)).toBeNull(), { timeout: 5_000 });
     expect(state.saveSong).toHaveBeenCalledWith(expect.objectContaining({ id: 'queued', title: '離線修改' }));
-  } finally { schedule.mockRestore(); }
-});
+  } finally { schedule.mockRestore(); vi.stubGlobal('indexedDB', originalDatabase); }
+}, 20000);
 
 const otherTeam = { ...team, id: 'choir', name: '詩班', kind: 'team' as const, role: 'viewer' as const };
 const choirWorkspace = (): WorkspaceSnapshot => ({ ...localWorkspace, songs: [makeSong('choir-song', '詩班的譜')] });
@@ -535,7 +538,7 @@ it('uses a visited team from memory when its disk cache failed and NAS reads lat
   state.saveCache.mockRejectedValue(new DOMException('Full', 'QuotaExceededError'));
   state.load.mockImplementation(async (id: string) => id === 'choir' ? choirWorkspace() : remoteWorkspace);
   render(view());
-  await screen.findByRole('button', { name: '開啟歌曲：點燃（官方版）' });
+  await screen.findByRole('button', { name: '開啟歌曲：點燃（官方版）' }, { timeout: 10_000 });
   await chooseTeam(/詩班/);
   await screen.findByRole('button', { name: '開啟歌曲：詩班的譜' });
   state.load.mockRejectedValue({ code: '53100', message: 'no space left on device' });

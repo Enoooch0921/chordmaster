@@ -83,6 +83,7 @@ import { useHomeScreenInstall } from './hooks/useHomeScreenInstall';
 import { getPerformanceLayout, getPerformanceSpreadStart, PERFORMANCE_PAGE_GAP } from './utils/performanceLayout';
 import { CURRENT_CHORD_TIMING_VERSION, migrateChordTimingArrows } from './lib/chordTimingMigration';
 import LegacyDraftRecovery from './components/LegacyDraftRecovery';
+import { recoverLegacyDraft, RecoveryBlocked } from './lib/legacyDraftRecovery';
 import MobileSidebarNavigation from './components/MobileSidebarNavigation';
 import SetlistContextMenu from './components/SetlistContextMenu';
 import RecoveryBoundary from './components/RecoveryBoundary';
@@ -246,7 +247,7 @@ import {
   consumeLocalWorkspaceRecoveryNotice,
   hasCompletedMigration,
   loadPersistentWorkspaceSnapshot,
-  loadPendingSync,
+  clearPendingSync, hasPendingSync, parsePendingSync, readPendingSyncRaw,
   markMigrationCompleted,
   persistLocalWorkspaceSnapshot,
   persistPersistentWorkspaceSnapshot,
@@ -2203,10 +2204,10 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       if (workspacePersistenceInFlightRef.current || cloudMutationCountRef.current > 0
           || libraryTransitionOwnerRef.current || workspaceIsDirtyRef.current
           || previewEditingActiveRef.current) return false;
-      // Offline edits must finish their existing merge/flush before a cloud read
-      // can become the new local baseline.
-      return isTeamWorkspace || !loadPendingSync({ userId: authenticatedUser!.id, libraryId: activeLibraryId! });
+      return true;
     },
+    hasPendingSync: !isTeamWorkspace && authenticatedUser && activeLibraryId
+      ? () => hasPendingSync({ userId: authenticatedUser.id, libraryId: activeLibraryId }) : undefined,
     onUpdate: (remote) => {
       const nextSongs = remote.songs.filter(song => !isLocalOnlySymbolTestSong(song));
       // Advance the visible data and its saved baseline together. Otherwise
@@ -3706,7 +3707,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         throw new Error(language === 'zh' ? '修改已保留為本機團隊草稿，恢復連線後會重試。' : 'The local team draft will retry when online.');
       }
       try {
-        savePendingSync({
+        await savePendingSync({
           userId: authenticatedUser.id,
           libraryId: activeLibraryId ?? undefined,
           deletions: collectWorkspaceDeletions({ songs: nextSongs, setlists: nextSetlists, projects: nextProjects }, { songs: savedSongs, setlists: savedSetlists, projects: savedProjects }),
@@ -3727,6 +3728,9 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       return;
     }
 
+    const personalScope = !isTeamWorkspace && activeLibraryId ? { userId: authenticatedUser.id, libraryId: activeLibraryId } : null;
+    const previousQueue = personalScope ? await readPendingSyncRaw(personalScope).catch(() => null) : null;
+    if (!isCurrentSaveWorkspace(repository)) throw new Error(copy.authUnavailable);
     let permissionFailureDetail: string | null = null;
     try {
       const requiresReview = Boolean(teamSaveScope && teamDraftsAwaitingReview.current.has(teamSaveScope));
@@ -3797,7 +3801,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       let pendingSyncError: unknown = null;
       if (!isTeamWorkspace) {
         try {
-          savePendingSync({
+          await savePendingSync({
             userId: authenticatedUser.id,
             libraryId: activeLibraryId ?? undefined,
             deletions: collectWorkspaceDeletions({ songs: nextSongs, setlists: nextSetlists, projects: nextProjects }, { songs: savedSongs, setlists: savedSetlists, projects: savedProjects }),
@@ -3837,8 +3841,14 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     try {
       if (isTeamWorkspace && authenticatedUser && activeLibraryId) {
         await removeTeamDraft(authenticatedUser.id, activeLibraryId, { songs: nextSongs, setlists: nextSetlists, projects: nextProjects });
-      } else {
-        savePendingSync(null, { userId: authenticatedUser.id, libraryId: activeLibraryId! });
+      } else if (personalScope && previousQueue !== null) {
+        const previous = parsePendingSync(previousQueue, personalScope);
+        const queued = { songs: previous.songs, setlists: previous.setlists, projects: previous.projects };
+        const source = queuedEditSource.current;
+        if ((source?.userId === personalScope.userId && source.libraryId === personalScope.libraryId && source.savedAt === previous.savedAt) ||
+            !hasUnsavedWorkspaceChanges({ songs: nextSongs, setlists: nextSetlists, projects: nextProjects }, queued)) {
+          await clearPendingSync(personalScope, previousQueue);
+        }
       }
     } catch {
       if (!isCurrentSaveWorkspace(repository)) return;
@@ -3946,6 +3956,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   const selectedSetlistSongEntries = setlistSongSelectionActive
     ? setlistSongsWithSource.filter(({ item }) => setlistSongSelection?.ids.has(item.id)) : [];
   const setlistSongRemovalInFlight = useRef(false);
+  const allSetlistSongsSelected = setlistSongsWithSource.length > 0 && selectedSetlistSongEntries.length === setlistSongsWithSource.length;
   const setlistSongSelectionTrigger = useRef<HTMLButtonElement>(null);
   const setlistAddSongsTrigger = useRef<HTMLButtonElement>(null);
   const firstSetlistSongCheckbox = useRef<HTMLInputElement>(null);
@@ -7340,7 +7351,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         if (cloudRepositoryRef.current !== repository) throw new Error(copy.authUnavailable);
       });
       requireTeamSongImportContext(context);
-      if (context.copyOnly && authenticatedUser && loadPendingSync({ userId: authenticatedUser.id, libraryId: context.sourceLibraryId })) throw new Error(language === 'zh' ? '請先同步個人歌曲，再複製到團隊。' : 'Sync your personal songs before copying to a team.');
+      if (context.copyOnly && authenticatedUser && await hasPendingSync({ userId: authenticatedUser.id, libraryId: context.sourceLibraryId })) throw new Error(language === 'zh' ? '請先同步個人歌曲，再複製到團隊。' : 'Sync your personal songs before copying to a team.');
       const personalWorkspace = context.copyOnly ? currentWorkspace : await repository.loadPersonalWorkspace();
       requireTeamSongImportContext(context);
       if (cloudRepositoryRef.current !== repository) return;
@@ -7379,7 +7390,9 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       });
       requireTeamSongImportContext(context);
       if (cloudRepositoryRef.current !== repository) throw new Error(copy.authUnavailable);
-      if (context.copyOnly && authenticatedUser && loadPendingSync({ userId: authenticatedUser.id, libraryId: context.sourceLibraryId })) throw new Error(language === 'zh' ? '請先同步個人歌曲，再複製到團隊。' : 'Sync your personal songs before copying to a team.');
+      if (context.copyOnly && authenticatedUser && await hasPendingSync({ userId: authenticatedUser.id, libraryId: context.sourceLibraryId })) throw new Error(language === 'zh' ? '請先同步個人歌曲，再複製到團隊。' : 'Sync your personal songs before copying to a team.');
+      requireTeamSongImportContext(context);
+      if (cloudRepositoryRef.current !== repository) throw new Error(copy.authUnavailable);
       const result = await repository.importPersonalSongsToTeam(context.targetLibraryId, items);
       if (cloudRepositoryRef.current === repository && teamSongImportContextRef.current === context && activeLibraryIdRef.current === context.sourceLibraryId) {
         if (!context.copyOnly) await refreshActiveTeamSongs(true);
@@ -8718,6 +8731,29 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     setJoinedSetlists(restoredWorkspace.joinedSetlists); setJoinedProjects(restoredWorkspace.joinedProjects ?? []);
   }, [authStatus, rawAuthenticatedUser, startupCache, restoredWorkspace]);
 
+  const handleLegacyRecovery = async (raw: string) => {
+    const repository = cloudRepositoryRef.current;
+    if (!repository || !authenticatedUser || !activeLibraryId || personalCloudLibrary?.id !== activeLibraryId) {
+      throw new RecoveryBlocked('請切換到自己的個人區再恢復。');
+    }
+    const check = () => {
+      if (!isCurrentSaveWorkspace(repository) || workspaceAccount.current !== authenticatedUser.id
+        || libraryTransitionOwnerRef.current || workspaceIsDirtyRef.current || previewEditSessionRef.current?.dirty
+        || workspacePersistenceInFlightRef.current || !navigator.onLine) {
+        throw new RecoveryBlocked('請確認已連線、個人區同步完成且沒有未儲存的修改，再試一次。');
+      }
+    };
+    check();
+    if (cloudMutationCountRef.current) throw new RecoveryBlocked('請等同步完成後再試。');
+    const release = beginCloudMutation();
+    try {
+      const result = await recoverLegacyDraft(raw, { userId: authenticatedUser.id, libraryId: activeLibraryId }, repository, check);
+      setLibrarySongRefreshVersion(version => version + 1);
+      const count = result.songs.length + result.setlists.length + result.projects.length;
+      toast.info(count ? `已恢復 ${count} 個項目，雲端原件已保留。` : '雲端已包含相同或較新的版本，沒有新增項目。');
+    } finally { release(); }
+  };
+
   const pendingSyncWorkspaceRef = useRef({ songs, setlists, projects });
   pendingSyncWorkspaceRef.current = { songs, setlists, projects };
   useEffect(() => {
@@ -8737,10 +8773,20 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       retryDelay = Math.min(retryDelay * 2, 60_000);
     };
     const performPendingFlush = async () => {
-      const pending = loadPendingSync({ userId: authenticatedUser.id, libraryId: activeLibraryId! });
-      if (!pending || !navigator.onLine || workspacePersistenceInFlightRef.current || cloudMutationCountRef.current > 0
-        || (pending.userId && pending.userId !== authenticatedUser.id)
-        || (pending.libraryId && pending.libraryId !== activeLibraryId)) {
+      const scope = { userId: authenticatedUser.id, libraryId: activeLibraryId };
+      let raw: string | null;
+      let pending: ReturnType<typeof parsePendingSync>;
+      try {
+        raw = await readPendingSyncRaw(scope);
+        if (cancelled || raw === null || !navigator.onLine) return;
+        if (cloudMutationCountRef.current > 0) { scheduleRetry(); return; }
+        pending = parsePendingSync(raw, scope);
+      } catch {
+        if (!cancelled) {
+          setSyncStatus('failed');
+          toast.error(language === 'zh' ? '無法讀取待同步的草稿。請保留網站資料並重試。' :
+            'Unable to read pending edits. Keep site data and try again.', { id: 'pending-read-error' });
+        }
         return;
       }
 
@@ -8755,12 +8801,15 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
         && pendingSyncWorkspaceRef.current.songs === initialWorkspace.songs
         && pendingSyncWorkspaceRef.current.setlists === initialWorkspace.setlists
         && pendingSyncWorkspaceRef.current.projects === initialWorkspace.projects;
-      const queueUnchanged = () => JSON.stringify(loadPendingSync({ userId: authenticatedUser.id, libraryId: activeLibraryId })) === JSON.stringify(pending);
+      const queueUnchanged = async () => await readPendingSyncRaw(scope) === raw && isCurrent();
       const release = beginCloudMutation();
       try {
         setSyncStatus('syncing');
         const remoteWorkspace = await repository.loadLibraryWorkspace(activeLibraryId);
-        if (!isCurrent() || !queueUnchanged()) return;
+        if (!await queueUnchanged()) {
+          if (!cancelled) setSyncStatus('failed');
+          return;
+        }
         const conflictingSetlist = conflictingAiSetlist(pending, remoteWorkspace);
         if (conflictingSetlist) {
           setSyncStatus('failed');
@@ -8793,15 +8842,19 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
 
         // Do not replace edits or clear a newer queued snapshot created while
         // the request was in flight (including pagehide/offline saves).
-        if (!isCurrent() || !queueUnchanged()) {
+        if (!isCurrent()) {
           if (!cancelled && cloudRepositoryRef.current === repository) setSyncStatus(navigator.onLine ? 'failed' : 'offline');
           return;
         }
         try {
-          savePendingSync(null, { userId: authenticatedUser.id, libraryId: activeLibraryId! });
+          if (!await clearPendingSync(scope, raw)) {
+            if (!cancelled) { setSyncStatus('failed'); scheduleRetry(); }
+            return;
+          }
         } catch {
           toast.info(language === 'zh' ? '雲端已同步，但無法清除本機待同步記錄。' : 'Synced to the cloud, but the local pending-sync record could not be cleared.');
         }
+        if (!isCurrent()) return;
         try {
           await persistPersistentWorkspaceSnapshot(mergedWorkspace.songs, mergedWorkspace.setlists, mergedWorkspace.projects);
         } catch {
@@ -8830,7 +8883,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     };
 
     const flushPending = () => {
-      if (workspacePersistenceInFlightRef.current) { scheduleRetry(); return; }
+      if (workspacePersistenceInFlightRef.current || cloudMutationCountRef.current) { scheduleRetry(); return; }
       const operation = performPendingFlush();
       workspacePersistenceInFlightRef.current = operation;
       const releaseOperation = () => {
@@ -9067,25 +9120,21 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       }
       const savedAt = Date.now();
       let safelyStored = false;
+      let queueWrite: Promise<boolean> | undefined;
       // Cloud users: queue for the merge-by-updatedAt path on next load. (For
       // anonymous users the local cache below is enough, and a pending blob
       // would otherwise muddy the sign-in import flow.)
       if (snapshot.isCloud) {
-        try {
-          savePendingSync({
-            userId: snapshot.userId,
-            libraryId: snapshot.libraryId ?? undefined,
-            deletions: collectWorkspaceDeletions(snapshot, snapshot.baseline),
-            setlistRevisions: editedSetlistRevisions(snapshot.setlists, snapshot.baseline.setlists),
-            songs: cloneSong(snapshot.songs),
-            setlists: cloneSong(snapshot.setlists),
-            projects: cloneSong(snapshot.projects),
-            savedAt
-          });
-          safelyStored = true;
-        } catch {
-          // The full local snapshot below is the second recovery path.
-        }
+        queueWrite = savePendingSync({
+          userId: snapshot.userId,
+          libraryId: snapshot.libraryId ?? undefined,
+          deletions: collectWorkspaceDeletions(snapshot, snapshot.baseline),
+          setlistRevisions: editedSetlistRevisions(snapshot.setlists, snapshot.baseline.setlists),
+          songs: cloneSong(snapshot.songs),
+          setlists: cloneSong(snapshot.setlists),
+          projects: cloneSong(snapshot.projects),
+          savedAt
+        }).then(() => true, () => false);
       }
       // Refresh the local cache so the next launch (and the pre-auth first
       // render) reflects the unsaved edits instead of stale last-saved data.
@@ -9095,8 +9144,8 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       } catch {
         // Large workspaces may exceed Web Storage; also start the durable write.
       }
-      void persistPersistentWorkspaceSnapshot(snapshot.songs, snapshot.setlists, snapshot.projects).catch(() => {
-        if (!safelyStored) setSyncStatus('failed');
+      void persistPersistentWorkspaceSnapshot(snapshot.songs, snapshot.setlists, snapshot.projects).catch(async () => {
+        if (!safelyStored && !await queueWrite) setSyncStatus('failed');
       });
     };
 
@@ -13185,6 +13234,15 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
               {language === 'zh' ? `已選 ${selectedSetlistSongEntries.length} 首` : `${selectedSetlistSongEntries.length} selected`}
             </span>
             <div className="setlist-detail-actions">
+              <button type="button" className="pm-text-button ui-press touch-manipulation"
+                disabled={!setlistSongsWithSource.length || historyForwardBusy || globalHistory.busy}
+                onClick={() => setSetlistSongSelection(current => {
+                  if (!current || current.key !== setlistSongSelectionKey) return current;
+                  const ids = setlistSongsWithSource.map(({ item }) => item.id);
+                  return { ...current, ids: new Set(ids.every(id => current.ids.has(id)) ? [] : ids) };
+                })}>
+                {allSetlistSongsSelected ? (language === 'zh' ? '取消全選' : 'Deselect all') : (language === 'zh' ? '全選' : 'Select all')}
+              </button>
               <button type="button" className="pm-text-button ui-press" onClick={() => {
                 setlistSongSelectionFocus.current = 'trigger';
                 setSetlistSongSelection(null);
@@ -13721,8 +13779,10 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
           setPreviewEditSession(draft);
           requestAnimationFrame(() => requestAnimationFrame(refreshPreviewEditAnchorRect));
         }} />}
-      <LegacyDraftRecovery userId={authenticatedUser?.id} libraryId={activeLibraryId} account={authenticatedUser?.email}
-        enabled={!isTeamWorkspace && !isLoadingCloudWorkspace && !workspaceIsDirty && workspaceOwnerId === authenticatedUser?.id} />
+      <LegacyDraftRecovery key={authenticatedUser?.id} account={authenticatedUser?.email || authenticatedUser?.id}
+        onRecover={handleLegacyRecovery}
+        enabled={!!activeLibraryId && personalCloudLibrary?.id === activeLibraryId && !usingStartupCache && !isSwitchingLibrary
+          && !isLoadingCloudWorkspace && !workspaceIsDirty && workspaceOwnerId === authenticatedUser?.id} />
       <TeamDraftRecovery draft={activeRetry ? null : teamDraft.pending} error={teamDraft.error} onDiscard={() => void (async () => {
         if (teamSaveScope && conflictScope.current === teamSaveScope && activeLibraryId && cloudRepositoryRef.current) {
           const current = await cloudRepositoryRef.current.loadLibraryWorkspace(activeLibraryId);
@@ -15767,7 +15827,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
               const menuWidth = 280;
               const visible = getVisibleBounds();
               const menuLeft = Math.min(Math.max(visible.left + 8, previewBarContextMenu.clientX), Math.max(visible.left + 8, visible.left + visible.width - menuWidth - 8));
-              const menuTop = Math.min(Math.max(visible.top + 8, previewBarContextMenu.clientY), Math.max(visible.top + 8, visible.top + visible.height - 380));
+              const menuTop = Math.min(Math.max(visible.top + 8, previewBarContextMenu.clientY), Math.max(visible.top + 8, visible.top + visible.height - 490));
               const menuButtonClass = 'flex min-h-10 w-full items-center gap-2.5 rounded-md px-3 py-2 text-left text-sm font-medium text-slate-700 transition-colors hover:bg-indigo-50 hover:text-indigo-700 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-slate-700';
               return (
                 <PresenceSurface
@@ -15805,29 +15865,19 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                     onCopy={copyPreviewSelectedBars}
                     onPaste={kind => { if (clipboardContent) pasteHoveredPreviewContent({ ...clipboardContent, kind }, { ...previewBarContextMenu, field: 'bars' }); }}
                     onPasteAt={pastePreviewBarsAtContextTarget}
-                    onInsertBefore={() => {
+                    onInsert={(side, count) => {
                       if (previewBarContextMenu.previewIdentity !== activePreviewIdentity) return;
-                      const newBar = createEmptyBar();
-                      const nextSong = insertBar(sourceSong, previewBarContextMenu, 'before', newBar);
+                      const { song: nextSong, pastedBarIds } = pasteBarsAtBar(
+                        sourceSong, previewBarContextMenu, Array(count).fill(createEmptyBar()), side
+                      );
                       if (nextSong === sourceSong) return;
                       if (activePreviewEditSession) applyPreviewEditDraft(nextSong);
                       else commitPreviewBarBatchSong(nextSong, sourceSong);
-                      const insertedTarget = { previewIdentity: previewBarContextMenu.previewIdentity, sectionId: previewBarContextMenu.sectionId, barId: newBar.id! };
-                      setPreviewSelectedBars([insertedTarget]);
-                      previewSelectionAnchorRef.current = insertedTarget;
-                      setPreviewBarContextMenu(null);
-                      if (!activePreviewEditSession) setActiveBar(null);
-                    }}
-                    onInsertAfter={() => {
-                      if (previewBarContextMenu.previewIdentity !== activePreviewIdentity) return;
-                      const newBar = createEmptyBar();
-                      const nextSong = insertBar(sourceSong, previewBarContextMenu, 'after', newBar);
-                      if (nextSong === sourceSong) return;
-                      if (activePreviewEditSession) applyPreviewEditDraft(nextSong);
-                      else commitPreviewBarBatchSong(nextSong, sourceSong);
-                      const insertedTarget = { previewIdentity: previewBarContextMenu.previewIdentity, sectionId: previewBarContextMenu.sectionId, barId: newBar.id! };
-                      setPreviewSelectedBars([insertedTarget]);
-                      previewSelectionAnchorRef.current = insertedTarget;
+                      const inserted = pastedBarIds.map(barId => ({
+                        previewIdentity: previewBarContextMenu.previewIdentity, sectionId: previewBarContextMenu.sectionId, barId
+                      }));
+                      setPreviewSelectedBars(inserted);
+                      previewSelectionAnchorRef.current = inserted[0];
                       setPreviewBarContextMenu(null);
                       if (!activePreviewEditSession) setActiveBar(null);
                     }}

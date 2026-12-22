@@ -359,6 +359,23 @@ it('removes the only song while preserving the empty setlist and its source song
   expect(screen.getByRole('button', { name: '加入歌曲' })).toBeEnabled();
 });
 
+it('selects all setlist entries including repeats and clears them without leaving selection mode', async () => {
+  const setlist = fixture.setlists[0];
+  setlist.songs.push({ ...setlist.songs[1], id: 'entry-repeat', order: 2 });
+  await mount();
+  await openSongSelection();
+  const toolbar = within(screen.getByRole('group', { name: '移出選取歌曲' }));
+  const first = screen.getAllByRole('checkbox')[0];
+  fireEvent.click(first);
+  fireEvent.click(toolbar.getByRole('button', { name: '全選' }));
+  expect(screen.getAllByRole('checkbox', { checked: true })).toHaveLength(3);
+  expect(toolbar.getByRole('status')).toHaveTextContent('已選 3 首');
+  fireEvent.click(toolbar.getByRole('button', { name: '取消全選' }));
+  expect(screen.queryAllByRole('checkbox', { checked: true })).toHaveLength(0);
+  expect(toolbar.getByRole('button', { name: '移出選取' })).toBeDisabled();
+  expect(rowOrder()).toEqual(['entry-first', 'entry-second', 'entry-repeat']);
+}, 20000);
+
 it('removes only checked entries, including repeated songs, and restores them together with Undo', async () => {
   const setlist = fixture.setlists[0];
   setlist.songs.push({ ...setlist.songs[1], id: 'entry-repeat', order: 2 });

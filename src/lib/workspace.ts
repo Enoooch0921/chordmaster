@@ -20,7 +20,7 @@ import { normalizeSongReferences } from '../utils/referenceUtils';
 import { normalizeTempoBpm } from '../utils/tempoUtils';
 import { isAnnotationColorId } from '../constants/annotationColors';
 import { repairSongStructure } from './songEditing';
-import { mutateWorkspaceDatabase, readWorkspaceDatabase, writeWorkspaceDatabase } from './workspaceDatabase';
+import { hasWorkspaceRecord, mutateWorkspaceDatabase, readWorkspaceDatabase, readWorkspaceCache, updateWorkspaceRecord, writeWorkspaceDatabase } from './workspaceDatabase';
 
 export const SONG_LIBRARY_STORAGE_KEY = 'chordmaster.song-library.v1';
 export const SETLIST_STORAGE_KEY = 'chordmaster.setlists.v1';
@@ -861,67 +861,86 @@ export const markMigrationCompleted = (userId: string) => {
 };
 
 export interface PendingSyncScope { userId: string; libraryId: string }
-const pendingSyncKey = (scope?: PendingSyncScope) => scope
-  ? `chordmaster.pending-sync.v2.${encodeURIComponent(scope.userId)}.${encodeURIComponent(scope.libraryId)}`
-  : PENDING_SYNC_STORAGE_KEY;
-
-export const loadPendingSync = (scope?: PendingSyncScope): PendingSyncPayload | null => {
-  if (typeof window === 'undefined') {
-    return null;
-  }
-
-  try {
-    const raw = window.localStorage.getItem(pendingSyncKey(scope));
-    if (!raw) {
-      return null;
-    }
-
-    const parsed = JSON.parse(raw) as PendingSyncPayload;
-    if (!Array.isArray(parsed.songs) || !Array.isArray(parsed.setlists) || typeof parsed.savedAt !== 'number') {
-      return null;
-    }
-
-    const songs = parsed.songs.map((song, index) => normalizeStoredSong(song, index));
-    const songsById = new Map(songs.map((song) => [song.id, song] as const));
-    const setlists = parsed.setlists.map((setlist, index) => normalizeStoredSetlist(setlist as Partial<Setlist> & Record<string, unknown>, songsById, index));
-    const projects = Array.isArray(parsed.projects)
-      ? parsed.projects.map((project, index) => normalizeStoredProject(project as Partial<Project> & Record<string, unknown>, index))
-      : [];
-
-    return {
-      songs,
-      setlists,
-      projects,
-      savedAt: parsed.savedAt,
-      deletions: parseWorkspaceDeletions(parsed.deletions),
-      setlistRevisions: parsed.setlistRevisions && typeof parsed.setlistRevisions === 'object'
-        && !Array.isArray(parsed.setlistRevisions) && Object.values(parsed.setlistRevisions).every(revision => Number.isSafeInteger(revision) && revision >= 0)
-        ? parsed.setlistRevisions : undefined,
-      userId: typeof parsed.userId === 'string' ? parsed.userId : undefined,
-      libraryId: typeof parsed.libraryId === 'string' ? parsed.libraryId : undefined
-    };
-  } catch {
-    return null;
-  }
+const pendingSyncKey = (scope: PendingSyncScope) => {
+  if (!scope.userId || !scope.libraryId) throw new Error('Missing pending sync scope.');
+  return `chordmaster.pending-sync.v2.${encodeURIComponent(scope.userId)}.${encodeURIComponent(scope.libraryId)}`;
 };
 
-export const savePendingSync = (payload: PendingSyncPayload | null, scope?: PendingSyncScope) => {
-  const key = pendingSyncKey(scope ?? (payload?.userId && payload.libraryId ? { userId: payload.userId, libraryId: payload.libraryId } : undefined));
-  if (typeof window === 'undefined') {
-    return;
+// An undated backup must never become newer just because it was opened today.
+const backupTime = (value: number) => Number.isFinite(value) && value > 0 ? value : 0;
+
+export function parsePendingSync(raw: string, scope?: PendingSyncScope): PendingSyncPayload {
+  const parsed = JSON.parse(raw) as PendingSyncPayload;
+  if (!Array.isArray(parsed.songs) || !Array.isArray(parsed.setlists) || !Number.isFinite(parsed.savedAt)
+      || (parsed.projects != null && !Array.isArray(parsed.projects))) throw new Error('Invalid pending sync data.');
+  if (scope && ((parsed.userId != null && parsed.userId !== scope.userId)
+    || (parsed.libraryId != null && parsed.libraryId !== scope.libraryId))) throw new Error('Pending sync scope mismatch.');
+  for (const rows of [parsed.songs, parsed.setlists, parsed.projects ?? []]) {
+    if (rows.some(row => !row || typeof row.id !== 'string' || !row.id.trim())
+        || new Set(rows.map(row => row.id)).size !== rows.length) throw new Error('Invalid backup IDs.');
   }
 
-  if (!payload) {
-    window.localStorage.removeItem(key);
-    if (window.localStorage.getItem(key) !== null) {
-      throw new Error('Unable to clear the pending sync queue.');
-    }
-    return;
-  }
+  const songs = parsed.songs.map((song, index) => normalizeStoredSong({ ...song, updatedAt: backupTime(song.updatedAt) }, index));
+  const songsById = new Map(songs.map(song => [song.id, song]));
+  const setlists = parsed.setlists.map((item, index) => {
+    const setlist = normalizeStoredSetlist({ ...item, updatedAt: backupTime(item.updatedAt) }, songsById, index);
+    if (!Array.isArray(item.songs) || setlist.songs.length !== item.songs.length) throw new Error('Incomplete setlist backup.');
+    return setlist;
+  });
+  const projects = (parsed.projects ?? []).map((item, index) =>
+    normalizeStoredProject({ ...item, updatedAt: backupTime(item.updatedAt) }, index));
+  return {
+    songs, setlists, projects, savedAt: parsed.savedAt,
+    deletions: parseWorkspaceDeletions(parsed.deletions),
+    setlistRevisions: parsed.setlistRevisions && typeof parsed.setlistRevisions === 'object'
+      && !Array.isArray(parsed.setlistRevisions) && Object.values(parsed.setlistRevisions).every(revision => Number.isSafeInteger(revision) && revision >= 0)
+      ? parsed.setlistRevisions : undefined,
+    userId: parsed.userId, libraryId: parsed.libraryId
+  };
+}
 
-  const serializedPayload = JSON.stringify(payload);
-  window.localStorage.setItem(key, serializedPayload);
-  if (window.localStorage.getItem(key) !== serializedPayload) {
-    throw new Error('Unable to verify the pending sync queue.');
+export async function readPendingSyncRaw(scope: PendingSyncScope): Promise<string | null> {
+  const key = pendingSyncKey(scope);
+  const legacy = window.localStorage.getItem(key);
+  if (legacy === null) {
+    if (!window.indexedDB) return null;
+    const raw = await readWorkspaceCache(key);
+    if (raw !== undefined && typeof raw !== 'string') throw new Error('Invalid pending sync record.');
+    return typeof raw === 'string' ? raw : null;
   }
-};
+  parsePendingSync(legacy, scope);
+  // Never discard a different draft from an older tab or a failed migration.
+  const migrated = await updateWorkspaceRecord(key, current => {
+    if (current !== null && current !== legacy) throw new Error('Conflicting pending sync records.');
+    return legacy;
+  });
+  if (window.localStorage.getItem(key) === legacy) window.localStorage.removeItem(key);
+  return migrated;
+}
+
+export async function hasPendingSync(scope: PendingSyncScope) {
+  const key = pendingSyncKey(scope);
+  return window.localStorage.getItem(key) !== null || Boolean(window.indexedDB && await hasWorkspaceRecord(key));
+}
+
+export async function loadPendingSync(scope: PendingSyncScope) {
+  const raw = await readPendingSyncRaw(scope);
+  return raw === null ? null : parsePendingSync(raw, scope);
+}
+
+export async function savePendingSync(payload: PendingSyncPayload) {
+  const scope = { userId: payload.userId ?? '', libraryId: payload.libraryId ?? '' };
+  const key = pendingSyncKey(scope);
+  const serialized = JSON.stringify(payload);
+  if (window.localStorage.getItem(key) !== null) await readPendingSyncRaw(scope);
+  await updateWorkspaceRecord(key, current => {
+    if (current !== null && JSON.parse(current).savedAt > payload.savedAt) throw new Error('A newer draft exists.');
+    return serialized;
+  });
+}
+
+export async function clearPendingSync(scope: PendingSyncScope, expected: string) {
+  const key = pendingSyncKey(scope);
+  return (await updateWorkspaceRecord(key, current => current === expected ? null : current)) === null
+    && window.localStorage.getItem(key) === null;
+}

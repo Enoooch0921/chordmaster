@@ -63,7 +63,7 @@ const mergeItems = <T extends { id: string; updatedAt: number }>(
     const localItem = merged.get(item.id);
     const deletedRevision = Object.hasOwn(deletions, item.id) ? deletions[item.id] : undefined;
     if (!localItem && deletedRevision !== undefined && item.updatedAt <= deletedRevision) continue;
-    if (!localItem || item.updatedAt > localItem.updatedAt) merged.set(item.id, item);
+    if (!localItem || !(localItem.updatedAt > item.updatedAt)) merged.set(item.id, item);
   }
   return [...merged.values()];
 };
