@@ -14,6 +14,45 @@ const song: Song = { title: 'Pickup test', originalKey: 'C', currentKey: 'C', ti
 const editorProps = { language: 'zh' as const, history: { past: [], future: [] }, onUndo: vi.fn(), onRedo: vi.fn() };
 
 describe('pickup workflow', () => {
+  it('keeps a custom pickup name when switching between a solo and an empty second voice', () => {
+    const view = (riffLabel?: string, voiceId?: string) => <ChordSheet song={{ ...song,
+      pickup: { timeSignature: '3/4', riff: '0_6_ | 1 | 5', riffLabel,
+        riffVoices: [{ id: 'new', label: '聲部 2', riff: '' }] }
+    }} currentKey="C" language="zh" onElementClick={vi.fn()} activePreviewNotationTarget={voiceId ? {
+      sectionId: PICKUP_EDITOR_SECTION_ID, barId: PICKUP_EDITOR_BAR_ID, notationMode: 'jianpu',
+      cursor: { kind: 'jianpu', beatIndex: 0, unitIndex: 0, noteIndex: null, voiceId }
+    } : undefined} />;
+    const { container, rerender } = render(view('Bell'));
+    const labels = () => [...container.querySelectorAll('[data-preview-pickup] [data-jianpu-voice-name]')].map(el => el.textContent);
+    expect(labels()).toEqual(['Bell']);
+    const badge = container.querySelector('[data-pickup-solo-width] [data-jianpu-voice-name]')!;
+    expect(badge).toHaveClass('rounded-sm', 'border-black', 'bg-gray-300/70');
+    expect(badge.firstElementChild).toHaveClass('uppercase');
+    expect(badge.nextElementSibling?.querySelector('[data-jianpu-notation]')).toBeInTheDocument();
+    expect(container.querySelector('[data-preview-pickup] [data-jianpu-voice-stack]')).toBeNull();
+    rerender(view('Bell', 'new'));
+    expect(labels()).toEqual(['Bell', '聲部 2']);
+    expect(container.querySelector('[data-pickup-solo-width] [data-jianpu-voice-stack]')).toBeInTheDocument();
+    rerender(view('Bell'));
+    expect(labels()).toEqual(['Bell']);
+    for (const label of ['   ', undefined]) {
+      rerender(view(label));
+      expect(labels()).toEqual([]);
+      expect(container.querySelector('[data-preview-pickup] [data-jianpu-voice-stack]')).toBeNull();
+      expect(container.querySelector('[data-preview-pickup] [data-jianpu-notation]')).toBeInTheDocument();
+    }
+  });
+
+  it('prints a shared instrument only once next to the pickup', () => {
+    const { container } = render(<ChordSheet song={{ ...song, pickup: { timeSignature: '1/4', riff: '5', riffLabel: 'Bell' },
+      sections: [{ id: 's', title: 'Intro1', bars: [{ id: 'b', chords: ['C'], label: 'BELL', riff: '3' }] }]
+    }} language="zh" currentKey="C" />);
+    const title = container.querySelector('[data-preview-section-title="s"]')!;
+    expect(title.parentElement?.parentElement).toHaveStyle({ maxWidth: 'calc(var(--bar-gutter-width) - 0.5rem)' });
+    expect(container.querySelector('[data-preview-pickup-label]')).toHaveTextContent('BELL');
+    expect(container.querySelector('[data-preview-pickup] [data-jianpu-voice-name]')).toBeNull();
+  });
+
   it('adds a one-beat pickup without altering regular bars', () => {
     const onChange = vi.fn();
     render(<SongEditor {...editorProps} song={song} onChange={onChange} />);

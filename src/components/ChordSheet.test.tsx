@@ -20,6 +20,30 @@ const song: Song = {
 };
 
 describe('ChordSheet preview input caret', () => {
+  it.each(['jianpu', 'rhythm'] as const)('keeps %s on top when the last bar adds a second lane', first => {
+    const onElementClick = vi.fn();
+    const bars = Array.from({ length: 4 }, (_, i) => ({
+      id: `intro-${i}`, chords: ['C'],
+      riff: i === 3 ? '0 | 0_6_ | 1 | 7' : first === 'jianpu' ? '3 | - | - | -' : undefined,
+      rhythm: i === 3 || first === 'rhythm' ? 'e e e e q q' : undefined,
+      label: i === 3 ? 'Bell' : undefined
+    }));
+    const nextRow = { id: 'next', chords: ['G'], rhythm: 'q q q q', riff: '5 | - | - | -' };
+    const { container } = render(<ChordSheet song={{ ...song, barRowCount: 3, sections: [{ id: 's', title: 'Intro1', bars: [...bars, nextRow] }] }}
+      language="zh" currentKey="C" onElementClick={onElementClick} />);
+    const last = container.querySelector('[data-preview-clipboard-bar="intro-3"]')!;
+    const lane = (kind: string) => last.querySelector(`[data-preview-edit-anchor$="|${kind}|all"]`)!;
+    const direction = first === 'jianpu' ? 'flex-col-reverse' : 'flex-col';
+    expect(lane('jianpu').parentElement?.parentElement).toHaveClass(direction);
+    expect(last.querySelector('[data-preview-bar-label-column]')).toHaveClass(direction);
+    const next = container.querySelector('[data-preview-clipboard-bar="next"] [data-preview-edit-anchor$="|jianpu|all"]')!;
+    expect(next.parentElement?.parentElement).toHaveClass('flex-col');
+    fireEvent.click(lane('jianpu'));
+    expect(onElementClick.mock.lastCall?.slice(0, 3)).toEqual([0, 3, 'riff']);
+    fireEvent.click(lane('rhythm'));
+    expect(onElementClick.mock.lastCall?.slice(0, 3)).toEqual([0, 3, 'rhythm']);
+  });
+
   it('shows the saved edit time and leaves undated charts blank instead of using today', () => {
     const time = new Date('2026-10-28T14:15:00+08:00').getTime();
     const draft = { ...song, lastEditedAt: time + 86400000 };

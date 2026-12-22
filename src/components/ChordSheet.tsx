@@ -1621,6 +1621,9 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
       ?? candidate.rowElement?.querySelector('.sheet-bar');
     const rhythm = measure?.querySelector('[data-preview-edit-anchor$="|rhythm|all"]')?.getBoundingClientRect();
     const riff = measure?.querySelector('[data-preview-edit-anchor$="|jianpu|all"]')?.getBoundingClientRect();
+    if (rhythm && riff && riff.top < rhythm.top) {
+      return clientY < (riff.bottom + rhythm.top) / 2 ? 'riff' : 'rhythm';
+    }
     const lowerLaneSplitY = rhythm && riff && riff.height > 0
       ? (rhythm.bottom + riff.top) / 2
       : rowRect.bottom - 24;
@@ -2519,6 +2522,14 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
               const isActiveSection = Boolean(section?.id) && section.id === activeSectionId;
               const pickup = row.sIdx === 0 && row.startBIdx === 0 ? song.pickup : undefined;
               const hasPickupDisplay = Boolean(pickup && getPickupDisplay(pickup, song.timeSignature).hasContent);
+              // Keep a melody that starts the line on the same baseline through
+              // a later drum fill. Rhythm-led and fully paired lines keep their order.
+              const notationLead = row.bars.find(bar => bar && !isClosedBar(bar) && (
+                bar.rhythm?.trim() || visibleRhythmVoices(bar.rhythmVoices).length
+                || hasVisiblePreviewRiff(getPreviewRiffNotation(bar.riff, getBarEffectiveTimeSignature(bar)))
+                || visibleJianpuVoices(bar.riffVoices).length
+              ));
+              const melodyFirst = notationLead && !notationLead.rhythm?.trim() && !visibleRhythmVoices(notationLead.rhythmVoices).length;
               const isPickupActive = Boolean(row.sIdx === 0 && row.startBIdx === 0 && resolvedActiveNotationTarget?.sectionId === PICKUP_EDITOR_SECTION_ID);
               const sectionStartBar = row.startBIdx === 0 ? row.bars[0] : undefined;
               const sectionStartBarLabel = getBarDisplayLabel(sectionStartBar);
@@ -2692,7 +2703,8 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                         ) : null;
                       }
                       return (
-                        <div className="w-full flex justify-center">
+                        // Match the regular title width even when a pickup expands the gutter.
+                        <div className="flex w-full self-start justify-center" style={{ maxWidth: 'calc(var(--bar-gutter-width) - 0.5rem)' }}>
                           <div className="relative flex w-full justify-center">
                             <button
                               type="button"
@@ -2859,6 +2871,7 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                   previewIdentity={previewIdentity ?? 'preview'} cursor={isPickupActive ? resolvedActiveNotationTarget?.cursor : undefined}
                   notationTop={usesCompactNotationAnchor(sectionStartBar) ? sectionStartLowerTop + (!pickup?.rhythm?.trim() && sectionStartHasChords && sectionStartHasRhythm && sectionStartHasRiff ? sectionStartRhythmHeight + 6 : 0) : undefined}
                   rhythmLaneHeight={sectionStartRhythmHeight}
+                  leadingLabelText={hasPickupDisplay ? sectionStartBarLabel : undefined}
                   leadingLabel={hasPickupDisplay && sectionStartBarLabel ? renderSectionStartGutterLabel() : undefined}
                   labelLane={sectionStartLabelLane} scale={previewJianpuScale}
                   nextRiff={sectionStartBar?.riff} nextRhythm={sectionStartBar?.rhythm}
@@ -3189,11 +3202,14 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                         ? 'pl-3.5'
                         : '';
                     const canDragLabelLane = Boolean(onBarLabelLaneChange && barRowCount === 3 && hasBarLabelInMeasure && (showBottomRhythmLane || hasRiff));
-                    const inlineTimeSignatureLabelBottomClass = labelLane === 'rhythm' ? 'bottom-[30px]' : 'bottom-[6px]';
+                    const melodyAboveRhythm = melodyFirst && showBottomRhythmLane && hasRiff;
+                    const laneDirection = melodyAboveRhythm ? 'flex-col-reverse' : 'flex-col';
+                    const labelOnUpperLane = labelLane === (melodyAboveRhythm ? 'riff' : 'rhythm');
+                    const inlineTimeSignatureLabelBottomClass = labelOnUpperLane ? 'bottom-[30px]' : 'bottom-[6px]';
                     const shouldOffsetInlineTimeSignatureForLabel = Boolean(
                       barRowCount === 3
                       && showInlineTimeSignatureBarLabel
-                      && labelLane === 'rhythm'
+                      && labelOnUpperLane
                     );
                     const inlineTimeSignaturePositionClass = shouldOffsetInlineTimeSignatureForLabel
                       ? 'top-[10px]'
@@ -3959,16 +3975,16 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                                     {hasBarLabelInContentLane && (
                                       <div
                                         data-preview-bar-label-column
-                                        className={`flex max-w-[35%] min-w-0 flex-shrink-0 flex-col ${hasThreeNotationRows ? 'gap-1.5' : 'gap-0.5'}`}
+                                        className={`flex max-w-[35%] min-w-0 flex-shrink-0 ${laneDirection} ${hasThreeNotationRows ? 'gap-1.5' : 'gap-0.5'}`}
                                       >
-                                        <div className={`${sharedLaneClass} flex items-end`}>
+                                        <div className={`${sharedLaneClass} flex items-end`} style={melodyAboveRhythm ? { height: 18 + extraRhythmHeight } : undefined}>
                                           {labelLane === 'rhythm' ? (
                                             renderBarLabelBadge('border border-black px-1 rounded-sm mb-0.5 max-w-full min-w-0 flex-shrink-0 bg-gray-300/70 mix-blend-multiply z-10 flex items-center h-[14px] cursor-pointer transition-colors', { shrink: true })
                                           ) : (
                                             <span className="mb-0.5 h-[14px]" aria-hidden="true" />
                                           )}
                                         </div>
-                                        <div className={`${sharedLaneClass} flex items-end`}>
+                                        <div className={`${sharedLaneClass} flex items-end`} style={melodyAboveRhythm ? { height: 18 + extraJianpuHeight } : undefined}>
                                           {labelLane === 'riff' ? (
                                             renderBarLabelBadge('border border-black px-1 rounded-sm mb-0.5 max-w-full min-w-0 flex-shrink-0 bg-gray-300/70 mix-blend-multiply z-10 flex items-center h-[14px] cursor-pointer transition-colors', { shrink: true })
                                           ) : (
@@ -3978,7 +3994,7 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                                       </div>
                                     )}
 
-	                                    <div className={`flex flex-1 min-w-0 flex-col ${hasThreeNotationRows ? 'gap-1.5' : 'gap-0.5'}`}>
+	                                    <div className={`flex flex-1 min-w-0 ${laneDirection} ${hasThreeNotationRows ? 'gap-1.5' : 'gap-0.5'}`}>
 	                                      <div className="flex items-end">
 	                                        <div
 	                                          data-preview-edit-anchor={`${previewIdentity || 'preview'}|${section?.id || row.sIdx}|${bar.id || row.startBIdx + bIdx}|rhythm|all`}

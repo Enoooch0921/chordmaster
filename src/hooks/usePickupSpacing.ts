@@ -8,19 +8,26 @@ export function usePickupSpacing(ref: RefObject<HTMLDivElement | null>, units: n
     const row = gutter?.parentElement;
     const sheet = pickup?.closest<HTMLElement>('[data-chord-sheet]');
     const reference = row?.querySelector<HTMLElement>('.sheet-bar [data-jianpu-notation]');
-    const notation = pickup?.querySelector<HTMLElement>('[data-jianpu-notation]');
+    // An empty voice being edited shares the solo width until it has notes.
+    const notation = pickup?.querySelector<HTMLElement>('[data-pickup-solo-width], [data-jianpu-notation]');
     const bar = reference?.closest<HTMLElement>('.sheet-bar');
     if (!pickup || !gutter || !row || !sheet || !reference || !notation || !bar || !units || !measureUnits) return;
     const pages = [...sheet.querySelectorAll<HTMLElement>('[data-print-page], [data-score-excerpt]')];
     let frame: number | null = null;
     let disposed = false;
     const measure = () => {
+      // Switching to an empty secondary voice can replace the notation node.
+      // A detached node reads as zero and would turn the entire gutter into padding.
+      if (!pickup.contains(notation) || !row.contains(reference)) return;
       const rowWidth = parseFloat(getComputedStyle(row).width);
       const zoom = row.getBoundingClientRect().width / rowWidth;
       if (!Number.isFinite(zoom) || zoom <= 0) return;
       const width = (element: HTMLElement) => element.getBoundingClientRect().width / zoom;
-      const barInset = width(bar) - width(reference);
-      const pickupInset = width(pickup) - width(notation);
+      const referenceWidth = width(reference);
+      const currentWidth = width(pickup);
+      if (referenceWidth <= 0 || currentWidth <= 0) return;
+      const barInset = width(bar) - referenceWidth;
+      const pickupInset = currentWidth - width(notation);
       const gutterStyle = getComputedStyle(gutter);
       const gutterInset = getComputedStyle(pickup).position === 'absolute' ? 0
         : parseFloat(gutterStyle.paddingLeft) + parseFloat(gutterStyle.paddingRight);
@@ -34,7 +41,7 @@ export function usePickupSpacing(ref: RefObject<HTMLDivElement | null>, units: n
         sheet.style.setProperty('--pickup-gutter-width', `${gutterWidth}px`);
         pages.forEach(page => page.style.setProperty('--pickup-gutter-width', `${gutterWidth}px`));
       }
-      if (Math.abs(width(pickup) - pickupWidth) > 0.1) pickup.style.width = `${pickupWidth}px`;
+      if (Math.abs(currentWidth - pickupWidth) > 0.1) pickup.style.width = `${pickupWidth}px`;
     };
     const schedule = () => {
       if (disposed || frame !== null) return;
