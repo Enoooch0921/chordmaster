@@ -167,7 +167,7 @@
 @media (max-width: 420px) {
   .ai-client-picker label > span { padding-inline: 0; font-size: clamp(.75rem, 3.55vw, .875rem); }
 }
-.ai-muse-prompt { user-select: all; }
+.ai-muse-prompt { user-select: all; white-space: pre-line; }
 .ai-muse-copy > span { display: grid; }
 .ai-muse-copy svg { grid-area: 1 / 1; }
 .ai-muse-copy[data-copied="true"] { color: var(--guide-accent); background: var(--guide-track); }
