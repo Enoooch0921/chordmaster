@@ -134,6 +134,11 @@ function copyHeaders(source, names) {
 }
 
 function clientRedirect(url) {
+  // Claude Code in the desktop app returns to this specific native route.
+  if (url.protocol === 'claude:') {
+    return url.host === 'claude.ai' && url.pathname === '/mcp-auth-callback/sdk' && !url.hash
+      && !tokenParameters.some(name => url.searchParams.has(name));
+  }
   return url.protocol === 'https:'
     || (url.protocol === 'http:' && (url.hostname === 'localhost' || url.hostname.endsWith('.localhost')
       || /^127(?:\.\d{1,3}){3}$/.test(url.hostname) || url.hostname === '[::1]'))

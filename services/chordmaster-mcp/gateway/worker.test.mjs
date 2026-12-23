@@ -83,6 +83,54 @@ test('discovery and dedicated Google PKCE flow allow a registered localhost clie
   ]);
 });
 
+test('forwards registered MCP client callbacks with the OAuth response intact', async () => {
+  const clients = [
+    'claude://claude.ai/mcp-auth-callback/sdk',
+    'https://claude.ai/api/mcp/auth_callback',
+    'https://claude.com/api/mcp/auth_callback',
+    'https://chatgpt.com/connector/oauth/return',
+    'codex://oauth/callback',
+    'http://localhost:1455/callback',
+    'https://client.example.test/oauth/callback',
+    'com.example.client:/oauth/callback',
+  ];
+  for (const client of clients) {
+    for (const result of ['code=test%2Bcode', 'error=access_denied']) {
+      const target = client + '?' + result + '&state=test%2Fstate&iss=' + encodeURIComponent(publicOrigin);
+      const gateway = createGateway(async () => redirect(target));
+      const response = await gateway.fetch(request('/auth/callback?code=google-code&state=txn'), env);
+      assert.equal(response.status, 302, client);
+      assert.equal(response.headers.get('location'), target);
+    }
+  }
+});
+
+test('limits Claude deep links to the desktop MCP callback and keeps other redirect checks', async () => {
+  const callback = 'claude://claude.ai/mcp-auth-callback/sdk';
+  for (const target of [
+    'claude://other.example.test/mcp-auth-callback/sdk',
+    'claude://claude.ai:443/mcp-auth-callback/sdk',
+    'claude://user@claude.ai/mcp-auth-callback/sdk',
+    'claude://claude.ai/settings',
+    callback + '/extra',
+    callback + '#access_token=token',
+    callback + '?access_token=token',
+    callback + '?state=private-nas.example.test',
+    'unknown://callback',
+    'http://client.example.test/callback',
+  ]) {
+    const gateway = createGateway(async () => redirect(target));
+    const response = await gateway.fetch(request('/auth/callback?code=google-code&state=txn'), env);
+    assert.equal(response.status, 502, target);
+    assert.equal(response.headers.get('location'), null);
+    assert.deepEqual(await response.json(), { error: 'invalid_upstream_redirect' });
+  }
+  const gateway = createGateway(async () => redirect(callback + '?code=test&state=txn'));
+  for (const path of ['/auth/v1/callback?code=code&state=txn', '/mcp']) {
+    assert.equal((await gateway.fetch(request(path), env)).status, 502);
+  }
+});
+
 test('neutral review serves its SPA routes and uses private bindings for Auth and review RPCs', async () => {
   const assets = [];
   const gateway = createGateway(async (url, options) => {

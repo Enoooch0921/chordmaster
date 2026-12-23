@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import MuseSetup from './MuseSetup';
 import AiConsumerConnectors from './AiConsumerConnectors';
 import SlidingSelection from './ui/SlidingSelection';
 import { useUiMotion } from '../hooks/useUiMotion';
@@ -13,7 +14,7 @@ const vsCodeHelp = 'https://code.visualstudio.com/docs/agent-customization/mcp-s
 const cursorHelp = 'https://cursor.com/guides/coding-agent-mcp';
 const proposalLogin = 'codex mcp login chordmaster --scopes chordmaster.read,chordmaster.score.draft,chordmaster.setlist.propose,chordmaster.project.propose';
 const setlistGuideId = 'setlist-edit-guide';
-const clients = ['claude', 'chatgpt', 'codex', 'other'] as const;
+const clients = ['claude', 'chatgpt', 'codex', 'muse', 'other'] as const;
 
 function ClaudeSetup({ zh }: { zh: boolean }) {
   const codeConfig = JSON.stringify({ type: 'http', url: aiMcpEndpoint ?? 'https://mcp.example.invalid/mcp', oauth: {
@@ -111,7 +112,7 @@ export default function AiSetupGuide({ zh }: { zh: boolean }) {
     url.searchParams.set('client', value);
     window.history.replaceState(window.history.state, '', url);
   }
-  const labels = { claude: 'Claude', chatgpt: 'ChatGPT', codex: 'Codex', other: zh ? '其他 AI' : 'Other AI' };
+  const labels = { claude: 'Claude', chatgpt: 'ChatGPT', codex: 'Codex', muse: 'Muse', other: zh ? '其他 AI' : 'Other AI' };
   return <section className="ai-setup" aria-labelledby="ai-setup-title">
     <h2 id="ai-setup-title">{zh ? '選擇你的 AI' : 'Choose your AI'}</h2>
     <div className="ai-client-picker" role="radiogroup" aria-labelledby="ai-setup-title">
@@ -161,6 +162,7 @@ export default function AiSetupGuide({ zh }: { zh: boolean }) {
         </details>
         <p className="ai-client-note"><a href={codexHelp}>{zh ? '查看 Codex 官方連線說明' : 'See the official Codex MCP guide'}</a></p>
       </>}
+      {client === 'muse' && <MuseSetup key={zh ? 'zh' : 'en'} zh={zh} />}
       {client === 'other' && <OtherAiSetup zh={zh} />}
     </div>
     <div className="ai-client-check">

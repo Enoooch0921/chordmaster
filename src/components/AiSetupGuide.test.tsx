@@ -3,6 +3,8 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import AiSetupGuide from './AiSetupGuide';
 
+vi.mock('../lib/aiNavigation', () => ({ aiMcpEndpoint: 'https://gateway.example.test/mcp' }));
+
 let originalUrl: string;
 let originalHistoryState: unknown;
 
@@ -36,12 +38,12 @@ it.each([
   render(<AiSetupGuide zh={zh} />);
   const picker = within(screen.getByRole('radiogroup', { name: group }));
   const radio = (name: string) => picker.getByRole('radio', { name });
-  expect(picker.getAllByRole('radio')).toEqual(['Claude', chatgpt, 'Codex', other].map(radio));
+  expect(picker.getAllByRole('radio')).toEqual(['Claude', chatgpt, 'Codex', 'Muse', other].map(radio));
   expect(radio('Claude')).toBeChecked();
   const sharedHeading = screen.getByRole('heading', { name: heading });
   const shared = within(sharedHeading.parentElement!);
 
-  for (const name of [chatgpt, 'Codex', other, 'Claude']) {
+  for (const name of [chatgpt, 'Codex', 'Muse', other, 'Claude']) {
     const selection = radio(name);
     await user.click(selection);
     expect(picker.getByRole('radio', { checked: true })).toBe(selection);
@@ -58,7 +60,7 @@ it('moves keyboard selection and focus together and preserves the choice when ch
 
   await user.tab();
   expect(picker.getByRole('radio', { name: 'Claude' })).toHaveFocus();
-  for (const name of ['ChatGPT web', 'Codex', 'Other AI']) {
+  for (const name of ['ChatGPT web', 'Codex', 'Muse', 'Other AI']) {
     await user.keyboard('{ArrowRight}');
     const selected = picker.getByRole('radio', { name });
     expect(selected).toHaveFocus();
@@ -68,6 +70,8 @@ it('moves keyboard selection and focus together and preserves the choice when ch
   const other = screen.getByRole('radio', { name: '其他 AI' });
   expect(other).toBeChecked();
   expect(other).toHaveFocus();
+  await user.keyboard('{ArrowLeft}');
+  expect(screen.getByRole('radio', { name: 'Muse' })).toHaveFocus();
   await user.keyboard('{ArrowLeft}');
   const codex = screen.getByRole('radio', { name: 'Codex' });
   expect(codex).toHaveFocus();
@@ -200,4 +204,26 @@ it('scrolls to the editing summary when arriving from its direct link', () => {
     if (previousScroll) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', previousScroll);
     else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
   }
+});
+
+it.each([true, false])('copies the configured Muse prompt and handles blocked clipboard access (zh=%s)', async zh => {
+  const user = userEvent.setup();
+  window.history.replaceState(null, '', '/ai?client=muse');
+  render(<AiSetupGuide zh={zh} />);
+  expect(screen.getByRole('radio', { name: 'Muse' })).toBeChecked();
+  const steps = within(screen.getByRole('region', { name: /Muse/ }));
+  const prompt = steps.getByText(/chordmaster\.read/, { selector: 'blockquote' });
+  expect(prompt).toHaveTextContent('https://gateway.example.test/mcp');
+  expect(prompt).toHaveTextContent(/OAuth.*list_setlists/);
+  const button = steps.getByRole('button', { name: zh ? '複製 Muse 提示詞' : 'Copy Muse prompt' });
+  await user.click(button);
+  expect(await navigator.clipboard.readText()).toBe(prompt.textContent);
+  expect(steps.getByRole('status')).toHaveTextContent(zh ? '已複製' : 'Copied');
+  const write = vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValueOnce(new Error('blocked'));
+  await user.click(button);
+  expect(steps.getByRole('status')).toHaveTextContent(zh ? '手動複製' : 'manually');
+  expect(window.getSelection()?.toString()).toBe(prompt.textContent);
+  write.mockRestore();
+  await user.click(steps.getByText(/Muse/, { selector: 'summary' }));
+  expect(steps.getByText(/Invalid or expired consent token/)).toBeVisible();
 });
