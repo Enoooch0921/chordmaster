@@ -36,9 +36,9 @@ select set_config('fixture.designated',(select v->>'grantedAt' from jsonb_array_
   where v->>'userId'=pg_temp.person(2)::text),true);
 select public.set_team_tester_directory_access('promotion-team',pg_temp.person(2),true,current_setting('fixture.designated')::timestamptz);
 select pg_temp.denied($q$select public.promote_team_tester_to_admin('promotion-personal',pg_temp.person(2),current_setting('fixture.designated')::timestamptz)$q$);
-select pg_temp.denied($q$select public.promote_team_tester_to_admin('promotion-team',pg_temp.person(4),current_setting('fixture.designated')::timestamptz)$q$,'40001');
-select pg_temp.denied($q$select public.promote_team_tester_to_admin('promotion-team',pg_temp.person(2),null)$q$,'40001');
-select pg_temp.denied($q$select public.promote_team_tester_to_admin('promotion-team',pg_temp.person(2),now()-interval '1 day')$q$,'40001');
+select pg_temp.denied($q$select public.promote_team_tester_to_admin('promotion-team',pg_temp.person(4),current_setting('fixture.designated')::timestamptz)$q$,'PT409');
+select pg_temp.denied($q$select public.promote_team_tester_to_admin('promotion-team',pg_temp.person(2),null)$q$,'PT409');
+select pg_temp.denied($q$select public.promote_team_tester_to_admin('promotion-team',pg_temp.person(2),now()-interval '1 day')$q$,'PT409');
 select pg_temp.denied($q$select public.update_team_member_role('promotion-team',pg_temp.person(2),'admin')$q$);
 select pg_temp.login(2);
 select pg_temp.check(public.get_team_tester_dashboard('promotion-team')->>'access'='management' and not public.can_edit_library_content('promotion-team'),
@@ -48,7 +48,7 @@ select pg_temp.login(3);
 select pg_temp.denied($q$select public.promote_team_tester_to_admin('promotion-team',pg_temp.person(2),current_setting('fixture.designated')::timestamptz)$q$);
 select pg_temp.login(6);
 select pg_temp.denied($q$select public.promote_team_tester_to_admin('promotion-team',pg_temp.person(2),current_setting('fixture.designated')::timestamptz)$q$);
-select pg_temp.denied($q$select public.promote_team_tester_to_admin('promotion-foreign',pg_temp.person(2),current_setting('fixture.designated')::timestamptz)$q$,'40001');
+select pg_temp.denied($q$select public.promote_team_tester_to_admin('promotion-foreign',pg_temp.person(2),current_setting('fixture.designated')::timestamptz)$q$,'PT409');
 
 -- An error from the existing promotion path must reverse retirement, the audit
 -- row and its directory-consent cascade before the owner can retry.
@@ -68,7 +68,7 @@ select pg_temp.check(not exists(select 1 from chordmaster_private.team_test_acce
   and user_id=pg_temp.person(2)),'failed transaction does not create a revocation record');
 set local role authenticated;
 select public.promote_team_tester_to_admin('promotion-team',pg_temp.person(2),current_setting('fixture.designated')::timestamptz);
-select pg_temp.denied($q$select public.promote_team_tester_to_admin('promotion-team',pg_temp.person(2),current_setting('fixture.designated')::timestamptz)$q$,'40001');
+select pg_temp.denied($q$select public.promote_team_tester_to_admin('promotion-team',pg_temp.person(2),current_setting('fixture.designated')::timestamptz)$q$,'PT409');
 -- A stale tester revocation arriving after promotion may not remove the regular administrator.
 select public.revoke_team_tester('promotion-team',pg_temp.person(2));
 select pg_temp.check(public.list_team_testing_access('promotion-team') @> jsonb_build_array(jsonb_build_object('userId',pg_temp.person(2),
@@ -104,7 +104,7 @@ select pg_temp.check(public.is_library_owner('promotion-team'),'customer keeps a
 select set_config('fixture.secondary',(select v->>'grantedAt' from jsonb_array_elements(public.list_team_testing_access('promotion-team')) v
   where v->>'userId'=pg_temp.person(7)::text),true);
 select public.revoke_team_tester('promotion-team',pg_temp.person(7));
-select pg_temp.denied($q$select public.promote_team_tester_to_admin('promotion-team',pg_temp.person(7),current_setting('fixture.secondary')::timestamptz)$q$,'40001');
+select pg_temp.denied($q$select public.promote_team_tester_to_admin('promotion-team',pg_temp.person(7),current_setting('fixture.secondary')::timestamptz)$q$,'PT409');
 reset role;
 select pg_temp.check(not exists(select 1 from public.library_members where library_id='promotion-team' and user_id=pg_temp.person(7))
   and (select count(*)=1 from chordmaster_private.team_test_access_history where library_id='promotion-team' and user_id=pg_temp.person(2)

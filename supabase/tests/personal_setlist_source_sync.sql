@@ -48,6 +48,25 @@ select pg_temp.assert_true(pg_temp.status('personal-entry')='conflict','personal
 select pg_temp.expect_error($q$select pg_temp.apply('personal-entry','to-library')$q$,'personal conflict cannot be blindly uploaded');
 select pg_temp.apply('personal-entry','to-setlist',true);
 select pg_temp.assert_true(pg_temp.status('personal-entry')='aligned','personal conflict can accept the reviewed library version');
+-- An AI change raises the arrangement revision. A reviewed sync must still work,
+-- while unchecked table writes stop at once with a code PostgREST never replays.
+reset role;
+update public.setlists set ai_revision=1 where id='personal-list';
+update public.setlist_songs set override_json=jsonb_set(override_json,'{songData,tempo}','"154"') where id='personal-entry';
+set local role authenticated;
+select pg_temp.apply('personal-entry','to-library');
+select pg_temp.assert_true((select content_json->>'tempo'='154' from public.songs where id='personal-song'),'AI-edited setlist uploads its BPM to the library');
+select pg_temp.apply('personal-copy','to-setlist',true);
+select pg_temp.assert_true((select override_json#>>'{songData,tempo}'='154' from public.setlist_songs where id='personal-copy'),'AI-edited setlist accepts the library version');
+do $$begin
+  update public.setlist_songs set override_json='{}' where id='personal-entry';
+  raise exception 'unchecked write was accepted';
+exception when sqlstate 'PT409' then null; end $$;
+reset role;
+select pg_temp.assert_true(not exists(select from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+  where n.nspname in ('public','chordmaster_private') and p.prosrc ~ '40001'),'no function raises the replayed code');
+update public.setlists set ai_revision=0 where id='personal-list';
+set local role authenticated;
 create temp table stale_preview as select public.preview_setlist_source_sync('personal-a','personal-entry') p;
 update public.setlist_songs set override_json=jsonb_set(override_json,'{songData,title}','"Concurrent edit"') where id='personal-entry';
 select pg_temp.expect_error($q$select public.reconcile_setlist_source('personal-a','personal-entry',(p#>>'{source,updated_at}')::timestamptz,p#>'{entry,override_json}',p#>'{source,content_json}',p#>'{entry,source_baseline}','to-library',true) from stale_preview$q$,'concurrent personal score edit rejects stale confirmation');

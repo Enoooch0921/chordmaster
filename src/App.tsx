@@ -93,7 +93,7 @@ import { useInvitationTransition } from './components/InvitationTransition';
 import { invitationTarget } from './lib/invitationJourney';
 import TeamDraftRecovery from './components/TeamDraftRecovery';
 import { TeamSaveStatus, teamSaveLabels, type TeamCloudStatus } from './components/TeamSaveStatus';
-import { workspaceFailureReason, workspaceSaveError } from './lib/workspaceSaveError';
+import { isRevisionConflictCode, workspaceFailureReason, workspaceSaveError } from './lib/workspaceSaveError';
 import { useTeamWorkspaceDraft } from './hooks/useTeamWorkspaceDraft';
 import { useJoinedWorkspaceRefresh } from './hooks/useJoinedWorkspaceRefresh';
 import { getJoinedSetlistAccess, isSetlistWritePermissionError, type JoinedWorkspace } from './lib/joinedWorkspaceRefresh';
@@ -6668,7 +6668,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     } catch (error) {
       if (current()) {
         const code = (error as { code?: string })?.code;
-        const message = code === '42501' ? joinedWriteDeniedMessage : code === '40001'
+        const message = code === '42501' ? joinedWriteDeniedMessage : isRevisionConflictCode(code)
           ? (language === 'zh' ? '其他人已更改這份歌單。請確認最新內容後再儲存。' : 'The setlist changed. Review the latest details before saving.')
           : (error as { message?: string })?.message || copy.cloudSyncFailed;
         toast.error(message);

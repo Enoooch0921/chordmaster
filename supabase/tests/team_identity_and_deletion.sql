@@ -49,13 +49,13 @@ select pg_temp.expect_sqlstate($q$select public.transfer_team_ownership('handoff
 select pg_temp.expect_sqlstate($q$update public.libraries set owner_user_id=auth.uid() where id='handoff'$q$,'42501');
 select pg_temp.expect_sqlstate($q$select public.get_team_deletion_preview('handoff')$q$,'42501');
 select pg_temp.sign_in(1);
-select pg_temp.expect_sqlstate($q$select public.rename_team_library('handoff','mistyped','New')$q$,'40001');
+select pg_temp.expect_sqlstate($q$select public.rename_team_library('handoff','mistyped','New')$q$,'PT409');
 select pg_temp.expect_sqlstate($q$select public.rename_team_library('handoff','原團隊','  ')$q$,'22023');
 select pg_temp.expect_sqlstate($q$update public.libraries set name='raw rename' where id='handoff'$q$,'42501');
 select pg_temp.expect_sqlstate($q$delete from public.libraries where id='handoff'$q$,'42501');
 select pg_temp.expect_sqlstate($q$select public.transfer_team_ownership('handoff',pg_temp.person(1),pg_temp.person(3))$q$,'22023');
 select pg_temp.expect_sqlstate($q$select public.transfer_team_ownership('handoff',pg_temp.person(1),pg_temp.person(5))$q$,'22023');
-select pg_temp.expect_sqlstate($q$select public.transfer_team_ownership('handoff',pg_temp.person(6),pg_temp.person(2))$q$,'40001');
+select pg_temp.expect_sqlstate($q$select public.transfer_team_ownership('handoff',pg_temp.person(6),pg_temp.person(2))$q$,'PT409');
 select pg_temp.expect_sqlstate($q$select public.get_team_deletion_preview('private')$q$,'42501');
 select pg_temp.expect_sqlstate($q$select public.transfer_team_ownership('private',pg_temp.person(1),pg_temp.person(2))$q$,'42501');
 update public.libraries set name='個人名稱' where id='private';
@@ -74,9 +74,9 @@ select pg_temp.check(public.is_library_owner('handoff') and public.get_admin_res
 select pg_temp.check(public.get_team_deletion_preview('handoff') @> '{"songCount":1,"setlistCount":1,"projectCount":1,"memberCount":3,"blockers":[],"name":"新團隊"}','accurate preview');
 select set_config('fixture.revision',public.get_team_deletion_preview('handoff')->>'revision',true);
 select pg_temp.expect_sqlstate($q$select public.delete_team_library('handoff',pg_temp.person(2),'原團隊',current_setting('fixture.revision'))$q$,'22023');
-select pg_temp.expect_sqlstate($q$select public.delete_team_library('handoff',pg_temp.person(1),'新團隊',current_setting('fixture.revision'))$q$,'40001');
+select pg_temp.expect_sqlstate($q$select public.delete_team_library('handoff',pg_temp.person(1),'新團隊',current_setting('fixture.revision'))$q$,'PT409');
 update public.songs set title='Updated',content_json='{"id":"piece","title":"Updated","sections":[]}',updated_by=auth.uid() where id='piece';
-select pg_temp.expect_sqlstate($q$select public.delete_team_library('handoff',pg_temp.person(2),'新團隊',current_setting('fixture.revision'))$q$,'40001');
+select pg_temp.expect_sqlstate($q$select public.delete_team_library('handoff',pg_temp.person(2),'新團隊',current_setting('fixture.revision'))$q$,'PT409');
 reset role;
 select set_config('request.jwt.claim.sub','',true);
 -- A shared-song import is an independent personal chart. Older team imports

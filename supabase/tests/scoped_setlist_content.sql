@@ -49,25 +49,25 @@ select public.change_scoped_setlist('create','second','p','{"name":"Other servic
 select public.change_scoped_setlist('rename','first','p','{"name":"Sunday morning"}','{"name":"Sunday"}');
 select pg_temp.expect_failure($cmd$select public.change_scoped_setlist('create','bad','q','{"name":"No"}','{}')$cmd$,'42501');
 select pg_temp.expect_failure($cmd$select public.change_scoped_setlist('rename','first','q','{"name":"No"}','{"name":"Sunday morning"}')$cmd$,'42501');
-select pg_temp.expect_failure($cmd$select public.change_scoped_setlist('rename','first','p','{"name":"No"}','{"name":"Sunday"}')$cmd$,'40001');
+select pg_temp.expect_failure($cmd$select public.change_scoped_setlist('rename','first','p','{"name":"No"}','{"name":"Sunday"}')$cmd$,'PT409');
 reset role;
 insert into public.user_setlist_memberships(setlist_id,user_id,role) values ('first',pg_temp.account(3),'manager'),('first',pg_temp.account(4),'viewer');
 set local role authenticated;
 select set_config('request.jwt.claim.sub',pg_temp.account(3)::text,true);
 select pg_temp.check_content(jsonb_array_length(public.read_scoped_setlist('first',true))=1 and not (public.read_scoped_setlist('first',true)->0 ? 'sections'), 'only scoped catalogue metadata');
 select public.change_scoped_setlist('add','first',null,'{"entries":[{"id":"a","songId":"song"},{"id":"b","songId":"song"}]}','{"order":[]}');
-select pg_temp.expect_failure($cmd$select public.change_scoped_setlist('add','first',null,'{"entries":[{"id":"c","songId":"song"}]}','{"order":[]}')$cmd$,'40001');
+select pg_temp.expect_failure($cmd$select public.change_scoped_setlist('add','first',null,'{"entries":[{"id":"c","songId":"song"}]}','{"order":[]}')$cmd$,'PT409');
 select pg_temp.expect_failure($cmd$select public.change_scoped_setlist('add','first',null,'{"entries":[{"id":"c","songId":"song"},{"id":"d","songId":"foreign"}]}','{"order":["a","b"]}')$cmd$,'P0001');
 select pg_temp.expect_failure($cmd$select public.change_scoped_setlist('add','second',null,'{"entries":[{"id":"z","songId":"song"}]}','{"order":[]}')$cmd$,'42501');
 select pg_temp.expect_failure($cmd$select public.change_scoped_setlist('delete','first','p','{}','{}')$cmd$,'42501');
 select pg_temp.expect_failure($cmd$select public.change_scoped_setlist('rename','first','p','{"name":"No"}','{"name":"Sunday morning"}')$cmd$,'42501');
 select public.change_scoped_setlist('performance','first',null,'{"entryId":"a","version":"Acoustic","notes":"Guitar intro"}','{"version":"","notes":""}');
-select pg_temp.expect_failure($cmd$select public.change_scoped_setlist('performance','first',null,'{"entryId":"a","version":"","notes":"Stale"}','{"version":"","notes":""}')$cmd$,'40001');
+select pg_temp.expect_failure($cmd$select public.change_scoped_setlist('performance','first',null,'{"entryId":"a","version":"","notes":"Stale"}','{"version":"","notes":""}')$cmd$,'PT409');
 select pg_temp.check_content(public.read_scoped_setlist('first',false)='{"a":{"version":"Acoustic","notes":"Guitar intro"}}'::jsonb,'one occurrence changed');
 select public.change_scoped_setlist('remove','first',null,'{"entries":[{"id":"b"}]}','{"order":["a","b"]}');
 select set_config('request.jwt.claim.sub',pg_temp.account(1)::text,true);
 select pg_temp.expect_failure($cmd$select public.save_setlist_checked('content-lib','first',0,
-  '{"name":"Old admin draft","display_mode":"chord-fixed-key","project_id":"p","archived":false}','[]','{}','owner')$cmd$,'40001');
+  '{"name":"Old admin draft","display_mode":"chord-fixed-key","project_id":"p","archived":false}','[]','{}','owner')$cmd$,'PT409');
 select set_config('request.jwt.claim.sub',pg_temp.account(4)::text,true);
 select pg_temp.check_content(public.read_scoped_setlist('first',false)->'a'->>'notes'='Guitar intro','read-only sharing sees notes');
 select pg_temp.expect_failure($cmd$select public.read_scoped_setlist('first',true)$cmd$,'42501');
@@ -81,7 +81,7 @@ select pg_temp.check_content(not exists(select 1 from public.setlist_songs where
 select set_config('test.delete.expected',(select jsonb_build_object('name',name,'order','["a"]'::jsonb,'updatedAt',floor(extract(epoch from updated_at)*1000))::text from public.setlists where id='first'),true);
 set local role authenticated;
 select set_config('request.jwt.claim.sub',pg_temp.account(2)::text,true);
-select pg_temp.expect_failure($cmd$select public.change_scoped_setlist('delete','first','p','{}','{"name":"Sunday morning","order":[],"updatedAt":1}')$cmd$,'40001');
+select pg_temp.expect_failure($cmd$select public.change_scoped_setlist('delete','first','p','{}','{"name":"Sunday morning","order":[],"updatedAt":1}')$cmd$,'PT409');
 select public.change_scoped_setlist('delete','first','p','{}',current_setting('test.delete.expected')::jsonb);
 reset role;
 select pg_temp.check_content(not exists(select 1 from public.setlists where id='first') and exists(select 1 from public.setlists where id='second'),'only selected list was deleted');

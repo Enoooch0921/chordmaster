@@ -64,8 +64,8 @@ select pg_temp.denied($q$select public.set_team_tester_directory_access('obs-liv
 select pg_temp.login(5);
 select pg_temp.denied($q$select public.get_team_tester_dashboard('obs-live')$q$);
 select pg_temp.login(1);
-select pg_temp.denied($q$select public.set_team_tester_directory_access('obs-live',pg_temp.who(5),true,now())$q$,'40001');
-select pg_temp.denied($q$select public.set_team_tester_directory_access('obs-live',pg_temp.who(2),true,now()-interval '1 day')$q$,'40001');
+select pg_temp.denied($q$select public.set_team_tester_directory_access('obs-live',pg_temp.who(5),true,now())$q$,'PT409');
+select pg_temp.denied($q$select public.set_team_tester_directory_access('obs-live',pg_temp.who(2),true,now()-interval '1 day')$q$,'PT409');
 select public.set_team_tester_directory_access('obs-live',pg_temp.who(2),true,current_setting('fixture.designated')::timestamptz);
 select pg_temp.check(public.list_team_testing_access('obs-live') @> jsonb_build_array(jsonb_build_object('userId',pg_temp.who(2),'canViewManagementDirectory',true)), 'owner can see the explicit positive grant');
 select pg_temp.login(2);

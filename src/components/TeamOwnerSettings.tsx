@@ -3,6 +3,7 @@ import { AlertTriangle, ArrowRightLeft, Check, ChevronDown, ChevronLeft, Chevron
 import './TeamManagementDialog.css';
 import './TeamOwnerSettings.css';
 import type { AppLanguage, TeamMember } from '../types';
+import { isRevisionConflictCode } from '../lib/workspaceSaveError';
 import type { TeamDeletionPreview, TeamTestingAccess } from '../lib/teamOwnership';
 
 type Action = 'rename' | 'transfer' | 'delete' | 'access';
@@ -90,9 +91,9 @@ export default function TeamOwnerSettings(props: Props) {
 
   const readableError = (cause: unknown) => {
     const code = typeof cause === 'object' && cause ? (cause as { code?: string }).code : undefined;
-    if (code === '40001' && accessConfirmation?.kind === 'adminPrivacy') return zh ? '這位成員的存取紀錄已變更，請重新讀取最新紀錄。' : 'This member’s access changed. Reload the current record.';
-    if (code === '40001' && action === 'access') return zh ? '這筆測試身分已變更，請重新讀取最新紀錄。' : 'This tester designation changed. Reload the current access record.';
-    if (code === '40001') return zh ? '團隊資料剛有變動。請返回並重新開啟，確認最新資料。' : 'The team changed. Go back and reopen to review the latest information.';
+    if (isRevisionConflictCode(code) && accessConfirmation?.kind === 'adminPrivacy') return zh ? '這位成員的存取紀錄已變更，請重新讀取最新紀錄。' : 'This member’s access changed. Reload the current record.';
+    if (isRevisionConflictCode(code) && action === 'access') return zh ? '這筆測試身分已變更，請重新讀取最新紀錄。' : 'This tester designation changed. Reload the current access record.';
+    if (isRevisionConflictCode(code)) return zh ? '團隊資料剛有變動。請返回並重新開啟，確認最新資料。' : 'The team changed. Go back and reopen to review the latest information.';
     if (code === '42501') return zh ? '目前帳號沒有執行這項操作的權限。' : 'Your account cannot perform this action.';
     if (code === '22023' && action === 'access') return zh ? '請重新讀取這筆存取紀錄後再試。' : 'Reload this access record and try again.';
     if (code === '22023' && action === 'transfer') return zh ? '請選擇一位現任總管理員。' : 'Choose a current team administrator.';

@@ -19,11 +19,15 @@ export function workspaceFailureStatus(error: unknown): number | undefined {
 // unexpectedly puts record data or a short secret in its code field.
 const serverCodes = new Set([
   '08000', '08001', '08003', '08004', '08006', '08007', '08P01', '22001', '22007', '22023', '22P02',
-  '23000', '23502', '23503', '23505', '23514', '23P01', '25006', '28000', '28P01', '40001', '40P01',
+  '23000', '23502', '23503', '23505', '23514', '23P01', '25006', '28000', '28P01', '40001', 'PT409', '40P01',
   '42501', '42601', '42703', '42883', '42P01', '53000', '53100', '53200', '53300', '53400', '55P03',
   '57014', '57P01', '57P02', '57P03', '58030', 'P0001', 'XX000',
   'ENOSPC', 'ETIMEDOUT', 'ECONNRESET', 'ECONNREFUSED', 'request_timeout'
 ]);
+
+// Conflicts are raised as PT409. PostgREST replays 40001 without a limit, so
+// that code only remains for local conflicts and genuine server failures.
+export const isRevisionConflictCode = (code: unknown): boolean => code === '40001' || code === 'PT409';
 
 export function workspaceFailureCode(error: unknown): string | undefined {
   const code = error && typeof error === 'object' ? (error as { code?: unknown }).code : undefined;
@@ -59,7 +63,7 @@ export function workspaceFailureReason(error: unknown): WorkspaceFailureReason {
   if (source.name === 'OfflineError') return 'offline';
   if (status === 401 || code === 'PGRST301' || code === 'PGRST303') return 'auth';
   if (status === 403 || code === '42501' || /目前權限|Your current role cannot/.test(message)) return 'permission';
-  if (code === '40001' || /^(?:History conflict:|The cloud setlist changed)/i.test(message)) return 'revision';
+  if (isRevisionConflictCode(code) || /^(?:History conflict:|The cloud setlist changed)/i.test(message)) return 'revision';
   if (code.startsWith('23') || status === 409) return 'constraint';
   if (code === '53100' || code === 'ENOSPC' || /no space left on device|disk (?:is )?full/i.test(message)) return 'storage';
   if (/^(?:PGRST00[0-3]|53300)$/.test(code)) return 'busy';

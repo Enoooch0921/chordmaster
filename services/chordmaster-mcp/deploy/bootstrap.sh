@@ -15,7 +15,8 @@ baseline_migrations='20261113095204_chordmaster_mcp_read
 20261113155016_mcp_reviewed_changes'
 upgrade_migrations='20261202163453_mcp_personal_library_permissions
 20261202170242_mcp_workspace_overview
-20261224031500_mcp_score_workflows'
+20261224031500_mcp_score_workflows
+20261224100000_setlist_source_sync_after_ai'
 migrations="$baseline_migrations $upgrade_migrations"
 
 mode=${MCP_DB_MODE:-preflight}

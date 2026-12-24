@@ -60,7 +60,7 @@ import {
   resolveShareLink as resolveEdgeShareLink
 } from './sharing';
 import { isTemporaryWorkspaceFailure } from './sync';
-import { withWorkspaceResponseStatus } from './workspaceSaveError';
+import { isRevisionConflictCode, withWorkspaceResponseStatus } from './workspaceSaveError';
 import { checkSupabaseConnection, supabase } from './supabase';
 import { parseConditionalSnapshot, type ConditionalSnapshot } from './conditionalSnapshot';
 import type { JoinedWorkspace } from './joinedWorkspaceRefresh';
@@ -1786,7 +1786,7 @@ export const createCloudRepository = (params: {
         if (data === true) return;
         throw new Error('The setlist save was not confirmed.');
       }
-      if (error.code === '40001' && error.message?.includes('新的 AI 編排')) {
+      if (isRevisionConflictCode(error.code) && error.message?.includes('新的 AI 編排')) {
         throw withWorkspaceResponseStatus({ ...error, message: '雲端歌單已有新的編排，請重新載入後再套用草稿。' }, result.status);
       }
       if (retrying || existingSetlist?.ai_revision !== undefined || setlist.aiRevision !== undefined || previousSetlist?.aiRevision !== undefined

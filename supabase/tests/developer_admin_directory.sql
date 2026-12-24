@@ -38,9 +38,9 @@ select pg_temp.login(1);
 select set_config('fixture.grant',(select x->>'grantedAt' from jsonb_array_elements(public.list_team_testing_access('directory-live')) x
  where x->>'userId'=pg_temp.person(2)::text),true);
 create function pg_temp.granted() returns timestamptz language sql stable as $$ select current_setting('fixture.grant')::timestamptz $$;
-select pg_temp.denied($q$select public.promote_team_tester_to_private_admin('directory-live',pg_temp.person(2),pg_temp.granted()-interval '1 second')$q$,'40001');
-select pg_temp.denied($q$select public.set_team_admin_directory_privacy('directory-live',pg_temp.person(2),true,pg_temp.granted())$q$,'40001');
-select pg_temp.denied($q$select public.set_team_admin_directory_privacy('directory-live',pg_temp.person(3),true,pg_temp.granted())$q$,'40001');
+select pg_temp.denied($q$select public.promote_team_tester_to_private_admin('directory-live',pg_temp.person(2),pg_temp.granted()-interval '1 second')$q$,'PT409');
+select pg_temp.denied($q$select public.set_team_admin_directory_privacy('directory-live',pg_temp.person(2),true,pg_temp.granted())$q$,'PT409');
+select pg_temp.denied($q$select public.set_team_admin_directory_privacy('directory-live',pg_temp.person(3),true,pg_temp.granted())$q$,'PT409');
 select pg_temp.login(2);
 select pg_temp.denied($q$select public.promote_team_tester_to_private_admin('directory-live',pg_temp.person(2),pg_temp.granted())$q$);
 select pg_temp.login(3);
@@ -91,7 +91,7 @@ select pg_temp.check(public.get_team_tester_dashboard('directory-live')->>'acces
  and public.get_team_tester_dashboard('directory-live')::text not like '%Member 2%', 'management testing directory');
 select pg_temp.login(1);
 select pg_temp.denied($q$select public.set_team_admin_directory_privacy('directory-live',pg_temp.person(2),null,pg_temp.granted())$q$,'22023');
-select pg_temp.denied($q$select public.set_team_admin_directory_privacy('directory-live',pg_temp.person(2),false,null)$q$,'40001');
+select pg_temp.denied($q$select public.set_team_admin_directory_privacy('directory-live',pg_temp.person(2),false,null)$q$,'PT409');
 select public.set_team_admin_directory_privacy('directory-live',pg_temp.person(2),false,pg_temp.granted());
 select pg_temp.login(3);
 select pg_temp.check(public.get_team_management('directory-live')->'members' @> jsonb_build_array(jsonb_build_object('userId',pg_temp.person(2),'role','admin'))
@@ -109,7 +109,7 @@ select pg_temp.check(public.list_team_testing_access('directory-live') @> jsonb_
 savepoint before_demotion;
 select public.update_team_member_role('directory-live',pg_temp.person(2),'viewer');
 select public.update_team_member_role('directory-live',pg_temp.person(2),'admin');
-select pg_temp.denied($q$select public.set_team_admin_directory_privacy('directory-live',pg_temp.person(2),true,pg_temp.granted())$q$,'40001');
+select pg_temp.denied($q$select public.set_team_admin_directory_privacy('directory-live',pg_temp.person(2),true,pg_temp.granted())$q$,'PT409');
 select pg_temp.check(public.list_team_testing_access('directory-live') @> jsonb_build_array(jsonb_build_object('userId',pg_temp.person(2),
  'hiddenInDirectory',false,'canSetDirectoryPrivacy',false)), 'demotion ends appointment permanently');
 rollback to savepoint before_demotion;

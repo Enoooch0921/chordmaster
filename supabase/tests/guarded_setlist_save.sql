@@ -78,7 +78,7 @@ update public.setlist_songs set override_json=jsonb_set(override_json,'{override
 release savepoint second_writer;
 select pg_temp.login('83000000-0000-4000-8000-000000000004','admin-web');
 select pg_temp.ok((select ai_revision=0 from public.setlists where id='program'),'AI revision unchanged after human edit');
-select pg_temp.fails($q$select pg_temp.retry_bpm('read-version')$q$,'40001');
+select pg_temp.fails($q$select pg_temp.retry_bpm('read-version')$q$,'PT409');
 select pg_temp.ok((select override_json->>'overrideKey'='D' and not override_json?'songData'
   from public.setlist_songs where id='reference'),'retry preserves the other editor’s Key and live source');
 rollback to savepoint before_other_writer;
@@ -89,7 +89,7 @@ update public.songs set content_json=jsonb_set(content_json,'{title}','"Edited l
 select pg_temp.login('83000000-0000-4000-8000-000000000004','admin-web');
 select pg_temp.ok((select version=(select v#>>'{}' from witness where key='read-version')
   from public.get_setlist_retry_versions('guard',array['program'])),'source-only edit keeps the program version');
-select pg_temp.fails($q$select pg_temp.retry_bpm('read-version')$q$,'40001');
+select pg_temp.fails($q$select pg_temp.retry_bpm('read-version')$q$,'PT409');
 select pg_temp.ok((select not override_json?'songData' from public.setlist_songs where id='reference'),
   'conflicting source does not create an arrangement');
 rollback to savepoint source_edit;
@@ -134,7 +134,7 @@ select pg_temp.login('83000000-0000-4000-8000-000000000003','guest-web');
 select pg_temp.fails($q$select pg_temp.save(0)$q$,'42501');
 -- Displayed Key comes from the private copy when no override is set.
 select public.set_shared_entry_key_checked('lead','D','E');
-select pg_temp.fails($q$select public.set_shared_entry_key_checked('lead','D','F')$q$,'40001');
+select pg_temp.fails($q$select public.set_shared_entry_key_checked('lead','D','F')$q$,'PT409');
 select public.set_shared_entry_key_checked('lead','E',null);
 select pg_temp.fails($q$select public.set_shared_entry_key_checked('unrelated','D','G')$q$,'42501');
 select pg_temp.login('83000000-0000-4000-8000-000000000001','owner-ai');
@@ -142,20 +142,20 @@ insert into witness select 'proposal',d->'id' from public.mcp_propose('edit_setl
  '{"setlist_id":"list","operations":[{"op":"move","entry_id":"ending","before_entry_id":"lead"},{"op":"set_key","entry_id":"lead","key":"B"}]}',gen_random_uuid()) d;
 select pg_temp.login('83000000-0000-4000-8000-000000000001','owner-web');
 select pg_temp.ok((select public.mcp_confirm((v#>>'{}')::uuid)->>'status'='confirmed' from witness where key='proposal'),'real MCP commit advances revision');
-select pg_temp.fails($q$select pg_temp.save(0,'[{"id":"lead","song_id":"s","order_index":0,"override_json":{}}]','Offline draft',null,array['ending'])$q$,'40001');
-select pg_temp.fails($q$select public.delete_setlist_checked('guard','list',0)$q$,'40001');
-select pg_temp.fails($q$select public.trash_workspace_resource('guard','setlist','list','{"name":"Concert"}')$q$,'40001');
-select pg_temp.fails($q$select public.trash_workspace_resources('guard','[{"type":"setlist","id":"list","expected":{"name":"Concert","aiRevision":0}}]')$q$,'40001');
+select pg_temp.fails($q$select pg_temp.save(0,'[{"id":"lead","song_id":"s","order_index":0,"override_json":{}}]','Offline draft',null,array['ending'])$q$,'PT409');
+select pg_temp.fails($q$select public.delete_setlist_checked('guard','list',0)$q$,'PT409');
+select pg_temp.fails($q$select public.trash_workspace_resource('guard','setlist','list','{"name":"Concert"}')$q$,'PT409');
+select pg_temp.fails($q$select public.trash_workspace_resources('guard','[{"type":"setlist","id":"list","expected":{"name":"Concert","aiRevision":0}}]')$q$,'PT409');
 select pg_temp.fails($q$update public.setlists set ai_revision=0 where id='list'$q$,'42501');
-select pg_temp.fails($q$update public.setlists set name='Old app tab' where id='list'$q$,'40001');
-select pg_temp.fails($q$update public.setlist_songs set override_json='{}' where id='lead'$q$,'40001');
-select pg_temp.fails($q$delete from public.setlist_songs where id='ending'$q$,'40001');
+select pg_temp.fails($q$update public.setlists set name='Old app tab' where id='list'$q$,'PT409');
+select pg_temp.fails($q$update public.setlist_songs set override_json='{}' where id='lead'$q$,'PT409');
+select pg_temp.fails($q$delete from public.setlist_songs where id='ending'$q$,'PT409');
 select pg_temp.ok((select name='Concert' and ai_revision=1 from public.setlists where id='list'),'stale header deletion and edits rejected');
 select pg_temp.ok((select override_json->>'overrideKey'='B' and order_index=1 and source_baseline=(select v from witness where key='lead-base') from public.setlist_songs where id='lead'),'fresh key order and baseline retained');
 select pg_temp.ok((select content_json=(select v from witness where key='source') from public.songs where id='s'),'full original score unchanged');
 select pg_temp.ok((select override_json-'overrideKey'=(select v from witness where key='ending-score') and order_index=0 from public.setlist_songs where id='ending'),'other repeated copy contents retained');
 select pg_temp.ok(pg_temp.save(1,'[]','Concert II'),'reloaded editor may save');
-select pg_temp.fails($q$update public.setlists set name='Old app tab' where id='list'$q$,'40001');
+select pg_temp.fails($q$update public.setlists set name='Old app tab' where id='list'$q$,'PT409');
 select pg_temp.ok(pg_temp.save(1,jsonb_build_array(jsonb_build_object('id',id,'song_id',song_id,'order_index',order_index,
   'override_json',override_json||'{"overrideKey":"E"}'::jsonb)),'Concert II'),'reloaded editor may update one entry')
 from public.setlist_songs where id='encore';
@@ -167,7 +167,7 @@ select pg_temp.ok((select ai_revision=1 from public.setlists where id='list'),'h
 select pg_temp.ok((select source_baseline=(select v from witness where key='lead-base') from public.setlist_songs where id='lead'),'history restore preserves arrangement provenance');
 select pg_temp.login('83000000-0000-4000-8000-000000000003','guest-web');
 select pg_temp.ok((select capo=2 from public.user_setlist_capo_overrides where setlist_song_id='ending'),'personal Capo survives update and restore');
-select pg_temp.fails($q$select public.set_shared_entry_key_checked('lead','D','F')$q$,'40001');
+select pg_temp.fails($q$select public.set_shared_entry_key_checked('lead','D','F')$q$,'PT409');
 -- Simulate a PostgreSQL JSON history backup captured before the column existed.
 select pg_temp.login('83000000-0000-4000-8000-000000000001','owner-web');
 insert into witness select 'legacy',to_jsonb(public.trash_workspace_resource('guard','setlist','other','{"name":"Other"}'));
