@@ -157,7 +157,7 @@ export function AiScoreReview({ proposal, language, editable, busy, editing, set
   proposal: AiScoreProposal; language: AppLanguage; editable: boolean; busy: boolean;
   editing: boolean; setEditing: (value: boolean) => void; onSave: (score: Song) => void;
 }) {
-  const zh = language === 'zh', formId = useId();
+  const zh = language === 'zh', formId = useId(), headingId = useId();
   const { score, library_name, duplicates, questions } = proposal.preview;
   // The renderer needs stable editing IDs; the reviewed import payload omits them.
   const chart = useMemo(() => ensureSongEditingIds(score), [score]);
@@ -170,8 +170,8 @@ export function AiScoreReview({ proposal, language, editable, busy, editing, set
       <ul>{questions.map((question, index) => <li key={index}>{question}</li>)}</ul>
     </section>}
     <OriginalScore zh={zh} source={proposal.preview.source} />
-    <section aria-labelledby="ai-score-heading">
-      <div className="ai-review-section-header"><h2 id="ai-score-heading"><Music2 size={18} aria-hidden />{editing ? (zh ? '修正草稿' : 'Edit draft') : (zh ? '譜面預覽' : 'Chart preview')}</h2>
+    <section aria-labelledby={headingId}>
+      <div className="ai-review-section-header"><h2 id={headingId}><Music2 size={18} aria-hidden />{editing ? (zh ? '修正草稿' : 'Edit draft') : (zh ? '譜面預覽' : 'Chart preview')}</h2>
         {editable && !editing && <button className="ai-review-secondary" type="button" onClick={() => setEditing(true)} disabled={busy}><Pencil size={15} aria-hidden />{zh ? '修正草稿' : 'Edit draft'}</button>}
       </div>
       {editing ? <>

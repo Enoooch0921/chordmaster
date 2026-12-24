@@ -1,4 +1,4 @@
-"""Version 1 of the additive, single-song transcription format."""
+"""Typed score imports, localized edits and performance proposals."""
 import json
 from typing import Annotated, Literal
 
@@ -92,8 +92,10 @@ class Score(DraftFields):
         lyrics = self.lyricsDoc
         has_chords = any(token.strip() for bar in bars for line in [bar.chords, *(bar.unmeteredChordLines or [])]
                          for token in line)
-        if not has_chords and not (lyrics and (lyrics.chinese.strip() or (lyrics.english or "").strip())):
-            raise ValueError("請提供來源可辨識的和弦或歌詞。")
+        has_lines = any(getattr(b, field, None) for b in [*bars, getattr(self, "pickup", None)]
+                        for field in ("riff", "riffVoices", "rhythm", "rhythmVoices"))
+        if not has_chords and not has_lines and not (lyrics and (lyrics.chinese.strip() or (lyrics.english or "").strip())):
+            raise ValueError("請提供來源可辨識的和弦、簡譜、節奏或歌詞。")
         if self.currentKey != self.originalKey:
             raise ValueError("新草稿的演出調請設為原調。")
         if self.originalKeyUnspecified and self.originalKey != "C":
@@ -101,6 +103,136 @@ class Score(DraftFields):
         if self.timeSignatureUnspecified and self.timeSignature != "4/4":
             raise ValueError("拍號未記載時工作拍號使用 4/4。")
         return self
+
+
+Meter = Annotated[str, StringConstraints(pattern=r"^([1-9]|[12][0-9]|3[0-2])/(1|2|4|8|16|32)$")]
+Bpm = Annotated[int, Field(ge=20, le=400)]
+Line = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2048)]
+Marker = Literal["segno", "coda", "ds", "dc", "fine", "ds-al-coda", "ds-al-fine", "dc-al-fine"]
+Version = Annotated[str, StringConstraints(pattern="^[a-f0-9]{64}$")]
+
+
+class MapStep(DraftFields):
+    label: Title
+    repeats: Annotated[int, Field(ge=1, le=99)]
+
+
+SongMap = Annotated[list[MapStep], Field(min_length=1, max_length=128)]
+
+
+class Melody(DraftFields):
+    id: Identifier
+    label: Title
+    riff: Line
+
+
+class Percussion(DraftFields):
+    id: Identifier
+    label: Title
+    rhythm: Line
+
+
+class Pickup(DraftFields):
+    timeSignature: Meter | None = None
+    riffLabel: Title | None = None
+    riff: Line | None = None
+    riffVoices: Annotated[list[Melody], Field(max_length=8)] | None = None
+    rhythm: Line | None = None
+
+    @model_validator(mode="after")
+    def check_voices(self):
+        for voices in (self.riffVoices, getattr(self, "rhythmVoices", None)):
+            if voices and len({v.id for v in voices}) != len(voices):
+                raise ValueError("同一聲部列的 ID 不可重複。")
+        if type(self) is Pickup and not (self.riff or self.riffVoices or self.rhythm):
+            raise ValueError("弱起須有旋律或節奏。")
+        return self
+
+
+class Events(DraftFields):
+    tempo: Bpm | None = None
+    resetTempo: bool | None = None
+    keyChangeTo: Key | None = None
+
+    @model_validator(mode="after")
+    def check_tempo(self):
+        if self.tempo and self.resetTempo:
+            raise ValueError("變速和回原速不可同時設定。")
+        return self
+
+
+class BarV2(Bar, Pickup, Events):
+    rhythmVoices: Annotated[list[Percussion], Field(max_length=8)] | None = None
+    rhythmLabel: Title | None = None
+    partialMeasure: bool | None = None
+    leftMarker: Marker | None = None
+    rightMarker: Marker | None = None
+    doubleBar: bool | None = None
+    finalBar: bool | None = None
+
+    @model_validator(mode="after")
+    def check_meter(self):
+        if self.partialMeasure and not self.timeSignature:
+            raise ValueError("不完整小節須標示該小節的拍長。")
+        return self
+
+
+class SectionV2(Section, Events):
+    bars: Annotated[list[BarV2], Field(max_length=512)]
+
+
+class ScoreV2(Score):
+    composer: Title | None = None
+    lyricist: Title | None = None
+    translator: Title | None = None
+    songMap: SongMap | None = None
+    pickup: Pickup | None = None
+    sections: Annotated[list[SectionV2], Field(min_length=1, max_length=64)]
+
+
+class BarChange(DraftFields):
+    # Indices refer to a specific version, including legacy bars without IDs.
+    section_index: Annotated[int, Field(ge=0)]
+    bar_index: Annotated[int, Field(ge=0)]
+    fields: dict[str, object]
+
+    @model_validator(mode="after")
+    def check_fields(self):
+        if not self.fields or not self.fields.keys() <= BarV2.model_fields.keys():
+            raise ValueError("請只指定要修改的 v2 小節欄位。")
+        if self.fields.get("chords", []) is None:
+            raise ValueError("清空和弦請使用空陣列。")
+        BarV2.model_validate({"chords": [], "timeSignature": "4/4", **self.fields})
+        return self
+
+
+BarChanges = Annotated[list[BarChange], Field(min_length=1, max_length=100)]
+
+
+class Performance(DraftFields):
+    op: Literal["set_performance"]
+    entry_id: Identifier
+    version: Version
+    section_order: Annotated[list[Identifier], Field(max_length=256)] | None = None
+    song_map: SongMap | None = None
+    capo: Annotated[int, Field(ge=0, le=12)] | None = None
+    youtube_video_id: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{11}$")] | None = None
+    changes: BarChanges | None = None
+
+    @model_validator(mode="after")
+    def check_update(self):
+        if not self.model_fields_set - {"op", "entry_id", "version"}:
+            raise ValueError("請提供演出設定。")
+        for field in ("section_order", "changes"):
+            if field in self.model_fields_set and getattr(self, field) is None:
+                raise ValueError("請提供陣列。")
+        return self
+
+
+class BatchItem(DraftFields):
+    score: ScoreV2
+    questions: Annotated[list[Note], Field(max_length=64)] | None = None
+    source: ScoreSource | None = None
 
 
 class Move(DraftFields):
@@ -131,14 +263,16 @@ class AddSong(DraftFields):
     song_id: Identifier
     before_entry_id: Identifier | None
     key: Key | None = None
+    bpm: Bpm | None = None
 
 
 class NewEntry(DraftFields):
     song_id: Identifier
     key: Key | None = None
+    bpm: Bpm | None = None
 
 
-Operation = Annotated[Move | SetKey | SetBpm | RemoveEntry | AddSong, Field(discriminator="op")]
+Operation = Annotated[Move | SetKey | SetBpm | RemoveEntry | AddSong | Performance, Field(discriminator="op")]
 
 
 class ProjectSettings(DraftFields):
@@ -156,10 +290,10 @@ class SetlistSettings(ProjectSettings):
     project_id: Identifier | None = None
 
 
-def import_format():
+def import_format(version=1):
     return {
-        "format_version": 1,
-        "schema": Score.model_json_schema(),
+        "format_version": version,
+        "schema": (ScoreV2 if version == 2 else Score).model_json_schema(),
         "example": {"title": "練習曲", "originalKey": "G", "currentKey": "G", "timeSignature": "4/4",
                     "sections": [{"title": "Verse", "bars": [{"chords": ["G"]},
                                   {"chords": ["C", "D/F#"], "chordTimingUnspecified": True}]}]},
@@ -169,7 +303,9 @@ def import_format():
             "youtube": YouTubeSource(kind="youtube", youtube_video_id="A1B2C3D4E5F", start_seconds=92).payload(),
         },
         "instructions": [
-            "每次提交一首。使用者未指定曲庫時，略過 library_id 和 library_name，由工具選擇唯一可匯入的個人曲庫。指定曲庫時傳確切名稱，或用 list_libraries 核對 can_import_score 與 ID。同名時請使用者選定 ID。",
+            "v2 另支援 pickup、songMap、詞曲與譯者、段落與小節變調變速、變拍、簡譜 riff、節奏 rhythm、多聲部與導引記號。"
+            "多聲部每列提供本小節內唯一的 id 和 label。段落與小節 ID 由系統產生。多首用 submit_score_batch。",
+            "使用者未指定曲庫時，略過 library_id 和 library_name，由工具選擇唯一可匯入的個人曲庫。指定曲庫時傳確切名稱，或用 list_libraries 核對 can_import_score 與 ID。同名時請使用者選定 ID。",
             "PDF／照片逐頁轉錄。音訊或 YouTube 只使用實際能聽取的錄音或已取得的來源內容；不確定的和弦、落拍與歌詞留空。",
             "如果無法讀取附件或聽取影片，請說明並請使用者提供可讀的照片、PDF、授權音檔或已有的歌詞／和弦資料。僅有影片網址時，不能據此提交一份轉譜草稿。",
             "可在 source 指定同一場錄音的歌曲起訖（從原錄音開頭算起的整數秒）。YouTube 只傳 11 字元影片 ID，確認匯入後會保留為歌曲參考。",

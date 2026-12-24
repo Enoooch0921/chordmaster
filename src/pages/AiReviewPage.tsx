@@ -5,6 +5,7 @@ import { useAiLanguage } from '../hooks/useAiLanguage';
 import { useThemeMode } from '../hooks/useThemeMode';
 import { signInWithGoogleRedirect, useSupabaseAuth } from '../lib/auth';
 import { cancelAiProposal, confirmAiProposal, getAiProposal, reviseAiScore, type AiProposal, type AiResourcePreview, type AiSetlistProposal } from '../lib/aiProposals';
+import { BarChanges, BatchCharts, FieldChanges } from '../components/AiChartChanges';
 import { AiScoreReview } from '../components/AiScoreReview';
 import { AiAccountControls, AiWorkspaceLink } from '../components/AiAccountControls';
 import { AppDialogProvider, useAppDialog } from '../components/ui/AppDialogProvider';
@@ -47,6 +48,7 @@ function SetlistChanges({ proposal, zh }: { proposal: AiSetlistProposal; zh: boo
   const unset = zh ? '未標' : 'Unset';
   const ungrouped = zh ? '未分類' : 'Ungrouped';
   return <><ResourceChanges preview={proposal.preview} zh={zh} />
+    {proposal.preview.copied_from && <p>{zh ? '複製自' : 'Copied from'}　<strong>{proposal.preview.copied_from}</strong></p>}
     {project !== undefined && <p>{zh ? '所屬專案' : 'Project'}　<ChangedValue zh={zh}
       from={proposal.kind === 'create_setlist' ? undefined : before_project ?? ungrouped} to={project ?? ungrouped} /></p>}
     <section><h2><ListMusic size={19} aria-hidden />{zh ? '套用後的曲序' : 'Proposed running order'}</h2>
@@ -64,6 +66,11 @@ function SetlistChanges({ proposal, zh }: { proposal: AiSetlistProposal; zh: boo
         </tr>;
       })}</tbody>
     </table> : <p>{zh ? '歌單中沒有歌曲。' : 'This setlist has no songs.'}</p>}
+    {after.map((entry, i) => entry.performance && <section key={entry.entry_id} className="ai-review-edit">
+      <h2>{i+1}. {entry.title} · {zh ? '本次演出' : 'This performance'}</h2>
+      <FieldChanges {...entry.performance} zh={zh} />
+      <BarChanges details={entry.performance.details} zh={zh} />
+    </section>)}
     {removed.length > 0 && <section><h2>{zh ? '移出歌單' : 'Removed from setlist'}</h2><ul>
       {removed.map(entry => <li key={entry.entry_id}>{original.get(entry.entry_id)?.position}. {entry.title}</li>)}</ul></section>}
   </section></>;
@@ -83,6 +90,8 @@ function ProposalReview({ id, language }: { id: string; language: AppLanguage })
   const zh = language === 'zh';
   const [proposal, setProposal] = useState<AiProposal | null>(null);
   const [error, setError] = useState('');
+  const [selected, setSelected] = useState<number[]>([]);
+  const selectionInitialized = useRef(false);
   const [revision, setRevision] = useState(0);
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -96,7 +105,12 @@ function ProposalReview({ id, language }: { id: string; language: AppLanguage })
     let current = true;
     getAiProposal(id).then(value => {
       if (!value) throw new Error('Not found');
-      if (current) setProposal(value);
+      if (!current) return;
+      if (value.status === 'pending' && value.kind === 'import_batch' && !selectionInitialized.current) {
+        selectionInitialized.current = true;
+        setSelected(value.preview.items.flatMap((item, i) => item.batch_duplicate || item.duplicates.length ? [] : [i]));
+      }
+      setProposal(value);
     }).catch(reason => { if (current) setError(getErrorText(reason, zh)); });
     return () => { current = false; };
   }, [id, revision, zh]);
@@ -122,7 +136,7 @@ function ProposalReview({ id, language }: { id: string; language: AppLanguage })
     setBusy(true); setError('');
     try {
       let result: AiProposal;
-      if (action === 'confirm') result = await confirmAiProposal(proposal);
+      if (action === 'confirm') result = await confirmAiProposal(proposal, selected);
       else if (action === 'cancel') result = await cancelAiProposal(id);
       else if (proposal.kind === 'import_score' && score) result = await reviseAiScore(id, score, proposal.preview.score);
       else return;
@@ -151,20 +165,31 @@ function ProposalReview({ id, language }: { id: string; language: AppLanguage })
   const teamImport = active?.kind === 'import_score' && active.preview.library_kind === 'team';
   const target = active?.preview;
   const namedTeam = target?.library_kind === 'team' && target.library_id ? target.library_name : undefined;
-  const actionLabel = isProject ? (proposal.kind === 'create_project' ? (zh ? '建立專案' : 'Create project') : (zh ? '套用專案變更' : 'Apply project changes')) : teamImport ? (zh ? '新增至團隊曲庫' : 'Add to team library') : isScore ? (zh ? '新增至個人曲庫' : 'Add to personal library') : isNew ? (zh ? '建立歌單' : 'Create setlist') : (zh ? '套用歌單變更' : 'Apply setlist changes');
+  const isBatch = proposal.kind === 'import_batch', isEdit = proposal.kind === 'edit_score';
+  const actionLabel = isBatch ? (zh ? '新增選取的 ' + selected.length + ' 首' : 'Import ' + selected.length + ' selected') :
+    isEdit ? (zh ? '套用原譜修訂' : 'Apply chart edits') : isProject ? (proposal.kind === 'create_project' ? (zh ? '建立專案' : 'Create project') : (zh ? '套用專案變更' : 'Apply project changes')) : teamImport ? (zh ? '新增至團隊曲庫' : 'Add to team library') : isScore ? (zh ? '新增至個人曲庫' : 'Add to personal library') : isNew ? (zh ? '建立歌單' : 'Create setlist') : (zh ? '套用歌單變更' : 'Apply setlist changes');
   return <>
-    <header className="ai-review-title"><p>{isProject ? (zh ? '專案提案' : 'Project proposal') : isScore ? (zh ? '轉譜草稿' : 'Chart draft') : isNew ? (zh ? '新歌單' : 'New setlist') : (zh ? '歌單變更' : 'Setlist changes')}</p>
-      <h1>{proposal.title}</h1></header>
+    <header className="ai-review-title"><p>{isBatch ? (zh ? '批次匯入' : 'Batch import') :
+      isEdit ? (zh ? '原譜修訂' : 'Chart edits') : isProject ? (zh ? '專案提案' : 'Project proposal') : isScore ? (zh ? '轉譜草稿' : 'Chart draft') : isNew ? (zh ? '新歌單' : 'New setlist') : (zh ? '歌單變更' : 'Setlist changes')}</p>
+      <h1>{active?.kind === 'import_batch'
+        ? (zh ? `核對 ${active.preview.items.length} 首歌譜` : `Review ${active.preview.items.length} charts`)
+        : proposal.title}</h1></header>
     {target?.library_id && target.library_name && <div className="ai-review-target">
       <p>{target.library_kind === 'team' ? (zh ? '團隊歌曲庫' : 'Team library') : (zh ? '個人歌曲庫' : 'Personal library')}</p>
       <strong>{target.library_name}</strong>
       {namedTeam && <details><summary>{zh ? '查看曲庫識別碼' : 'Show library ID'}</summary><code dir="ltr">{target.library_id}</code></details>}
     </div>}
     {!pending && <p role="status" className="ai-review-status">{status === 'confirmed'
-      ? (isProject ? (zh ? '專案已儲存。' : 'Project saved.') : isScore ? (zh ? '已新增至曲庫。' : 'Added to the library.') : (zh ? '歌單已儲存。' : 'Setlist saved.'))
+      ? (isBatch ? (zh ? '已新增 ' + (proposal.receipt?.song_ids?.length ?? 0) + ' 首。回到 AI 對話可接著加入歌單。' :
+        'Imported ' + (proposal.receipt?.song_ids?.length ?? 0) + ' songs. Return to your AI to add them to a setlist.') :
+        isEdit ? (zh ? '原譜已更新。' : 'Library chart updated.') : isProject ? (zh ? '專案已儲存。' : 'Project saved.') : isScore ? (zh ? '已新增至曲庫。' : 'Added to the library.') : (zh ? '歌單已儲存。' : 'Setlist saved.'))
       : status === 'cancelled' ? (zh ? '這份提案已捨棄。' : 'This proposal was discarded.') : (zh ? '這份提案已到期。請回到 AI 對話重新產生。' : 'This proposal expired. Ask your AI for a new one.')}</p>}
     {saved && pending && <p role="status" className="ai-review-status">{zh ? '草稿已更新。請核對修訂後的譜面。' : 'Draft updated. Check the revised chart below.'}</p>}
-    {active && (active.kind === 'import_score' ? <AiScoreReview proposal={active} language={language} editable={pending} busy={busy}
+    {active && (active.kind === 'import_batch' ? <BatchCharts proposal={active} selected={selected} onSelect={setSelected} zh={zh} busy={busy} />
+      : active.kind === 'edit_score' ? <section><h2>{zh ? '曲庫原譜變更' : 'Library chart changes'}</h2>
+        <details><summary>{zh ? '查看原曲識別碼' : 'Show song ID'}</summary><code dir="ltr">{active.preview.song_id}</code></details>
+        <BarChanges zh={zh} details={active.preview.details} /></section>
+      : active.kind === 'import_score' ? <AiScoreReview proposal={active} language={language} editable={pending} busy={busy}
       editing={editing && pending} setEditing={value => { setEditing(value); setSaved(false); }} onSave={score => void act('revise', score)} />
       : active.kind === 'edit_setlist' || active.kind === 'create_setlist' ? <SetlistChanges proposal={active} zh={zh} /> : <ResourceChanges preview={active.preview} zh={zh} />)}
     {errorBlock}
@@ -183,7 +208,7 @@ function ProposalReview({ id, language }: { id: string; language: AppLanguage })
           });
           if (confirmed) void act('cancel');
         })()} disabled={busy}>{zh ? '捨棄提案' : 'Discard proposal'}</button>
-        <button type="button" className="ai-review-primary" onClick={() => void act('confirm')} disabled={busy}><Check size={17} aria-hidden />
+        <button type="button" className="ai-review-primary" onClick={() => void act('confirm')} disabled={busy || (isBatch && !selected.length)}><Check size={17} aria-hidden />
           <span>{actionLabel}{namedTeam && <> · {namedTeam}</>}</span></button>
       </div>
     </footer>}

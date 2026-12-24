@@ -24,6 +24,11 @@ OPTIONAL_SCOPES = {
 }
 SCOPES = [SCOPE, *OPTIONAL_SCOPES]
 
+# The client sees a revocable FastMCP reference. GoTrue's short-lived access
+# token stays on the server and is refreshed on demand, even after a long idle.
+MCP_ACCESS_SECONDS = 35 * 24 * 60 * 60
+MCP_REFRESH_SECONDS = 365 * 24 * 60 * 60
+
 
 def connection_mac(actor, session_id, client_id, name, scopes, issued_at, key):
     # The database verifies this same versioned, unambiguous UTF-8 message.
@@ -73,7 +78,15 @@ class SessionExchange:
             response.raise_for_status()
             data = response.json()
             # GoTrue also returns the user profile and may include Google tokens.
-            return {key: data[key] for key in ("access_token", "refresh_token", "expires_in", "token_type")}
+            pair = {key: data[key] for key in ("access_token", "refresh_token", "expires_in", "token_type")}
+            # Without a duration FastMCP retains the original refresh deadline
+            # across rotations. Renew the window on each successful exchange.
+            if pair["refresh_token"]:
+                lifetime = int(data.get("refresh_expires_in", MCP_REFRESH_SECONDS))
+                if lifetime <= 0:
+                    raise ValueError("Expired upstream refresh token")
+                pair["refresh_expires_in"] = min(lifetime, MCP_REFRESH_SECONDS)
+            return pair
         except (httpx.HTTPError, ValueError, KeyError, TypeError):
             raise ValueError("ChordMaster sign-in expired or was declined.") from None
 
@@ -102,6 +115,8 @@ class ChordMasterAuth(OAuthProxy):
             upstream_token_endpoint=f"{auth_backend}/token", upstream_client_id="chordmaster",
             token_verifier=SessionVerifier(auth_backend, public_key), jwt_signing_key=signing_key,
             valid_scopes=SCOPES, forward_pkce=True, forward_resource=False,
+            fastmcp_access_token_expiry_seconds=MCP_ACCESS_SECONDS,
+            token_expiry_threshold_seconds=60,
             require_authorization_consent=True, **options,
         )
 

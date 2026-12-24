@@ -146,3 +146,50 @@ describe('AI proposal review', () => {
     await screen.findByText('已新增至曲庫。');
   });
 });
+
+describe('MCP chart workflows', () => {
+  it('leaves duplicates unchecked and only confirms explicitly selected scores in scan order', async () => {
+    const items = ['同名', '新曲', '同名'].map((title, index) => ({
+      ...proposal.preview, title, score: { ...source, title }, batch_duplicate: index !== 1,
+      duplicates: index === 0 ? [{ id: 'old', title }] : [],
+    }));
+    const batch = { ...meta, title: '掃描結果', kind: 'import_batch', preview: {
+      library_id: 'personal', library_name: '我的曲庫', library_kind: 'personal', items,
+    } };
+    mocks.rpc.mockResolvedValueOnce({ data: batch }).mockResolvedValueOnce({
+      data: { ...batch, status: 'confirmed', preview: null, receipt: { resource_type: 'song', song_ids: ['a', 'b'] } },
+    });
+    view();
+    const [first, second, last] = await screen.findAllByRole('checkbox');
+    expect(first).not.toBeChecked();
+    expect(second).toBeChecked();
+    expect(last).not.toBeChecked();
+    fireEvent.click(second);
+    expect(screen.getByRole('button', { name: '新增選取的 0 首' })).toBeDisabled();
+    fireEvent.click(last);
+    fireEvent.click(first);
+    fireEvent.click(screen.getByRole('button', { name: '新增選取的 2 首' }));
+    await screen.findByText(/已新增 2 首/);
+    expect(mocks.rpc).toHaveBeenLastCalledWith('mcp_confirm', { p_id: id, p_score: [0, 2] });
+  });
+
+  it('distinguishes original chart edits from performance changes', async () => {
+    const details = [{ section: '副歌', section_index: 1, bar_index: 3, before: { tempo: 90 }, after: { tempo: 96 } }];
+    mocks.rpc.mockResolvedValueOnce({ data: { ...meta, title: '原譜', kind: 'edit_score',
+      preview: { library_id: 'team', library_name: '團隊', song_id: 'source', details } } });
+    const page = view();
+    await screen.findByRole('heading', { name: /第 2 段 · 第 4 小節/ });
+    expect(screen.getByText('90').tagName).toBe('S');
+    expect(screen.getByText('96').tagName).toBe('STRONG');
+    expect(screen.getByRole('button', { name: '套用原譜修訂' })).toBeEnabled();
+    page.unmount();
+    const performance = { details, before: { capo: null }, after: { capo: 3 } };
+    mocks.rpc.mockResolvedValueOnce({ data: { ...setlist, preview: {
+      ...setlist.preview, after: [{ ...setlist.preview.after[0], performance }],
+    } } });
+    view();
+    await screen.findByRole('heading', { name: /本次演出/ });
+    expect(screen.getByText('我的 Capo')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '套用原譜修訂' })).toBeNull();
+  });
+});

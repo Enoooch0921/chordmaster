@@ -43,7 +43,7 @@ def wait_ready(url,child):
     raise RuntimeError("Timed out waiting for "+url)
 
 
-def run():
+def run(check=None):
     # Prohibit accidentally mixing a previous process with a fresh seed or
     # accepting identities from any service outside these local demo ports.
     import socket
@@ -64,6 +64,8 @@ def run():
             wait_ready(BACKEND+"/demo/health",children[-1])
             children.append(subprocess.Popen([sys.executable,str(SERVICE/"server.py")],cwd=SERVICE,env=env))
             wait_ready(ORIGIN+"/.well-known/oauth-protected-resource/mcp",children[-1])
+            if check is not None:
+                return check()
             seed()
             print("MCP  "+ORIGIN+"/mcp",flush=True)
             while all(child.poll() is None for child in children):

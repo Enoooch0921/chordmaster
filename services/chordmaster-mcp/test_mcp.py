@@ -5,6 +5,7 @@ import hmac
 import json
 import re
 import secrets
+import time
 import unittest
 from functools import wraps
 from urllib.parse import parse_qs, urlsplit
@@ -15,8 +16,8 @@ import httpx
 from key_value.aio.stores.memory import MemoryStore
 
 from auth import ARRANGE, PROJECT, SCORE, SCOPES, SCOPE, ChordMasterAuth
-from drafts import Score, import_format
-from server import build_server
+from drafts import BarChange, Score, ScoreV2, import_format
+from server import build_server, chart_seconds
 
 
 def challenge(value):
@@ -68,6 +69,10 @@ class ConnectionTest(unittest.IsolatedAsyncioTestCase):
         self.connection_key = secrets.token_bytes(32)
         payload = base64.urlsafe_b64encode(json.dumps({"session_id": self.sid}).encode()).rstrip(b"=").decode()
         self.upstream_session = "private-header." + payload + ".signature"
+        self.upstream_refresh = "private-refresh-token"
+        self.upstream_expiry = 0
+        self.upstream_signed_out = False
+        self.refresh_count = 0
         self.revoked = False
         self.eligible = True
         self.google_login = None
@@ -93,11 +98,19 @@ class ConnectionTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(args["auth_code"], "upstream-code")
                 self.assertEqual(challenge(args["code_verifier"]), self.google_login["code_challenge"])
             else:
-                self.assertEqual(args, {"refresh_token": "private-refresh-token"})
-            return httpx.Response(200, json={"access_token":self.upstream_session,"refresh_token":"private-refresh-token",
+                self.assertEqual(args, {"refresh_token": self.upstream_refresh})
+                if self.upstream_signed_out:
+                    return httpx.Response(400, json={"error": "invalid_grant"})
+                self.refresh_count += 1
+                self.upstream_refresh = secrets.token_urlsafe()
+                self.upstream_session = self.upstream_session.rsplit(".", 1)[0] + "." + secrets.token_urlsafe()
+            self.upstream_expiry = time.time() + 3600
+            return httpx.Response(200, json={"access_token":self.upstream_session,"refresh_token":self.upstream_refresh,
                 "expires_in":3600,"token_type":"bearer","provider_token":"unused-google-token"})
         self.assertEqual(request.headers["Authorization"], "Bearer " + self.upstream_session)
         if path == "/auth/v1/user":
+            if time.time() >= self.upstream_expiry:
+                return httpx.Response(401)
             return httpx.Response(200,json={"id":self.actor,"role":"authenticated"})
         if path == "/rest/v1/rpc/mcp_check_connection":
             payload = json.loads(request.content)
@@ -246,6 +259,67 @@ class ConnectionTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.call("search_songs",{},refreshed.json()["access_token"])).status_code,401)
 
     @running_server
+    async def test_idle_month_renews_gotrue_but_keeps_client_grant_and_revocation(self):
+        tokens = await self.grant(SCOPES, [ARRANGE])
+        access = tokens["access_token"]
+        day = 86400
+        self.assertEqual(tokens["expires_in"], 35 * day)
+        now = time.time()
+        for elapsed in [3550, 32 * day]:
+            with patch("time.time", return_value=now + elapsed):
+                previous = self.upstream_session
+                tools = (await self.rpc("tools/list", {}, access)).json()["result"]["tools"]
+                self.assertNotEqual(previous, self.upstream_session)
+                self.assertIn("preview_setlist_changes", {t["name"] for t in tools})
+                self.assertNotIn("submit_score_draft", {t["name"] for t in tools})
+                self.assertEqual((await self.call("search_songs", {}, access)).status_code, 200)
+        self.assertEqual(self.refresh_count, 2)
+        with patch("time.time", return_value=now + 33 * day):
+            self.revoked = True
+            self.assertEqual((await self.rpc("tools/list", {}, access)).status_code, 401)
+
+    @running_server
+    async def test_existing_hourly_client_gets_long_lifetime_at_next_refresh(self):
+        with patch.object(self.auth, "_fastmcp_access_token_expiry_seconds", None):
+            tokens = await self.grant(SCOPES, [PROJECT])
+        self.assertEqual(tokens["expires_in"], 3600)
+        with patch("time.time", return_value=time.time() + 7200):
+            renewed = await self.client.post("/token", data={
+                "grant_type": "refresh_token", "client_id": self.cid,
+                "refresh_token": tokens["refresh_token"],
+            })
+            self.assertEqual(renewed.status_code, 200)
+            self.assertEqual(renewed.json()["expires_in"], 35 * 86400)
+            self.assertEqual(set(renewed.json()["scope"].split()), {SCOPE, PROJECT})
+            self.assertEqual((await self.rpc("tools/list", {}, renewed.json()["access_token"])).status_code, 200)
+
+    @running_server
+    async def test_long_lived_access_denied_when_upstream_session_is_gone(self):
+        tokens = await self.grant(SCOPES, [ARRANGE])
+        self.upstream_signed_out = True
+        with patch("time.time", return_value=time.time() + 7200):
+            self.assertEqual((await self.rpc("tools/list", {}, tokens["access_token"])).status_code, 401)
+
+    @running_server
+    async def test_client_can_rotate_past_original_year_without_interactive_login(self):
+        tokens = await self.grant(SCOPES, [SCORE])
+        start = time.time()
+        day = 86400
+        for elapsed in [36, 350, 400]:
+            with patch("time.time", return_value=start + elapsed * day):
+                self.assertEqual((await self.rpc("tools/list", {}, tokens["access_token"])).status_code, 401)
+                data = {"grant_type":"refresh_token", "client_id":self.cid, "refresh_token":tokens["refresh_token"]}
+                renewed = await self.client.post("/token", data=data)
+                self.assertEqual(renewed.status_code, 200)
+                tokens = renewed.json()
+                self.assertEqual(tokens["expires_in"], 35 * day)
+                self.assertEqual(set(tokens["scope"].split()), {SCOPE, SCORE})
+                self.assertNotEqual(tokens["refresh_token"], data["refresh_token"])
+                self.assertIn((await self.client.post("/token", data=data)).status_code, (400, 401))
+                self.assertEqual((await self.rpc("tools/list", {}, tokens["access_token"])).status_code, 200)
+        self.assertEqual(self.refresh_count, 3)
+
+    @running_server
     async def test_no_requested_scope_ignores_unrequested_checkbox(self):
         tokens = await self.grant([], [SCORE])
         self.assertEqual(tokens["scope"], SCOPE)
@@ -282,6 +356,9 @@ class ConnectionTest(unittest.IsolatedAsyncioTestCase):
         tools = (await self.rpc("tools/list",{},token)).json()["result"]["tools"]
         names = {t["name"] for t in tools}
         self.assertIn("submit_score_draft",names)
+        self.assertTrue({"get_score", "get_score_section", "compare_scores", "estimate_setlist_duration",
+                         "preview_score_changes", "submit_score_batch"} <= names)
+        self.assertFalse({"preview_add_imported_songs", "preview_copy_setlist"} & names)
         self.assertNotIn("preview_setlist_changes",names)
         schema = next(tool["inputSchema"] for tool in tools if tool["name"] == "submit_score_draft")
         self.assertTrue({"library_id", "library_name"}.issubset(schema["properties"]))
@@ -390,6 +467,8 @@ class ConnectionTest(unittest.IsolatedAsyncioTestCase):
         tools = (await self.rpc("tools/list",{},token)).json()["result"]["tools"]
         names = {t["name"] for t in tools}
         self.assertNotIn("submit_score_draft",names)
+        self.assertFalse({"preview_add_imported_songs", "preview_score_changes", "submit_score_batch"} & names)
+        self.assertIn("preview_copy_setlist", names)
         self.assertNotIn("preview_project_changes",names)
         self.assertNotIn("preview_new_project",names)
         self.assertFalse({"mcp_confirm","mcp_cancel","apply_changes"} & names)
@@ -660,6 +739,37 @@ class ConnectionTest(unittest.IsolatedAsyncioTestCase):
 
 
 class DraftTest(unittest.TestCase):
+    def test_v2_voices_and_localized_changes(self):
+        score = import_format(2)["example"]
+        bar = {"chords": [], "rhythmVoices": [{"id": "rest", "label": "Dr", "rhythm": "qr"}]}
+        score["sections"][0]["bars"] = [bar]
+        self.assertEqual(ScoreV2.model_validate(score).payload(), score)
+        with self.assertRaises(ValueError):
+            Score.model_validate(score)
+        for fields in ({"partialMeasure": True}, {"timeSignature": "3/0"}, {"riff": ""},
+                       {"tempo": 88, "resetTempo": True}, {"rhythmVoices": bar["rhythmVoices"] * 2}):
+            with self.assertRaises(ValueError):
+                ScoreV2.model_validate({**score, "sections": [{"title": "A", "bars": [{**bar, **fields}]}]})
+        for fields in ({"id": "external"}, {"chords": None}, {"tempo": 0}, {}):
+            with self.assertRaises(ValueError):
+                BarChange(section_index=0, bar_index=0, fields=fields)
+
+    def test_estimate_uses_performance_map_partial_bars_and_tempo(self):
+        score = {"tempo": 60, "timeSignature": "4/4", "pickup": {"timeSignature": "1/4"},
+                 "sections": [{"id": "v", "title": "V", "bars": [{"timeSignature": "1/4", "partialMeasure": True},
+                               {"tempo": 120}, {"resetTempo": True}]}]}
+        doc = {"score": score, "section_order": ["v", "v"]}
+        self.assertEqual(chart_seconds(doc), 15)
+        score["setlistSongMap"] = [{"label": "V", "repeats": 3}]
+        self.assertEqual(chart_seconds(doc), 22)
+        for field in ("repeatEnd", "chordTimingUnspecified", "rightMarker"):
+            with self.assertRaises(ValueError):
+                chart_seconds({"score": {**score, "sections": [{"title": "V", "bars": [{field: True}]}]}})
+        del score["tempo"]
+        with self.assertRaises(ValueError):
+            chart_seconds(doc)
+
+
     def test_cross_page_unknown_timing_and_missing_measure_boundaries(self):
         score = {"title":"合唱","originalKey":"C","currentKey":"C","originalKeyUnspecified":True,
                  "timeSignature":"4/4","timeSignatureUnspecified":True,"sections":[

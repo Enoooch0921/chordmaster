@@ -40,6 +40,12 @@ select pg_temp.expect((select project is null from public.mcp_setlists where id=
 select pg_temp.expect((select count(*)=2 from public.mcp_songs),'only shared entries visible');
 select pg_temp.expect((select title='tune' and performance_key='C' from public.mcp_songs where id='intro'),'legacy entry resolves under RLS');
 select pg_temp.expect((select title='Encore' and performance_key='D' and bpm='110' and sections='["C","V","C"]' from public.mcp_songs where id='repeat'),'shows setlist copy, overrides and repeated sections');
+select pg_temp.expect((select count(*)=2 and bool_and(library_id is null and kind='entry') from public.mcp_scores),
+ 'shared full scores hide the library and unrelated songs');
+select pg_temp.expect((select score->>'title'='Encore' and section_order='["c","section-0","c"]' and length(version)=64
+ from public.mcp_scores where id='repeat'),'arrangement and version');
+select pg_temp.expect(not has_table_privilege('anon','public.mcp_scores','select') and
+ not has_table_privilege('authenticated','public.mcp_scores','update'),'read-only authenticated scores');
 reset role;
 insert into public.user_project_memberships(user_id,project_id,role) values ('11000000-0000-4000-8000-000000000002','proj','viewer');
 delete from public.user_setlist_memberships where setlist_id='one';
@@ -50,7 +56,7 @@ select pg_temp.expect(not exists(select from public.mcp_songs where kind='librar
 reset role;
 delete from public.user_project_memberships where project_id='proj';
 set local role authenticated;
-select pg_temp.expect(not exists(select from public.mcp_songs) and not exists(select from public.mcp_setlists),'revoked access takes effect immediately');
+select pg_temp.expect(not exists(select from public.mcp_scores) and not exists(select from public.mcp_songs) and not exists(select from public.mcp_setlists),'revoked access takes effect immediately');
 
 select pg_temp.expect(not has_table_privilege('anon','public.mcp_workspace_overview','select'), 'workspace overview denies anonymous reads');
 select pg_temp.expect(not has_table_privilege('authenticated','public.mcp_workspace_overview','update'), 'workspace overview is read-only');

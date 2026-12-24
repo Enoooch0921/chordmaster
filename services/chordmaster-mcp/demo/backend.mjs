@@ -57,6 +57,7 @@ const functions = {
   import_personal_songs_to_team:['p_team_library_id','p_items'],
 };
 const fields = {
+  mcp_scores:'kind,id,library_id,setlist_id,score,version,section_order,performance_key,capo,order_index',
   mcp_songs:'kind,id,title,original_key,performance_key,key_mode,bpm,time_signature,setlist_id,setlist_name,order_index,archived,composer,lyricist,sections',
   mcp_setlists:'id,name,project,project_id,archived,updated_at,library_id,library_name,library_kind',
   mcp_projects:'id,name,library_id,archived,updated_at,library_name,library_kind',

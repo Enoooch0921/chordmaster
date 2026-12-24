@@ -181,8 +181,9 @@ function AccountActivity({ zh }: { zh: boolean }) {
         <h2 id="ai-requests">{zh ? '草稿與變更' : 'Drafts and changes'}</h2>
         {activity.proposals.length ? <ul>{activity.proposals.map(item => <li key={item.id}>
           <Link className="ai-hub-row" to={`/ai/review/${encodeURIComponent(item.id)}`}>
-            {item.kind === 'import_score' ? <Music2 aria-hidden /> : <ListMusic aria-hidden />}
-            <span><strong>{item.title}</strong><small>{item.kind === 'import_score' ? (zh ? '轉譜草稿' : 'Chart draft') :
+            {['import_score', 'edit_score', 'import_batch'].includes(item.kind) ? <Music2 aria-hidden /> : <ListMusic aria-hidden />}
+            <span><strong>{item.title}</strong><small>{item.kind === 'edit_score' ? (zh ? '原譜修訂' : 'Chart edits') :
+              item.kind === 'import_batch' ? (zh ? '批次匯入' : 'Batch import') : item.kind === 'import_score' ? (zh ? '轉譜草稿' : 'Chart draft') :
               item.kind === 'create_project' ? (zh ? '建立專案' : 'New project') : item.kind === 'edit_project' ? (zh ? '專案變更' : 'Project changes') :
               item.kind === 'create_setlist' ? (zh ? '建立歌單' : 'New setlist') : (zh ? '歌單變更' : 'Setlist changes')}</small></span>
             <span className="ai-hub-status">{statusNames[language][item.status]}</span><ArrowRight aria-hidden />
