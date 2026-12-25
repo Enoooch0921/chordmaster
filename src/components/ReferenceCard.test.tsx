@@ -2,7 +2,6 @@ import React from 'react';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import SongMetadataPanel from './SongMetadataPanel';
-import * as tempo from '../lib/referenceTempo';
 import type { Song } from '../types';
 
 const url = 'https://youtu.be/00000000001?si=example&t=75s';
@@ -27,163 +26,48 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-it('uses a paste immediately, reports both lookup states and retries without changing the saved link', async () => {
-  let release!: (response: Response) => void;
-  vi.mocked(fetch).mockReturnValueOnce(new Promise(resolve => { release = resolve; }))
-    .mockResolvedValueOnce(new Response(JSON.stringify({ title: 'Demo | 87 BPM' })));
-  mount({ ...original, references: undefined });
-  const input = band().getByPlaceholderText('貼上 YouTube 連結');
-  input.focus();
-  fireEvent.paste(input, { clipboardData: { getData: () => `分享文字\n${url}。` } });
-  expect(change.mock.lastCall?.[0].references.band).toEqual({ url });
-  expect(band().getByText('查詢 BPM…')).toBeInTheDocument();
-  expect(band().getByText('查詢調性…')).toBeInTheDocument();
-  expect(band().getByRole('button', { name: '試聽樂團版本' })).toBeVisible();
-  await act(async () => release(new Response(null, { status: 503 })));
-  expect(band().getByText('無法讀取影片標題')).toBeInTheDocument();
-  expect(band().getByText('BPM 無法查詢')).toBeInTheDocument();
-  expect(band().getByText('調性無法查詢')).toBeInTheDocument();
-  fireEvent.click(band().getByRole('button', { name: '重試' }));
-  expect(await band().findByText('87 BPM')).toBeInTheDocument();
-  expect(band().getByText('沒有標示調性')).toBeInTheDocument();
+it('uses the video title only for preview and leaves identical recordings independently editable', async () => {
+  const title = 'Demo | Key of G | 87 BPM';
+  vi.mocked(fetch).mockImplementation(async () => new Response(JSON.stringify({ title })));
+  const { container } = mount({ ...original, references: { band: original.references!.band } });
+  const vocal = within(screen.getByRole('group', { name: '歌手版本' }));
+  fireEvent.paste(vocal.getByPlaceholderText('貼上 YouTube 連結'), {
+    clipboardData: { getData: () => `分享文字\n${url}。` }
+  });
+  expect(await vocal.findByText(title)).toBeVisible();
+  expect(band().getByText(title)).toBeVisible();
   expect(change).toHaveBeenCalledOnce();
-  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(change.mock.lastCall?.[0].references).toEqual({ band: original.references!.band, vocal: { url } });
+  expect(vocal.getByLabelText('BPM')).toHaveValue('');
+  expect(vocal.getByRole('button', { name: '未設定' })).toBeVisible();
+  expect(vocal.getByLabelText('起播')).toHaveValue('1:15');
+  expect(band().getByLabelText('BPM')).toHaveValue('88');
+  expect(band().getByRole('button', { name: 'D' })).toBeVisible();
+  expect(container.querySelector('input[type="file"], iframe')).toBeNull();
+  expect(screen.queryByText(/標題|查詢|音檔|建議|套用|確認調性|確認 BPM/)).toBeNull();
+  expect(screen.queryByText(/^(87 BPM|G 大調|88 BPM|D 大調)$/)).toBeNull();
+  const input = vocal.getByLabelText('BPM');
+  fireEvent.change(input, { target: { value: '92' } });
+  fireEvent.blur(input);
+  expect(change.mock.lastCall?.[0]).toEqual({ ...original, references: { band: original.references!.band, vocal: { url, bpm: 92 } } });
 });
 
-it('shows the missing tempo beside a key suggestion and protects a pasted replacement until confirmed', async () => {
-  vi.mocked(fetch).mockImplementation(async () => new Response(JSON.stringify({ title: 'Demo | 降B調' })));
-  mount({ ...original, references: { band: { url } } });
-  expect(await band().findByText('Bb 大調')).toBeInTheDocument();
-  expect(band().getByText('未標示 BPM')).toBeInTheDocument();
-  fireEvent.click(band().getByRole('button', { name: '更換連結' }));
-  const input = band().getByPlaceholderText('貼上 YouTube 連結');
-  fireEvent.paste(input, { clipboardData: { getData: () => 'Demo https://youtu.be/00000000002' } });
-  expect(band().getByText(/已辨識新連結/)).toBeVisible();
+it('keeps manual values when a pasted link is cancelled or replaced and the title cannot load', () => {
+  mount();
+  const replacement = 'https://youtu.be/00000000003';
+  const paste = () => {
+    fireEvent.click(band().getByRole('button', { name: '更換連結' }));
+    fireEvent.paste(band().getByPlaceholderText('貼上 YouTube 連結'), { clipboardData: { getData: () => `Demo ${replacement}` } });
+  };
+  paste();
   expect(change).not.toHaveBeenCalled();
   fireEvent.click(band().getByRole('button', { name: '取消' }));
   expect(band().getByRole('link')).toHaveAttribute('href', 'https://www.youtube.com/watch?v=00000000001&t=75s');
-});
-
-function pasteVocal(value: string) {
-  const vocal = within(screen.getByRole('group', { name: '歌手版本' }));
-  fireEvent.click(vocal.getByRole('button', { name: '清除歌手版本連結' }));
-  fireEvent.change(vocal.getByPlaceholderText('貼上 YouTube 連結'), { target: { value } });
-  return vocal;
-}
-
-it('offers a confirmed segment key without touching BPM, the other recording or song keys', async () => {
-  mount();
-  const vocal = pasteVocal(url);
-  const input = vocal.getByLabelText('BPM');
-  fireEvent.change(input, { target: { value: '98' } });
-  fireEvent.blur(input);
-  expect((await vocal.findByText('D 大調')).parentElement).toHaveTextContent('樂團版本');
-  fireEvent.click(vocal.getByRole('button', { name: '套用調性' }));
-  expect(change.mock.lastCall?.[0]).toEqual({ ...original, references: { ...original.references, vocal: { url, bpm: 98, key: 'D' } } });
-  expect(vocal.queryByRole('button', { name: '套用調性' })).toBeNull();
-});
-
-it.each(['major', 'minor'] as const)('only applies a title key that matches the current %s mode', async currentKeyMode => {
-  vi.mocked(fetch).mockImplementation(async () => new Response(JSON.stringify({ title: 'Demo F# minor 104 BPM' })));
-  mount({ ...original, currentKeyMode });
-  const vocal = within(screen.getByRole('group', { name: '歌手版本' }));
-  expect(await vocal.findByText('F# 小調')).toBeInTheDocument();
-  expect(band().queryByText('F# 小調')).toBeNull();
-  expect(change).not.toHaveBeenCalled();
-  if (currentKeyMode === 'major') {
-    expect(vocal.getByText(/無法套用/)).toBeInTheDocument();
-    expect(vocal.queryByRole('button', { name: '套用調性' })).toBeNull();
-  } else {
-    fireEvent.click(vocal.getByRole('button', { name: '套用調性' }));
-    expect(change.mock.lastCall?.[0].references.vocal).toEqual({ url: '00000000002', key: 'F#' });
-    expect(vocal.getByRole('button', { name: 'F#m' })).toBeInTheDocument();
-  }
-});
-
-it('accepts key-only audio with no link and preserves the manually set tempo', async () => {
-  vi.spyOn(tempo, 'analyzeRecording').mockResolvedValueOnce({ bpm: null, key: { key: 'G', mode: 'major' } });
-  mount({ ...original, references: { band: { bpm: 112 } } });
-  const picker = band().getByLabelText('樂團版本 音檔測速與調性');
-  fireEvent.change(picker, { target: { files: [new File(['test'], 'sample.wav')] } });
-  fireEvent.click(await band().findByRole('button', { name: '套用調性' }));
-  expect(change.mock.lastCall?.[0].references).toEqual({ band: { bpm: 112, key: 'G' } });
-});
-
-it('looks up another version by ID and start, labels the source, and only saves after applying', async () => {
-  mount();
-  const vocal = pasteVocal('https://www.youtube.com/watch?v=00000000001&start=75');
-  const suggestion = await vocal.findByText('88 BPM');
-  expect(suggestion.parentElement).toHaveTextContent('樂團版本');
-  expect(vocal.getByLabelText('BPM')).toHaveValue('');
-  expect(change.mock.lastCall?.[0].references.vocal.bpm).toBeUndefined();
-  fireEvent.click(vocal.getByRole('button', { name: '套用' }));
-  expect(change.mock.lastCall?.[0].references.vocal.bpm).toBe(88);
-  expect(change.mock.lastCall?.[0].tempo).toBe(120);
-  expect(change.mock.lastCall?.[0].references.band).toEqual(original.references!.band);
-});
-
-it('withholds a suggestion when a title and a matching version disagree', async () => {
-  vi.mocked(fetch).mockImplementation(async () => new Response(JSON.stringify({ title: 'Demo 83 BPM' })));
-  mount();
-  const vocal = pasteVocal(url);
-  expect(await vocal.findByText(/速度資料不一致/)).toBeInTheDocument();
-  expect(vocal.queryByRole('button', { name: '套用' })).toBeNull();
-  expect(vocal.getByLabelText('BPM')).toHaveValue('');
-});
-
-it('does not reuse a preserved number for a new start or replacement until confirmed', async () => {
-  vi.mocked(fetch).mockImplementation(async () => new Response(JSON.stringify({ title: 'Demo' })));
-  mount();
-  const vocal = pasteVocal('00000000001');
-  expect(await vocal.findByText(/10–15 秒音檔/)).toBeInTheDocument();
-  expect(vocal.queryByText('120 BPM')).toBeNull();
-  fireEvent.click(band().getByRole('button', { name: '起播歸零' }));
-  expect(change.mock.lastCall?.[0].references.band.bpmUnconfirmed).toBe(true);
-  expect(vocal.queryByText('88 BPM')).toBeNull();
-  fireEvent.click(band().getByRole('button', { name: '確認 BPM' }));
-  expect(await vocal.findByText('88 BPM')).toBeInTheDocument();
-  fireEvent.click(band().getByRole('button', { name: '清除樂團版本連結' }));
-  fireEvent.change(band().getByPlaceholderText('貼上 YouTube 連結'), { target: { value: '00000000002' } });
-  pasteVocal('00000000002');
-  expect(await vocal.findByText(/未標示 BPM/)).toBeInTheDocument();
-  expect(band().getByLabelText('BPM')).toHaveValue('88');
-  fireEvent.change(band().getByLabelText('BPM'), { target: { value: '94' } });
-  fireEvent.blur(band().getByLabelText('BPM'));
-  expect(await vocal.findByText('94 BPM')).toBeInTheDocument();
-});
-
-it('offers a unique title BPM without making additional requests or overwriting manual values', async () => {
-  vi.mocked(fetch).mockImplementation(async () => new Response(JSON.stringify({ title: 'Demo 4K (83 BPM)' })));
-  mount();
-  expect(await band().findByText('83 BPM')).toBeInTheDocument();
-  expect(fetch).toHaveBeenCalledTimes(2);
-  expect(change).not.toHaveBeenCalled();
-  expect(band().getByLabelText('BPM')).toHaveValue('88');
-  fireEvent.click(band().getByRole('button', { name: '取代 BPM' }));
-  expect(change.mock.lastCall?.[0].references.band).toEqual({ url, key: 'D', bpm: 83 });
-  expect(change.mock.lastCall?.[0].references.vocal).toEqual(original.references!.vocal);
-});
-
-it('ignores obsolete estimates, applies only the selected speed and keeps BPM on later link entry', async () => {
-  let finish!: (value: tempo.RecordingAnalysis) => void;
-  vi.spyOn(tempo, 'analyzeRecording').mockReturnValueOnce(new Promise(resolve => { finish = resolve; })).mockResolvedValueOnce({ bpm: 160, key: null });
-  mount();
-  const vocal = within(screen.getByRole('group', { name: '歌手版本' }));
-  fireEvent.click(vocal.getByRole('button', {name: '清除歌手版本連結'}));
-  const input = vocal.getByLabelText('歌手版本 音檔測速與調性');
-  const file = new File(['test'], 'sample.wav', { type: 'audio/wav' });
-  fireEvent.change(input, { target: { files: [file] } });
-  fireEvent.drop(input.parentElement!, { dataTransfer: { files: [file] } });
-  expect(await vocal.findByText('160 BPM')).toBeInTheDocument();
-  await act(async () => finish({ bpm: 110, key: { key: 'G', mode: 'major' } }));
-  expect(vocal.queryByText('G 大調')).toBeNull();
-  expect(vocal.queryByText('110 BPM')).toBeNull();
-  expect(vocal.getByLabelText('BPM')).toHaveValue('');
-  fireEvent.click(vocal.getByRole('button', { name: '½×' }));
-  fireEvent.click(vocal.getByRole('button', { name: '套用' }));
-  fireEvent.change(vocal.getByPlaceholderText('貼上 YouTube 連結'), { target: { value: url } });
-  expect(change.mock.lastCall?.[0].references.vocal).toEqual({ url, bpm: 80 });
-  expect(change.mock.lastCall?.[0].references.band).toEqual(original.references!.band);
+  paste();
+  fireEvent.click(band().getByRole('button', { name: '套用連結' }));
+  expect(change.mock.lastCall?.[0].references.band).toEqual({ url: replacement, key: 'D', bpm: 88 });
+  expect(band().getByText('YouTube · 00000000003')).toBeVisible();
+  expect(band().queryByText(/查詢|重試|未標示|確認 BPM|確認調性/)).toBeNull();
 });
 
 it('does not overwrite a valid link with a malformed replacement or invalid start', () => {
@@ -209,7 +93,7 @@ it('does not overwrite a valid link with a malformed replacement or invalid star
   fireEvent.click(band().getByRole('button', { name: '套用連結' }));
   expect(band().getByLabelText('起播')).toHaveValue('0:50');
   fireEvent.click(band().getByRole('button', { name: '清除樂團版本連結' }));
-  expect(change.mock.lastCall?.[0].references).toEqual({ band: { key: 'D', keyUnconfirmed: true, bpm: 88, bpmUnconfirmed: true }, vocal: original.references!.vocal });
+  expect(change.mock.lastCall?.[0].references).toEqual({ band: { key: 'D', bpm: 88 }, vocal: original.references!.vocal });
 });
 
 it('loads one official embed only by request, handles WebView errors and stops on switching or closing', () => {

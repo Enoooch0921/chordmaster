@@ -466,7 +466,6 @@ const SongMetadataPanel: React.FC<SongMetadataPanelProps> = ({
     const currentReference = currentReferences[kind] ?? {};
     const nextReference = { ...currentReference, ...updates };
     const cleanReference: SongReference = {};
-    const changedSegment = 'url' in updates && currentReference.url && !sameVideoSegment(currentReference.url, updates.url);
 
     if (nextReference.url?.trim()) {
       cleanReference.url = nextReference.url;
@@ -474,16 +473,10 @@ const SongMetadataPanel: React.FC<SongMetadataPanelProps> = ({
 
     if (nextReference.key) {
       cleanReference.key = nextReference.key;
-      if (!('key' in updates) && (currentReference.keyUnconfirmed || changedSegment)) cleanReference.keyUnconfirmed = true;
     }
 
     if (typeof nextReference.bpm === 'number') {
       cleanReference.bpm = nextReference.bpm;
-      // Keep the user's number, but never attribute it to a different segment.
-      // Clearing and then pasting another link must preserve this guard too.
-      if (!('bpm' in updates) && (currentReference.bpmUnconfirmed || changedSegment)) {
-        cleanReference.bpmUnconfirmed = true;
-      }
     }
 
     const nextReferences = { ...currentReferences };
@@ -500,7 +493,7 @@ const SongMetadataPanel: React.FC<SongMetadataPanelProps> = ({
   };
 
   // A delayed tap must use the latest song, including edits made on another tab.
-  const commitReferenceBpmDraft = useStableEvent((kind: SongReferenceKind, draft: string, confirm = false) => {
+  const commitReferenceBpmDraft = useStableEvent((kind: SongReferenceKind, draft: string) => {
     const currentTimeout = referenceBpmCommitTimeoutsRef.current[kind];
     if (currentTimeout !== null) {
       window.clearTimeout(currentTimeout);
@@ -513,8 +506,7 @@ const SongMetadataPanel: React.FC<SongMetadataPanelProps> = ({
     setReferenceBpmDrafts((current) => (
       current[kind] === nextDraft ? current : { ...current, [kind]: nextDraft }
     ));
-    const reference = song.references?.[kind];
-    if (reference?.bpm !== nextBpm || (confirm && reference?.bpmUnconfirmed)) updateReference(kind, { bpm: nextBpm });
+    if (song.references?.[kind]?.bpm !== nextBpm) updateReference(kind, { bpm: nextBpm });
   });
 
   const scheduleReferenceBpmCommit = (kind: SongReferenceKind, draft: string, delay: number) => {
@@ -524,7 +516,7 @@ const SongMetadataPanel: React.FC<SongMetadataPanelProps> = ({
     }
 
     referenceBpmCommitTimeoutsRef.current[kind] = window.setTimeout(() => {
-      commitReferenceBpmDraft(kind, draft, true);
+      commitReferenceBpmDraft(kind, draft);
       referenceBpmCommitTimeoutsRef.current[kind] = null;
     }, delay);
   };
@@ -539,18 +531,11 @@ const SongMetadataPanel: React.FC<SongMetadataPanelProps> = ({
 
   const renderReferenceEditor = (kind: SongReferenceKind) => {
     const reference = song.references?.[kind] ?? {};
-    const otherKind = kind === 'band' ? 'vocal' : 'band';
-    const other = song.references?.[otherKind];
     const bpmDraft = referenceBpmDrafts[kind] ?? '';
     const url = reference.url ?? '';
     const zh = language === 'zh';
     return (
-      <ReferenceCard key={`${song.id}:${kind}`} kind={kind} reference={reference} language={language}
-        other={referenceBpmDrafts[otherKind] === formatTempoBpm(other?.bpm) ? other : { ...other, bpm: undefined }}
-        mode={currentKeyMode(song)} onApplyKey={key => {
-          if (!reference.key || (reference.keyUnconfirmed && reference.key === key)) updateReference(kind, { key });
-        }}
-        bpmDraft={bpmDraft} onApplyTempo={bpm => commitReferenceBpmDraft(kind, String(bpm), true)}
+      <ReferenceCard key={`${song.id}:${kind}`} kind={kind} url={url} language={language}
         onUrl={value => {
           const timer = referenceBpmCommitTimeoutsRef.current[kind];
           if (timer !== null && url && !sameVideoSegment(url, value)) {

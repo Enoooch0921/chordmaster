@@ -63,9 +63,6 @@ export interface SongReference {
   url?: string;
   key?: Key;
   bpm?: number;
-  /** Preserved after changing the video or start time, pending user confirmation. */
-  bpmUnconfirmed?: true;
-  keyUnconfirmed?: true;
 }
 
 export interface SongReferences {
