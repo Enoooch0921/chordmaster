@@ -2,7 +2,8 @@ import React from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, ChevronRight, SlidersHorizontal, Undo2 } from 'lucide-react';
 import type { ChartLyrics, ChartLyricSection, ChartLyricCuts, Song } from '../types';
-import { chartLyricBlocks, chartLyricLabel, chartPairing, copyLyricCuts, lyricPlan, moveLyricStart, skipLyricBar } from '../utils/chartLyrics';
+import { chartLyricBlocks, chartLyricLabel, chartPairing, copyLyricCuts, lyricDelay, lyricPlan, moveLyricStart, setLyricDelay, skipLyricBar } from '../utils/chartLyrics';
+import { getSongTimeSignatureStates } from '../lib/songEditing';
 import { CompactToggleSwitch } from './SetlistCompactControls';
 import './ChartLyricsSettings.css';
 
@@ -29,6 +30,7 @@ export default function ChartLyricsSettings(props: Props) {
 
 function PairEditor({ song, zh, onChange, undoSlot }: Props) {
   const blocks = React.useMemo(() => chartLyricBlocks(song), [song.lyricsDoc]);
+  const meters = React.useMemo(() => getSongTimeSignatureStates(song).barActiveTimeSignatures, [song.sections, song.timeSignature]);
   const sections = React.useMemo(() => song.sections.map((_, index) => chartPairing(song, index, blocks)), [song, blocks]);
   const [sectionIndex, selectSection] = React.useState(() => Math.max(0, sections.findIndex(pair => pair.matches.length && pair.measures.length)));
   const [blockId, selectBlock] = React.useState('');
@@ -45,12 +47,18 @@ function PairEditor({ song, zh, onChange, undoSlot }: Props) {
   const plan = block && measures.length ? lyricPlan(pair, block) : null;
   const active = Math.min(measure, measures.length - 1);
   const current = measures[active];
+  const beatsAt = (index: number) => parseInt(meters[sectionIndex]?.[index], 10) || 4;
+  const beats = current ? beatsAt(current.index) : 4;
+  const singing = !!plan?.cells[active]?.text;
+  const delay = singing ? lyricDelay(plan.cells[active].delay, beats) : 0;
+  const beatName = (value: number) => t(`第 ${Math.floor(value)+1} 拍${value % 1 ? '後半' : ''}`, `Beat ${Math.floor(value)+1}${value % 1 ? ' &' : ''}`);
   const lastSingingBar = plan && plan.cells.filter(cell => cell.text).length <= 1;
   const wide = (text: string) => Array.from(text).reduce((n, c) => n + (c.charCodeAt(0) < 128 ? 0.65 : 1), 0);
-  const crowded = plan?.cells.flatMap(({ index, text, pickup }, i) => {
+  const crowded = plan?.cells.flatMap(({ index, text, pickup, delay }, i) => {
     const bar = pair.section.bars[index];
     const narrow = bar.sharePreviousBarWidth || pair.section.bars[index + 1]?.sharePreviousBarWidth;
-    return wide(pickup) > 2.8 || wide(text) > (narrow ? 3 : bar.repeatStart || bar.repeatEnd ? 6 : 7) ? [i + 1] : [];
+    const capacity = (narrow ? 3 : bar.repeatStart || bar.repeatEnd ? 6 : 7) - (narrow ? 4 : 8.6) * lyricDelay(delay, beatsAt(index)) / beatsAt(index);
+    return wide(pickup) > 2.8 || (text && wide(text) > capacity) ? [i + 1] : [];
   });
   const config = song.chartLyrics ?? { enabled: false };
   const change = (patch: Partial<ChartLyricSection>) => {
@@ -120,7 +128,7 @@ function PairEditor({ song, zh, onChange, undoSlot }: Props) {
         <div className="chart-pair-measures">{plan.cells.map((cell, i) => <button type="button" key={cell.index}
           aria-pressed={active === i} aria-label={t(`第 ${i+1} 小節`, `Bar ${i+1}`)}
           onClick={() => { selectMeasure(i); setMoveRow(false); }}>
-          <small>{i+1}</small><span>{pair.section.bars[cell.index].chords.filter(Boolean).join(' ') || '—'}</span>
+          <small>{i+1}{!!cell.text && cell.delay > 0 && <b>{Math.floor(lyricDelay(cell.delay, beatsAt(cell.index))) + 1}{cell.delay % 1 ? ' &' : ''}</b>}</small><span>{pair.section.bars[cell.index].chords.filter(Boolean).join(' ') || '—'}</span>
           <span>{cell.pickup && <>{cell.pickup}<i aria-hidden="true" /></>}{cell.text || '·'}</span>
         </button>)}</div>
         <div className="chart-pair-prompt">
@@ -138,6 +146,18 @@ function PairEditor({ song, zh, onChange, undoSlot }: Props) {
             return <button key={i} type="button" aria-pressed={i === (moveRow ? plan.cuts.rowStarts[current.row] : plan.cuts.starts[active])}
               disabled={i < min || i > max} onClick={() => saveCut(moveLyricStart(plan, measures, active, i, moveRow))}>{c}</button>;
           })}
+        </div>
+        <div className="chart-pair-delay" role="group" aria-label={t('起唱位置', 'Vocal entry')}>
+          <div>{t('起唱位置', 'Vocal entry')}<output aria-live="polite">{singing ? beatName(delay) : '—'}</output></div>
+          <div className="chart-entry-beats">
+            <div>{Array.from({ length: beats }, (_, beat) => <button key={beat} type="button" disabled={!singing}
+              aria-pressed={singing && Math.floor(delay) === beat} aria-label={beatName(beat)}
+              onClick={() => { if (delay !== beat) saveCut(setLyricDelay(plan, active, beats, beat)); }}>{beat+1}</button>)}</div>
+            <button type="button" disabled={!singing} aria-pressed={!!(delay % 1)}
+              onClick={() => saveCut(setLyricDelay(plan, active, beats, Math.floor(delay) + (delay % 1 ? 0 : 0.5)))}>
+              {t('後半拍', 'Offbeat')}
+            </button>
+          </div>
         </div>
         {current.first && <div className="chart-pair-hint"><p>{t('首字前的歌詞會放在小節線左側。', 'Earlier words appear left of the barline.')}</p>
           {current.row > 0 && <button type="button" aria-pressed={moveRow} onClick={() => setMoveRow(!moveRow)}>

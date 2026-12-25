@@ -3371,6 +3371,7 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                         onContextMenu={(event) => emitPreviewBarContextMenu(event, previewBarSectionId, previewBarId)}
                       >
                         {lyricMeasures && <ChartLyricLine lines={lyricMeasures.get(globalBarIndex)?.text} below={lyricBelow}
+                          delays={lyricMeasures.get(globalBarIndex)?.delays} beats={beatsPerBar}
                           inset={bar?.repeatStart || previousBar?.repeatEnd} endInset={bar?.repeatEnd} />}
                         {(isActiveBar || isPreviewSelectedBar) && <span data-preview-edit-ui data-preview-bar-selection aria-hidden="true"
                           className="pointer-events-none absolute inset-y-[2px] z-[1] rounded-[4px] border border-dashed opacity-70"

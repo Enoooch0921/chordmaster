@@ -220,6 +220,8 @@ export interface ChartLyricCuts {
   /** Grapheme offsets ordered by open measure, and by printed row. */
   starts: number[];
   rowStarts: number[];
+  /** Optional beat delays, in half-beat increments, ordered like starts. */
+  delays?: number[];
 }
 
 // Bilingual sections are the editable source; legacy text bodies remain populated

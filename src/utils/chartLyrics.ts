@@ -146,12 +146,22 @@ export function lyricPlan(pair: ChartPairing, block: ChartBlock) {
   }
   const portion = (start: number, end: number) => chars.slice(start, end).join('').replace(/\s+/g, ' ').trim();
   const cells = measures.map(({ row, first, index }, i) => ({ index,
+    delay: Array.isArray(cuts.delays) && Number.isFinite(cuts.delays[i]) ? cuts.delays[i] : 0,
     pickup: first ? portion(cuts.rowStarts[row], cuts.starts[i]) : '',
     text: portion(cuts.starts[i], measures[i+1]?.first ? cuts.rowStarts[row+1] : cuts.starts[i+1] ?? chars.length)
   }));
   return { chars, cuts, cells, manual, outdated: !!stored && !manual };
 }
 export type LyricPlan = ReturnType<typeof lyricPlan>;
+
+export function lyricDelay(value: number | undefined, beats: number) {
+  return Number.isFinite(value) && value > 0 ? Math.min(Math.round(value * 2) / 2, beats - 0.5) : 0;
+}
+
+export function setLyricDelay(plan: LyricPlan, index: number, beats: number, value: number): ChartLyricCuts {
+  const delays = plan.cells.map((cell, i) => cell.text ? (i === index ? lyricDelay(value, beats) : cell.delay) : 0);
+  return { ...plan.cuts, delays: delays.some(Boolean) ? delays : undefined };
+}
 
 export function moveLyricStart(plan: LyricPlan, measures: Measure[], index: number, position: number, moveRow = false): ChartLyricCuts {
   const starts = [...plan.cuts.starts], rowStarts = [...plan.cuts.rowStarts];
@@ -194,7 +204,7 @@ export function skipLyricBar(plan: LyricPlan, measures: Measure[], index: number
       if (measures[i].first) rowStarts[measures[i].row] = to;
     }
   }
-  return { ...plan.cuts, starts, rowStarts };
+  return { ...setLyricDelay(plan, index, 1, 0), starts, rowStarts };
 }
 
 export function chartLyricsForSong(song: Song) {
@@ -210,14 +220,15 @@ export function chartLyricsForSong(song: Song) {
     const selected = pair.matches.find(b => b.id === pair.settings?.selectedId);
     const visible = selected ? [selected] : repeated ? [pair.matches[visit % pair.matches.length]] : pair.matches.slice(0, 2);
     const plans = visible.map(block => lyricPlan(pair, block));
-    const cells = new Map<number, { text: string[]; pickup: string[] }>();
+    const cells = new Map<number, { text: string[]; pickup: string[]; delays: number[] }>();
     // Keep the same lyric lanes across an entire printed row, including silent
     // bars. A verse with no words anywhere on this row uses no vertical space.
     const activeRows = plans.map(plan => new Set(plan.cells.flatMap((cell, i) =>
       cell.text || cell.pickup ? [pair.measures[i].row] : [])));
     pair.measures.forEach(({ index, row }, i) => {
       const active = plans.filter((_, j) => activeRows[j].has(row));
-      if (active.length) cells.set(index, { text: active.map(p => p.cells[i].text), pickup: active.map(p => p.cells[i].pickup) });
+      if (active.length) cells.set(index, { text: active.map(p => p.cells[i].text), pickup: active.map(p => p.cells[i].pickup),
+        delays: active.map(p => p.cells[i].delay) });
     });
     return cells;
   });

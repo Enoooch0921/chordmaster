@@ -57,6 +57,18 @@
 .chart-pair-prompt button, .chart-pair-hint button { min-height: 40px; }
 .chart-pair-hint button { flex-shrink: 0; }
 .chart-pair-hint button[aria-pressed=true] { text-decoration: underline; }
+.chart-pair-measures small b { float: right; font-weight: 600; color: var(--pair-accent); }
+.chart-pair-delay { margin-top: 14px; font-weight: 600; }
+.chart-pair-delay > div { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.chart-pair-delay output { color: var(--pair-accent); font-variant-numeric: tabular-nums; }
+.chart-entry-beats { margin-top: 8px; }
+.chart-entry-beats > div { display: flex; flex: 1; min-width: 0; overflow-x: auto; }
+.chart-entry-beats > div, .chart-entry-beats > button { background: var(--color-surface-sunken); border-radius: 10px; }
+.chart-entry-beats button { flex: 1 0 44px; height: 44px; min-width: 44px; border-radius: 10px; }
+.chart-entry-beats > button { flex: 0 0 auto; padding-inline: 14px; }
+.chart-entry-beats button[aria-pressed=true] { color: white; background: #206d4c; }
+.chart-entry-beats button:disabled { opacity: .45; }
+.chart-lyric-settings .chart-entry-beats button:focus-visible { outline-offset: -3px; outline-color: var(--pair-rule); }
 .chart-pair-chars { margin-top: 6px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 18px; line-height: 44px; }
 .chart-pair-chars button { min-width: 24px; height: 40px; line-height: 40px; border-radius: 6px; font-weight: 500; }
 .chart-pair-chars button:disabled { color: var(--color-text-muted); opacity: .75; }

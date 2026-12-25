@@ -90,3 +90,49 @@ it('offers pairing when hidden, including an empty-lyrics hint, without writing 
   fireEvent.click(button);
   expect(update).not.toHaveBeenCalled();
 });
+
+it('delays a single verse in half beats and supports undo, reset and silence', () => {
+  const { container } = render(<Editor />);
+  const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+  press('歌詞配對');
+  press('顯示歌詞');
+  fireEvent.click(within(screen.getByRole('group', { name: '點選小節首字' })).getByRole('button', { name: '停' }));
+  press('第 2 拍');
+  const offset = () => Array.from(container.querySelectorAll<HTMLElement>('[data-chart-lyrics=measure] span')).map(span => span.style.getPropertyValue('--vocal-entry'));
+  expect(screen.getByText('第 2 拍')).toBeVisible();
+  expect(offset()[0]).toContain('25%');
+  expect(offset().slice(1).every(value => !value)).toBe(true);
+  expect(container.querySelector('[data-chart-lyrics=pickup]')).toHaveTextContent('雨');
+  expect(container.querySelector('[data-chart-lyrics=pickup] span')).not.toHaveAttribute('style', expect.stringContaining('margin-left'));
+  press('Verse 2');
+  expect(screen.getByText('第 1 拍')).toBeVisible();
+  press('Verse 1');
+  press('第 1 拍');
+  expect(offset()[0]).toBe('');
+  press('復原');
+  expect(offset()[0]).toContain('25%');
+  press('後半拍');
+  expect(screen.getByText('第 2 拍後半')).toBeVisible();
+  press('此小節不唱');
+  expect(screen.getByRole('button', { name: '後半拍' })).toBeDisabled();
+  press('復原');
+  press('配對設定');
+  press('重設此段切分');
+  expect(screen.getByText('第 1 拍')).toBeVisible();
+});
+
+it('follows a meter change in the preceding bar and bounds the last entry to half a beat before the end', () => {
+  const updated = structuredClone(sample);
+  updated.sections[0].bars[1].timeSignature = '3/4';
+  function Form() {
+    const [song, setSong] = React.useState(updated);
+    return <ChartLyricsSettings direct song={song} zh onChange={chartLyrics => setSong({ ...song, chartLyrics })} />;
+  }
+  render(<Form />);
+  fireEvent.click(screen.getByRole('button', { name: '第 3 小節' }));
+  expect(screen.queryByRole('button', { name: '第 4 拍' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '第 3 拍' }));
+  fireEvent.click(screen.getByRole('button', { name: '後半拍' }));
+  expect(screen.getByText('第 3 拍後半')).toBeVisible();
+  expect(screen.getByText(/超出欄寬/)).toBeVisible();
+});
