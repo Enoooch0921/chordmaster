@@ -14,9 +14,39 @@
 .chart-lyric-box em { float: right; font-style: normal; padding-left: .25em; }
 .chart-lyric-box span[data-advance-beat] { display: flex; column-gap: .1em; }
 .chart-lyric-box [data-advance-beat] em { min-width: max-content; margin-left: auto; padding: 0; }
-/* Preserve chord fitting and bar geometry, including fonts with only one bold face. */
-[data-chart-lyric-row] .sheet-bar :is([data-chord-root], [data-chord-degree]) { -webkit-text-stroke: .45px currentColor; }
-[data-chart-lyric-row] .sheet-bar :is([data-chord-quality], [data-chord-bass]) { -webkit-text-stroke: .22px currentColor; }
+/* Scope the ink to rendered music, including repeated sections and empty rows.
+   The app's dark UI still uses white paper unless the page itself is dark. */
+[data-chart-lyric-row]:where(:has([data-chart-lyrics]):has(.sheet-bar :is([data-chord-root], [data-chord-degree]))) {
+  --chart-chord-ink: #10151d;
+  --chart-first-ink: #454b53;
+  --chart-second-ink: #60646b;
+  --chart-inner-rule: #b6bdc4;
+  --chart-edge-rule: #434a54;
+  & [data-preview-section-title] {
+    color: var(--chart-chord-ink) !important;
+    background-color: transparent !important;
+    border-color: transparent !important;
+  }
+  & .chart-lyric-box { color: var(--chart-first-ink); }
+  & .chart-lyric-box > div > :nth-child(2) { color: var(--chart-second-ink); }
+  & .sheet-bar { border-color: var(--chart-inner-rule); }
+  & .sheet-bar-left-edge { border-left-color: var(--chart-edge-rule); }
+  & :is(.sheet-bar-right-edge, .sheet-has-terminal-right) { border-right-color: var(--chart-edge-rule); }
+  & .sheet-repeat-preview span { border-color: var(--chart-edge-rule); color: var(--chart-edge-rule); }
+  & .sheet-repeat-print-fallback { color: var(--chart-edge-rule); }
+  & .sheet-bar :is([data-chord-root], [data-chord-degree]) { -webkit-text-stroke: .84px currentColor; }
+  & .sheet-bar :is([data-chord-quality], [data-chord-bass]) { -webkit-text-stroke: .22px currentColor; }
+  & .sheet-bar .font-serif:has([data-chord-root], [data-chord-degree]) { color: var(--chart-chord-ink); }
+}
+@media screen {
+  body:not(.exporting-pdf) [data-print-page].dark [data-chart-lyric-row]:has(.sheet-bar :is([data-chord-root], [data-chord-degree])) {
+    --chart-chord-ink: #f5f7fa;
+    --chart-first-ink: #dce0e6;
+    --chart-second-ink: #bdc4cd;
+    --chart-inner-rule: #626c76;
+    --chart-edge-rule: #abb3bd;
+  }
+}
 .chart-lyric-box[data-chart-lyrics="pickup"] { text-align: right; }
 .chart-lyric-box[data-below] > div { top: calc(100% + 7px); }
 [data-sheet-bar-row-count="1"] [data-sheet-content-area] > :last-child .chart-lyric-box[data-below] > div { top: calc(100% + 3px); }

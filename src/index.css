@@ -449,16 +449,18 @@ body.exporting-pdf [data-pdf-capture-root] [data-print-page] {
   }
 
   body.exporting-pdf [data-print-page] .sheet-bar {
-    border-color: #111827 !important;
+    border-color: var(--chart-inner-rule, #111827) !important;
     border-left-width: 1px !important;
     border-right-width: 1px !important;
   }
 
   body.exporting-pdf [data-print-page] .sheet-bar.sheet-bar-left-edge {
+    border-left-color: var(--chart-edge-rule, #111827) !important;
     border-left-width: 2px !important;
   }
 
   body.exporting-pdf [data-print-page] .sheet-bar.sheet-bar-right-edge {
+    border-right-color: var(--chart-edge-rule, #111827) !important;
     border-right-width: 2px !important;
   }
 
@@ -471,6 +473,7 @@ body.exporting-pdf [data-pdf-capture-root] [data-print-page] {
   }
 
   body.exporting-pdf [data-print-page] .sheet-bar.sheet-has-terminal-right {
+    border-right-color: var(--chart-edge-rule, #111827) !important;
     border-right-width: 0 !important;
   }
 
