@@ -2,6 +2,7 @@ import React from 'react';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import SongMetadataPanel from './SongMetadataPanel';
+import * as tempo from '../lib/referenceTempo';
 import type { Song } from '../types';
 
 const url = 'https://youtu.be/00000000001?si=example&t=75s';
@@ -25,6 +26,39 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('Offline')));
 });
 afterEach(() => vi.unstubAllGlobals());
+
+it('offers a unique title BPM without making additional requests or overwriting manual values', async () => {
+  vi.mocked(fetch).mockImplementation(async () => new Response(JSON.stringify({ title: 'Demo 4K (83 BPM)' })));
+  mount();
+  expect(await band().findByText('83 BPM')).toBeInTheDocument();
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(change).not.toHaveBeenCalled();
+  expect(band().getByLabelText('BPM')).toHaveValue('88');
+  fireEvent.click(band().getByRole('button', { name: '取代 BPM' }));
+  expect(change.mock.lastCall?.[0].references.band).toEqual({ url, key: 'D', bpm: 83 });
+  expect(change.mock.lastCall?.[0].references.vocal).toEqual(original.references!.vocal);
+});
+
+it('ignores obsolete estimates, applies only the selected speed and keeps BPM on later link entry', async () => {
+  let finish!: (bpm: number) => void;
+  vi.spyOn(tempo, 'analyzeRecording').mockReturnValueOnce(new Promise(resolve => { finish = resolve; })).mockResolvedValueOnce(160);
+  mount();
+  const vocal = within(screen.getByRole('group', { name: '歌手版本' }));
+  fireEvent.click(vocal.getByRole('button', {name: '清除歌手版本連結'}));
+  const input = vocal.getByLabelText('歌手版本 選擇音檔測速');
+  const file = new File(['test'], 'sample.wav', { type: 'audio/wav' });
+  fireEvent.change(input, { target: { files: [file] } });
+  fireEvent.drop(input.parentElement!, { dataTransfer: { files: [file] } });
+  expect(await vocal.findByText('160 BPM')).toBeInTheDocument();
+  await act(async () => finish(110));
+  expect(vocal.queryByText('110 BPM')).toBeNull();
+  expect(vocal.getByLabelText('BPM')).toHaveValue('');
+  fireEvent.click(vocal.getByRole('button', { name: '½×' }));
+  fireEvent.click(vocal.getByRole('button', { name: '套用' }));
+  fireEvent.change(vocal.getByPlaceholderText('貼上 YouTube 連結'), { target: { value: url } });
+  expect(change.mock.lastCall?.[0].references.vocal).toEqual({ url, bpm: 80 });
+  expect(change.mock.lastCall?.[0].references.band).toEqual(original.references!.band);
+});
 
 it('does not overwrite a valid link with a malformed replacement or invalid start', () => {
   mount();

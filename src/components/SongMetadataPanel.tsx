@@ -534,6 +534,7 @@ const SongMetadataPanel: React.FC<SongMetadataPanelProps> = ({
     const zh = language === 'zh';
     return (
       <ReferenceCard key={`${song.id}:${kind}`} kind={kind} url={url} language={language}
+        bpmDraft={bpmDraft} onApplyTempo={bpm => commitReferenceBpmDraft(kind, String(bpm))}
         onUrl={value => updateReference(kind, { url: value })} playing={previewKind === kind}
         onPlaying={active => {
           if (active) { onPreviewReference?.(); setPreviewKind(kind); }

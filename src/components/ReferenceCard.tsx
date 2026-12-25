@@ -3,6 +3,8 @@ import { ArrowUpRight, Check, Link2, Mic2, Music2, Play, RotateCcw, Square, X } 
 import { useIsPresent } from 'motion/react';
 import { useYouTubePlayer } from '../hooks/useYouTubePlayer';
 import { formatTime } from '../lib/referencePractice';
+import { statedTempo } from '../lib/referenceTempo';
+import ReferenceTempo from './ReferenceTempo';
 import type { AppLanguage, SongReferenceKind } from '../types';
 import { getYouTubeEmbedUrl, getYouTubeWatchUrl, parseReferenceTime, parseYouTubeReference, withReferenceStart } from '../utils/referenceUtils';
 import './ReferenceCard.css';
@@ -14,13 +16,15 @@ interface Props {
   onUrl: (url: string) => void;
   playing: boolean;
   onPlaying: (playing: boolean) => void;
+  bpmDraft: string;
+  onApplyTempo: (bpm: number) => void;
   children: React.ReactNode;
 }
 
-function VideoSummary({ id, zh }: { id: string; zh: boolean }) {
-  const [title, setTitle] = React.useState('');
-  const [broken, setBroken] = React.useState(false);
+function useVideoTitle(id?: string) {
+  const [result, setResult] = React.useState<{ id: string; title: string }>();
   React.useEffect(() => {
+    if (!id) return;
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 5500);
     // Send only the validated video ID. Never include share tokens or song metadata.
@@ -30,11 +34,16 @@ function VideoSummary({ id, zh }: { id: string; zh: boolean }) {
     }).then(async response => {
       if (!response.ok) return;
       const data = await response.json();
-      if (!controller.signal.aborted && typeof data?.title === 'string') setTitle(data.title.trim());
+      if (!controller.signal.aborted && typeof data?.title === 'string') setResult({ id, title: data.title.trim() });
     }).catch(() => { /* The video link remains usable without oEmbed. */ })
       .finally(() => window.clearTimeout(timeout));
     return () => { controller.abort(); window.clearTimeout(timeout); };
   }, [id]);
+  return result && result.id === id ? result.title : '';
+}
+
+function VideoSummary({ id, zh, title }: { id: string; zh: boolean; title: string }) {
+  const [broken, setBroken] = React.useState(false);
   return <>
     <span className="ref-art">
       {!broken && <img alt="" referrerPolicy="no-referrer" src={`https://i.ytimg.com/vi/${id}/mqdefault.jpg`} onError={() => setBroken(true)} />}
@@ -59,7 +68,7 @@ function InlinePlayer({ id, start, label, zh }: { id: string; start: number; lab
   </div>;
 }
 
-export default function ReferenceCard({ kind, language, url, onUrl, playing, onPlaying, children }: Props) {
+export default function ReferenceCard({ kind, language, url, onUrl, playing, onPlaying, bpmDraft, onApplyTempo, children }: Props) {
   const zh = language === 'zh';
   const label = kind === 'band' ? (zh ? '樂團版本' : 'Band Version') : (zh ? '歌手版本' : 'Vocal Version');
   const Icon = kind === 'band' ? Music2 : Mic2;
@@ -70,6 +79,7 @@ export default function ReferenceCard({ kind, language, url, onUrl, playing, onP
   const input = React.useRef<HTMLInputElement>(null);
   const preview = React.useRef<HTMLDivElement>(null);
   const link = parseYouTubeReference(url);
+  const title = useVideoTitle(link?.videoId);
   const start = link?.start ?? 0;
   const candidate = parseYouTubeReference(draft);
   const valid = candidate && candidate.start !== null;
@@ -138,7 +148,7 @@ export default function ReferenceCard({ kind, language, url, onUrl, playing, onP
         <InlinePlayer key={`${link.videoId}:${start}`} id={link.videoId} start={start} label={previewLabel} zh={zh} />
         <button type="button" onClick={() => onPlaying(false)}><Square size={13} fill="currentColor" />{zh ? '停止試聽' : 'Stop preview'}</button>
       </> : <button type="button" className="ref-play" aria-label={previewLabel} onClick={() => onPlaying(true)}>
-        <VideoSummary key={link.videoId} id={link.videoId} zh={zh} />
+        <VideoSummary key={link.videoId} id={link.videoId} zh={zh} title={title} />
       </button>}
       <a href={getYouTubeWatchUrl(link.videoId, start)} target="_blank" rel="noopener noreferrer" onClick={() => onPlaying(false)}
         title={zh ? '在 YouTube 開啟' : 'Open on YouTube'} aria-label={zh ? '在 YouTube 開啟' : 'Open on YouTube'}>
@@ -161,5 +171,7 @@ export default function ReferenceCard({ kind, language, url, onUrl, playing, onP
       </div>}
     </div>
     {invalidTime && <p role="alert">{zh ? '請輸入秒數或分:秒，例如 1:15。' : 'Enter seconds or m:ss, e.g. 1:15.'}</p>}
+    <ReferenceTempo key={url} zh={zh} label={label} draft={bpmDraft} onApply={onApplyTempo}
+      titleBpm={showingInput ? null : statedTempo(title)} />
   </section>;
 }
