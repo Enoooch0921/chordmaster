@@ -92,6 +92,33 @@ it('uses one extra fixed line only on the row where both verses sing and restore
   expect(container.querySelector('[data-chart-lyrics]')).toBeNull();
 });
 
+it('keeps a cue above the chord and edits an independent previous-bar entry in the same lane', () => {
+  const song = structuredClone(sample);
+  song.sections[0].bars[3].label = 'MD CUE';
+  song.chartLyrics = { enabled: true };
+  function Form() {
+    const [value, setValue] = React.useState(song);
+    return <><ChartLyricsSettings direct song={value} zh onChange={chartLyrics => setValue({ ...value, chartLyrics })} />
+      <ChordSheet song={value} language="zh" currentKey="C" onElementClick={vi.fn()} /></>;
+  }
+  const { container } = render(<Form />);
+  const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+  expect(container.querySelector('[data-preview-bar-label]')?.className).toContain('-top-');
+  expect(container.querySelector('[data-chart-lyrics][data-below]')).toBeNull();
+  press('第 3 小節'); press('第 2 拍'); press('第 4 小節'); press('第 3 拍'); press('提前到上小節');
+  const moved = () => container.querySelector('[data-advance-beat]');
+  expect(moved()).toHaveTextContent('晨光落在琴');
+  expect(moved()).toHaveAttribute('data-advance-beat', '3');
+  press('全部'); press('後半拍');
+  expect(moved()).toHaveTextContent('晨光落在琴上');
+  expect(moved()).toHaveAttribute('data-advance-beat', '3.5');
+  press('取消提前');
+  expect(moved()).toBeNull();
+  expect(screen.getByRole('button', { name: '第 3 拍' })).toHaveAttribute('aria-pressed','true');
+  press('復原');
+  expect(moved()).toHaveTextContent('晨光落在琴上');
+});
+
 it('previews the same tail as the score and lets a singer choose and undo a line pickup', () => {
   const song = structuredClone(sample);
   const pair = chartPairing(song, 0, chartLyricBlocks(song));
@@ -216,5 +243,7 @@ it('follows a meter change in the preceding bar and bounds the last entry to hal
   fireEvent.click(screen.getByRole('button', { name: '第 3 拍' }));
   fireEvent.click(screen.getByRole('button', { name: '後半拍' }));
   expect(screen.getByText('第 3 拍後半')).toBeVisible();
-  expect(screen.getByText(/超出欄寬/)).toBeVisible();
+  // Late starts now borrow the unused space on their left before clipping.
+  expect(screen.queryByText(/超出欄寬/)).toBeNull();
+  expect(screen.getByRole('button', { name: '第 3 小節' })).toHaveTextContent('晨光落在');
 });

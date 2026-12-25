@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ChartLyricCuts, Song } from '../types';
-import { chartLyricBlocks, chartLyricsForSong, chartPairing, copyLyricCuts, lyricPlan, moveLyricStart, restoreEmptyBar, setLyricDelay, skipLyricBar } from './chartLyrics';
+import { chartLyricBlocks, chartLyricsForSong, chartPairing, copyLyricCuts, lyricPlan, moveLyricStart, restoreEmptyBar, setLyricAdvance, setLyricDelay, skipLyricBar, songLyricLayouts } from './chartLyrics';
 
 const first = '雨停了 你推開窗 晨光落在 琴上\n我輕輕 撥動琴弦 你跟著我 唱';
 const second = '風吹來 你笑著說 街角開了 花朵\n我走過 弧形小橋 你向著我 笑';
@@ -24,6 +24,65 @@ function editor(song: Song) {
 }
 
 describe('chart lyrics', () => {
+  it.each([0,1,2])('advances one or all letters without overwriting an existing beat %s', existing => {
+    const song = sample();
+    const { plan, save } = editor(song);
+    save(setLyricDelay(plan(), 2, 4, existing));
+    save(setLyricDelay(plan(), 3, 4, 1.5));
+    const cuts = plan().cuts;
+    save(setLyricAdvance(plan(), 3, 1, false));
+    const cells = () => chartLyricsForSong(structuredClone(song))[0]!;
+    expect(cells().get(2)).toMatchObject({ text: ['晨光落在','街角開了'], tails: ['琴',''], tailDelays: [3,undefined], delays: [existing,0] });
+    expect(cells().get(3)).toMatchObject({ text: ['上','花朵'], delays: [1.5,0] });
+    save(setLyricAdvance(plan(), 3, 2, true));
+    expect(cells().get(2)).toMatchObject({ tails: ['琴上',''], tailDelays: [3.5,undefined] });
+    expect(cells().get(3)?.text).toEqual(['','花朵']);
+    save(setLyricAdvance(plan(), 3, 0, false));
+    expect(plan().cuts).toEqual(cuts);
+    expect(cells().get(3)?.text).toEqual(['琴上','花朵']);
+  });
+
+  it('pauses a conflicting advance, follows the preceding meter, and restores it after silence', () => {
+    const song = sample(['V1']);
+    song.sections[0].bars[2].timeSignature = '3/4';
+    const { plan, save, measures } = editor(song);
+    save(setLyricDelay(plan(), 2, 3, 2));
+    save(setLyricAdvance(plan(), 3, 1, false));
+    const cells = () => chartLyricsForSong(song)[0]!;
+    expect(cells().get(3)?.text).toEqual(['琴上']);
+    save(setLyricAdvance(plan(), 3, 1, true));
+    expect(cells().get(2)?.tailDelays).toEqual([2.5]);
+    save(skipLyricBar(plan(), measures, 2));
+    expect(cells().get(2)?.tails).toEqual(['']);
+    save(skipLyricBar(plan(), measures, 2));
+    expect(cells().get(2)?.tails).toEqual(['琴']);
+    save(setLyricAdvance(plan(), 4, 1, true));
+    expect(cells().get(4)?.text).toEqual(['我輕輕']);
+  });
+
+  it('links a four-letter pickup to just one printed section boundary and detaches on reorder', () => {
+    const song = sample(['V1','C1'], ['Verse','Chorus']);
+    song.lyricsDoc!.blocks![1].chinese = '長橋北端走 木船 穿過 浪花\n山坡 霧 雲 白';
+    song.sections.push(...structuredClone(song.sections));
+    const blocks = chartLyricBlocks(song);
+    const pairs = () => song.sections.map((_, i) => chartPairing(song, i, blocks));
+    const cuts = lyricPlan(pairs()[1], blocks[1]).cuts;
+    cuts.starts[0] = 4;
+    cuts.delays = [1.5];
+    song.chartLyrics!.sections = [{ sectionId: 's1', cuts: [cuts] }];
+    const matrices = () => chartLyricsForSong(structuredClone(song));
+    expect(matrices()[1]?.get(0)?.pickup).toEqual(['長橋北端']);
+    const layouts = songLyricLayouts(song, pairs(), song.sections.map(() => Array(8).fill('4/4')));
+    cuts.previousSectionPickups = { 1: layouts[1].visible[0].link! };
+    expect(matrices()[0]?.get(7)).toMatchObject({ text: ['唱'], tails: ['長橋北端'], tailDelays: [2] });
+    expect(matrices()[1]?.get(0)).toMatchObject({ text: ['走'], pickup: [''], delays: [1.5] });
+    expect(matrices()[2]?.get(7)?.tails).toEqual(['']);
+    expect(matrices()[3]?.get(0)?.pickup).toEqual(['長橋北端']);
+    song.sections[0] = { ...song.sections[0], id: 'another' };
+    expect(matrices()[1]?.get(0)?.pickup).toEqual(['長橋北端']);
+    expect(matrices()[0]?.get(7)?.tails).toEqual(['']);
+  });
+
   it.each([3, 3.5])('places a legacy chorus prefix at the end of bar 12 without changing the entry at %s', delay => {
     const song = sample(['C1'], ['Chorus']);
     song.sections[0].bars = Array.from({ length: 17 }, (_, i) => ({ id: `b${i}`, chords: ['C'] }));

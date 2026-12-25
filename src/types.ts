@@ -222,6 +222,10 @@ export interface ChartLyricCuts {
   rowStarts: number[];
   /** Explicit placement of words before the first sung letter, by printed row. */
   pickupPlacement?: Record<number, 'line' | 'previous'>;
+  /** Leading sung characters borrowed by the preceding bar, keyed by source measure. */
+  advances?: Record<number, { start: number; count: number; offbeat: boolean }>;
+  /** Explicit section-boundary links, one per printed occurrence. */
+  previousSectionPickups?: Record<number, string>;
   /** Optional beat delays, in half-beat increments, ordered like starts. */
   delays?: number[];
   /** Zero-based open measures. Original boundaries and entry beats remain editable. */

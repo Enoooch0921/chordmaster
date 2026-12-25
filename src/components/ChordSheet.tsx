@@ -2032,7 +2032,7 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
     return hasVisiblePreviewRiff(getPreviewRiffNotation(bar.riff, effectiveTimeSignature))
       || visibleJianpuVoices(bar.riffVoices).length > 0;
   });
-  const getRowHasLowerNotationRows = (bars: Bar[], startsSection = false) => bars.some((bar, barIdx) => {
+  const getRowHasLowerNotationRows = (bars: Bar[], startsSection = false, lyrics = false) => bars.some((bar, barIdx) => {
     if (!bar) return false;
     const effectiveTimeSignature = getBarEffectiveTimeSignature(bar);
     return Boolean(
@@ -2040,9 +2040,7 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
       || visibleRhythmVoices(bar.rhythmVoices).length
       || hasVisiblePreviewRiff(getPreviewRiffNotation(bar.riff, effectiveTimeSignature))
       || visibleJianpuVoices(bar.riffVoices).length
-      || bar.label?.trim()
-      || bar.riffLabel?.trim()
-      || bar.rhythmLabel?.trim()
+      || (!lyrics && getBarDisplayLabel(bar))
       || (startsSection && barIdx === 0 && bar.timeSignature)
     );
   });
@@ -2076,14 +2074,15 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
         sIdx === 0 && i === 0 ? visibleJianpuVoices(song.pickup?.riffVoices).length : 0);
       const extraChordPassRows = Math.max(0, ...rowBars.map(bar => bar.chordPassVariants?.length ?? 0));
       const hasThreeNotationRows = getRowHasThreeNotationRows(rowBars);
-      const hasLowerNotationRows = getRowHasLowerNotationRows(rowBars, i === 0)
+      const hasLyrics = !excerpt && rowBars.some((_, offset) => lyricSections[sIdx]?.has(chunk.start + offset));
+      const hasLowerNotationRows = getRowHasLowerNotationRows(rowBars, i === 0, hasLyrics)
         || Boolean(sIdx === 0 && i === 0 && song.pickup && getPickupDisplay(song.pickup, song.timeSignature).hasContent);
       const hasSectionStartLowerGutter = Boolean(
         barRowCount === 2
         && i === 0
         && section.title.trim()
         && rowBars[0]
-        && (rowBars[0].timeSignature || getBarDisplayLabel(rowBars[0]))
+        && (rowBars[0].timeSignature || (!hasLyrics && getBarDisplayLabel(rowBars[0])))
       );
       allRows.push({
         kind: 'music',
@@ -2640,8 +2639,9 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                 && (row.extraRhythmRows || row.extraJianpuRows || row.extraChordPassRows)
               );
               const lyricMeasures = row.kind === 'music' && !excerpt ? lyricSections[row.sIdx] : null;
+              const hasLyrics = row.bars.some((_, i) => lyricMeasures?.has(row.startBIdx + i));
               const lyricBelow = barRowCount === 1 || row.hasLowerNotationRows || !!row.extraChordPassRows
-                || !!row.hasSectionStartLowerGutter || row.bars.some(bar => bar.chordTimingUnspecified || bar.leftText || bar.rightText);
+                || !!row.hasSectionStartLowerGutter || row.bars.some(bar => bar.chordTimingUnspecified);
               const rowPickup = lyricMeasures && row.bars.map((_, i) => lyricMeasures.get(row.startBIdx + i)?.pickup).find(p => p?.some(Boolean));
 
               return (
@@ -2656,7 +2656,7 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                   data-preview-section-start-lower-gutter={row.hasSectionStartLowerGutter ? true : undefined}
                   data-preview-layout-weight={row.layoutWeight}
                   data-chart-double-lyrics={row.lyricHeight || undefined}
-                  data-chart-lyric-row={row.bars.some((_, i) => lyricMeasures?.has(row.startBIdx + i)) || undefined}
+                  data-chart-lyric-row={hasLyrics || undefined}
                   data-preview-section-drop-target={row.startBIdx === 0 ? section?.id || '' : undefined}
                   style={{
                     ...(row.lyricHeight ? { flexBasis: row.lyricHeight, minHeight: (row.hasThreeNotationRows ? 94 : row.hasLowerNotationRows ? 68 : barRowCount === 1 ? 34 : 56) + row.lyricHeight } : {}),
@@ -3373,6 +3373,7 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                       >
                         {lyricMeasures && <ChartLyricLine lines={lyricMeasures.get(globalBarIndex)?.text} below={lyricBelow}
                           tails={lyricMeasures.get(globalBarIndex)?.tails}
+                          tailDelays={lyricMeasures.get(globalBarIndex)?.tailDelays}
                           delays={lyricMeasures.get(globalBarIndex)?.delays} beats={beatsPerBar}
                           inset={bar?.repeatStart || previousBar?.repeatEnd} endInset={bar?.repeatEnd} />}
                         {(isActiveBar || isPreviewSelectedBar) && <span data-preview-edit-ui data-preview-bar-selection aria-hidden="true"
@@ -3504,7 +3505,7 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                           <NavigationTextTag
                             text={rightNavigationText}
                             side="right"
-                            placement={isRightTextOnlyMarker ? 'inside-bottom' : 'top'}
+                            placement={isRightTextOnlyMarker && !hasLyrics ? 'inside-bottom' : 'top'}
                             variant={isRightTextOnlyMarker ? 'highlight' : 'plain'}
                             className={isRightTextOnlyMarker ? 'text-[10px]' : bar?.rightMarker ? 'right-5' : ''}
                             onClick={onElementClick ? (event) => emitElementClick(event, row.sIdx, row.startBIdx + bIdx, 'marker') : undefined}
@@ -3990,7 +3991,7 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                                     </div>;
                                   })()}
                             {hasBarLabelInContentLane && !labelSharesNotationLane && (
-                              renderBarLabelBadge(`absolute bottom-[6px] left-1 z-10 border border-black px-1 rounded-sm flex h-[14px] items-center bg-gray-300/70 mix-blend-multiply cursor-pointer transition-colors ${contentLeftInsetClass}`)
+                              renderBarLabelBadge(`absolute ${hasLyrics ? `-top-[10px] ${leftNavigationText || bar?.annotation || bar?.ending ? 'right-2' : 'left-2'}` : 'bottom-[6px] left-1'} z-10 border border-black px-1 rounded-sm flex h-[14px] items-center bg-gray-300/70 mix-blend-multiply cursor-pointer transition-colors ${contentLeftInsetClass}`)
                             )}
                             {showBottomLane && (
                               <div

@@ -230,14 +230,61 @@ export function lyricCapacity(section: Section, index: number, delay: number, be
   return (narrow ? 3 : bar.repeatStart || bar.repeatEnd ? 6 : 7) - (narrow ? 4 : 8.6) * lyricDelay(delay, beats) / beats;
 }
 
+export function advanceLetters(text: string) {
+  const letters = segmenter ? Array.from(segmenter.segment(text), v => v.segment) : Array.from(text);
+  let end = 0;
+  return letters.flatMap(letter => {
+    end += letter.length;
+    return letter.trim() ? [{ letter, end }] : [];
+  });
+}
+
+export function setLyricAdvance(plan: LyricPlan, index: number, count: number, offbeat: boolean): ChartLyricCuts {
+  const advances = { ...plan.cuts.advances };
+  if (count) advances[index] = { start: plan.cuts.starts[index], count, offbeat };
+  else delete advances[index];
+  return { ...plan.cuts, advances: Object.keys(advances).length ? advances : undefined };
+}
+
+// Count only the source bar's own words. A temporarily muted neighbour must
+// not change which syllables the saved selection points at.
+export function lyricAdvance(pair: ChartPairing, plan: LyricPlan, index: number, beats: number, count: number, offbeat: boolean) {
+  const cell = plan.cells[index], previous = plan.cells[index-1];
+  if (!previous || pair.measures[index].first || previous.index + 1 !== cell.index || previous.silent || cell.silent || !previous.text) {
+    return { error: 'unavailable' } as const;
+  }
+  const end = advanceLetters(cell.text)[count-1]?.end;
+  if (!end || !Number.isInteger(count)) return { error: 'changed' } as const;
+  const delay = beats - (offbeat ? 0.5 : 1);
+  if (lyricDelay(previous.delay, beats) >= delay) return { error: 'timing' } as const;
+  const prefix = cell.text.slice(0, end);
+  const bar = pair.section.bars[previous.index];
+  // One regular 4/4 cell is about 8.6 em including insets. Allow a small
+  // gap between entries and reserve both barlines even with repeat dots.
+  const narrow = bar.sharePreviousBarWidth || pair.section.bars[cell.index].sharePreviousBarWidth;
+  const available = narrow ? 4.2 : 8.5;
+  const insets = bar.repeatStart || bar.repeatEnd ? 1.65 : 1.05;
+  if (lyricWidth(previous.text) + lyricWidth(prefix) + insets > available) return { error: 'space' } as const;
+  return { prefix, rest: cell.text.slice(end).trimStart(), delay } as const;
+}
+
 /** Resolve a prefix once, before pagination. Keep the source cuts intact so
  * switching its placement never shifts either bar's vocal entry. */
 export function layoutLyricCells(pair: ChartPairing, block: ChartBlock, plan: LyricPlan, meters: string[]) {
-  const cells = plan.cells.map(cell => ({ ...cell, tail: '', canPlacePrefix: false }));
+  const cells = plan.cells.map(cell => ({ ...cell, tail: '', tailDelay: undefined as number | undefined, canPlacePrefix: false }));
   const beatsAt = (index: number) => parseInt(meters[index], 10) || 4;
   let draftRows: number[] | undefined;
   cells.forEach((cell, i) => {
     const previous = cells[i - 1];
+    const advance = plan.cuts.advances?.[i];
+    if (advance && previous && advance.start === plan.cuts.starts[i]) {
+      const result = lyricAdvance(pair, plan, i, beatsAt(previous.index), advance.count, advance.offbeat);
+      if (!result.error) {
+        previous.tail = result.prefix;
+        previous.tailDelay = result.delay;
+        cell.text = result.rest;
+      }
+    }
     if (!cell.pickup || !cell.text || !previous?.text || previous.index + 1 !== cell.index) return;
     const space = lyricCapacity(pair.section, previous.index, previous.delay, beatsAt(previous.index));
     if (lyricWidth(previous.text) + lyricWidth(cell.pickup) + 0.5 > space) return;
@@ -332,29 +379,69 @@ export function restoreEmptyBar(plan: LyricPlan, pair: ChartPairing, block: Char
   return restored;
 }
 
-export function chartLyricsForSong(song: Song, signatures?: string[][]) {
-  if (song.chartLyrics?.enabled !== true || !song.lyricsDoc) return [];
-  const meters = signatures ?? getSongTimeSignatureStates(song).barActiveTimeSignatures;
-  const blocks = chartLyricBlocks(song);
+/** Both the editor and the page renderer resolve the same printed occurrences.
+ * A repeated section may show a different verse each time it is visited. */
+export function songLyricLayouts(song: Song, pairs: ChartPairing[], meters: string[][]) {
   const visits = new Map<string, number>();
-  return song.sections.map((section, index) => {
-    const pair = chartPairing(song, index, blocks);
-    if (!pair.matches.length || !pair.measures.length) return null;
+  const sections = pairs.map((pair, index) => {
+    const { section } = pair;
     const visit = visits.get(pair.id) ?? 0;
     visits.set(pair.id, visit + 1);
     const repeated = section.id && song.sections.some((s, i) => i !== index && s.id === section.id);
     const selected = pair.matches.find(b => b.id === pair.settings?.selectedId);
     const visible = selected ? [selected] : repeated ? [pair.matches[visit % pair.matches.length]] : pair.matches.slice(0, 2);
-    const plans = visible.map(block => layoutLyricCells(pair, block, lyricPlan(pair, block), meters[index]));
-    const cells = new Map<number, { text: string[]; pickup: string[]; tails: string[]; delays: number[] }>();
+    const lanes = pair.measures.length ? pair.matches.map(block => {
+      const plan = lyricPlan(pair, block);
+      return { block, plan, cells: layoutLyricCells(pair, block, plan, meters[index]),
+        link: undefined as string | undefined, moved: false };
+    }) : [];
+    return { lanes, visible: lanes.filter(lane => visible.includes(lane.block)), visit };
+  });
+  sections.forEach(({ visible, visit }, index) => {
+    if (!index || !visible.length) return;
+    const before = pairs[index-1], current = pairs[index];
+    const prior = sections[index-1];
+    const last = before.measures.at(-1)?.index;
+    if (current.measures[0]?.index !== 0 || last === undefined || last !== before.section.bars.length - 1) return;
+    const beats = parseInt(meters[index-1][last], 10) || 4;
+    visible.forEach((lane, i) => {
+      const target = prior.visible[i];
+      const from = lane.cells[0], to = target?.cells.at(-1);
+      if (!from.pickup || from.silent || !to?.text || to.silent || to.tail) return;
+      const delay = Math.max(beats / 2, lyricDelay(to.delay, beats) + .5);
+      if (delay >= beats || lyricWidth(to.text) + lyricWidth(from.pickup) + .25 > lyricCapacity(before.section, last, to.delay, beats)) return;
+      // Bind both ends and their occurrences. A reorder or changed pairing
+      // must leave the prefix on its original line, never on another verse.
+      lane.link = JSON.stringify([current.id, visit, lane.plan.cuts.starts[0], before.id, prior.visit,
+        target.block.id, target.plan.cuts.source, target.plan.cuts.starts.at(-1)]);
+      if (lane.plan.cuts.previousSectionPickups?.[index] !== lane.link) return;
+      to.tail = from.pickup;
+      to.tailDelay = delay;
+      from.pickup = '';
+      lane.moved = true;
+    });
+  });
+  return sections;
+}
+
+export function chartLyricsForSong(song: Song, signatures?: string[][]) {
+  if (song.chartLyrics?.enabled !== true || !song.lyricsDoc) return [];
+  const meters = signatures ?? getSongTimeSignatureStates(song).barActiveTimeSignatures;
+  const blocks = chartLyricBlocks(song);
+  const pairs = song.sections.map((_, index) => chartPairing(song, index, blocks));
+  return songLyricLayouts(song, pairs, meters).map(({ visible }, index) => {
+    if (!visible.length) return null;
+    const pair = pairs[index];
+    const plans = visible.map(lane => lane.cells);
+    const cells = new Map<number, { text: string[]; pickup: string[]; tails: string[]; tailDelays: (number | undefined)[]; delays: number[] }>();
     // Keep the same lyric lanes across an entire printed row, including silent
     // bars. A verse with no words anywhere on this row uses no vertical space.
     const activeRows = plans.map(plan => new Set(plan.flatMap((cell, i) =>
-      cell.text || cell.pickup ? [pair.measures[i].row] : [])));
+      cell.text || cell.pickup || cell.tail ? [pair.measures[i].row] : [])));
     pair.measures.forEach(({ index, row }, i) => {
       const active = plans.filter((_, j) => activeRows[j].has(row));
       if (active.length) cells.set(index, { text: active.map(p => p[i].text), pickup: active.map(p => p[i].pickup),
-        tails: active.map(p => p[i].tail), delays: active.map(p => p[i].delay) });
+        tails: active.map(p => p[i].tail), tailDelays: active.map(p => p[i].tailDelay), delays: active.map(p => p[i].delay) });
     });
     return cells;
   });
