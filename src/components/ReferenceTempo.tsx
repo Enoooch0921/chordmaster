@@ -1,19 +1,21 @@
 import React from 'react';
 import { FileAudio2, X } from 'lucide-react';
-import { analyzeRecording, MAX_RECORDING_MB } from '../lib/referenceTempo';
+import { analyzeRecording, MAX_RECORDING_MB, type VideoTempo } from '../lib/referenceTempo';
 import { formatTempoBpm, MAX_TEMPO_BPM, MIN_TEMPO_BPM } from '../utils/tempoUtils';
 
 interface Props {
   zh: boolean;
   label: string;
   draft: string;
-  titleBpm: number | null;
+  video: VideoTempo | null;
+  otherLabel: string;
+  unconfirmed?: boolean;
   onApply: (bpm: number) => void;
 }
 
 type Result = number | 'analyzing' | 'size' | 'unreadable' | 'unstable' | null;
 
-export default function ReferenceTempo({ zh, label, draft, titleBpm, onApply }: Props) {
+export default function ReferenceTempo({ zh, label, draft, video, otherLabel, unconfirmed, onApply }: Props) {
   const [result, setResult] = React.useState<Result>(null);
   const [factor, setFactor] = React.useState(1);
   const [dragging, setDragging] = React.useState(false);
@@ -42,15 +44,22 @@ export default function ReferenceTempo({ zh, label, draft, titleBpm, onApply }: 
   };
 
   const local = typeof result === 'number';
-  const suggestion = local ? result * factor : result === null ? titleBpm : null;
-  const message = typeof result === 'string' ? {
+  const match = video && typeof video === 'object' ? video : null;
+  const suggestion = local ? result * factor : result === null ? match?.bpm ?? null : null;
+  const hasValue = draft.trim() !== '';
+  const same = suggestion !== null && Number(draft) === suggestion;
+  const needsConfirmation = unconfirmed && video && result === null && !same;
+  const advice = zh ? '試試節拍穩定的 10–15 秒音檔或點按測速。' : 'Try a steady 10–15 s clip or tap the tempo.';
+  const audioMessage = typeof result === 'string' ? {
     analyzing: zh ? '正在本機測速…' : 'Analyzing on this device…',
     size: zh ? `請選擇 ${MAX_RECORDING_MB} MB 以內的音檔。` : `Choose a file up to ${MAX_RECORDING_MB} MB.`,
     unreadable: zh ? '無法讀取音檔，請改用 MP3 或 WAV。' : 'Cannot read this audio. Try MP3 or WAV.',
-    unstable: zh ? '找不到穩定節拍，請試較長的片段或點按測速。' : 'No steady beat. Try a longer clip or tap the tempo.'
+    unstable: (zh ? '找不到穩定節拍。' : 'No steady beat. ') + advice
   }[result] : null;
-  const hasValue = draft.trim() !== '';
-  const same = suggestion !== null && Number(draft) === suggestion;
+  const videoMessage = video === 'conflict' ? (zh ? '速度資料不一致，請點按測速或選擇音檔。' : 'Tempos differ. Tap the tempo or choose audio.')
+    : video === 'missing' && !hasValue ? (zh ? '沒有可用速度。' : 'No tempo found. ') + advice
+    : video === 'checking' && !hasValue ? (zh ? '查詢 BPM…' : 'Checking BPM…') : null;
+  const message = result === null ? videoMessage : audioMessage;
   const fileLabel = zh ? '選擇音檔測速' : 'Detect from audio';
   return <div className="ref-tempo" data-dragging={dragging || undefined}
     onDragOver={event => {
@@ -69,19 +78,24 @@ export default function ReferenceTempo({ zh, label, draft, titleBpm, onApply }: 
       <FileAudio2 size={15}/>{fileLabel}
       <span>{zh ? '可拖放 · 不上傳' : 'Drop here · Local only'}</span>
     </button>
-    <div role={suggestion !== null || message ? 'status' : undefined} aria-live="polite" className="ref-result">
+    <div aria-live="polite" className="ref-result">
       {message && <span>{message}</span>}
       {suggestion !== null && <>
-        <span>{local ? (zh ? '音檔估計' : 'Audio estimate') : (zh ? '影片標題' : 'Video title')}
+        <span>{local ? (zh ? '音檔估計' : 'Audio estimate') : match?.source === 'other' ? otherLabel : (zh ? '影片標題' : 'Video title')}
           {' '}<strong>{formatTempoBpm(suggestion)} BPM</strong></span>
         {local && <div className="ref-speed">{[0.5, 1, 2].map(value => <button key={value} type="button"
           disabled={result * value < MIN_TEMPO_BPM || result * value > MAX_TEMPO_BPM}
           aria-pressed={value === factor} onClick={() => setFactor(value)}>{value === 0.5 ? '½' : value}×</button>)}</div>}
-        <button type="button" className="ref-use" disabled={same} onClick={() => onApply(suggestion)}>
-          {same ? (zh ? '已套用' : 'Applied') : hasValue ? (zh ? '取代 BPM' : 'Replace BPM') : (zh ? '套用' : 'Apply')}
+        <button type="button" className="ref-use" disabled={same && !unconfirmed} onClick={() => onApply(suggestion)}>
+          {same ? unconfirmed ? (zh ? '確認 BPM' : 'Confirm BPM') : (zh ? '已套用' : 'Applied')
+            : hasValue ? (zh ? '取代 BPM' : 'Replace BPM') : (zh ? '套用' : 'Apply')}
         </button>
       </>}
       {result !== null && <button type="button" aria-label={zh ? '關閉音檔測速' : 'Dismiss audio estimate'} onClick={reset}><X size={15}/></button>}
     </div>
+    {needsConfirmation && <div className="ref-result">
+      <span>{zh ? '片段已更改，沿用原速度？' : 'Segment changed. Keep this tempo?'}</span>
+      <button type="button" onClick={() => onApply(Number(draft))}>{zh ? '確認 BPM' : 'Confirm BPM'}</button>
+    </div>}
   </div>;
 }

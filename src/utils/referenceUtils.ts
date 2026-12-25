@@ -54,6 +54,11 @@ export function parseYouTubeVideoId(url: string | undefined) {
   return parseYouTubeReference(url)?.videoId ?? null;
 }
 
+export function sameVideoSegment(a?: string, b?: string): boolean {
+  const first = parseYouTubeReference(a), second = parseYouTubeReference(b);
+  return Boolean(first && second && first.start !== null && first.videoId === second.videoId && first.start === second.start);
+}
+
 export function getYouTubeWatchUrl(videoId: string, start = 0) {
   return `https://www.youtube.com/watch?v=${videoId}${start ? `&t=${start}s` : ''}`;
 }
@@ -106,6 +111,7 @@ export function normalizeSongReference(reference: unknown, validKeys: Set<string
   }
 
   normalized.bpm = normalizeReferenceBpm(raw.bpm);
+  if (normalized.bpm && raw.bpmUnconfirmed === true) normalized.bpmUnconfirmed = true;
 
   return normalized.url || normalized.key || typeof normalized.bpm === 'number'
     ? normalized

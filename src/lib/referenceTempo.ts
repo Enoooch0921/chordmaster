@@ -1,3 +1,5 @@
+import type { SongReference } from '../types';
+import { sameVideoSegment } from '../utils/referenceUtils';
 import { MAX_TEMPO_BPM, MIN_TEMPO_BPM } from '../utils/tempoUtils';
 
 export function statedTempo(title: string): number | null {
@@ -13,6 +15,22 @@ export function statedTempo(title: string): number | null {
   if (/\d\s*bpm\s*\d/i.test(text)) return null;
   const bpm = Number(match[1]);
   return bpm >= MIN_TEMPO_BPM && bpm <= MAX_TEMPO_BPM ? bpm : null;
+}
+
+export type VideoTempo = { source: 'other' | 'title'; bpm: number } | 'conflict' | 'missing' | 'checking';
+
+/** Compare only committed version fields in this song. A song's default tempo
+ * says nothing about the recording, even if the keys or titles match. */
+export function videoTempo(current: SongReference, other: SongReference | undefined, title?: string): VideoTempo {
+  if (title === undefined) return 'checking';
+  const stated = statedTempo(title);
+  const bpm = other?.bpm;
+  if (bpm !== undefined && bpm >= MIN_TEMPO_BPM && bpm <= MAX_TEMPO_BPM
+    && !other.bpmUnconfirmed && sameVideoSegment(current.url, other.url)) {
+    if ((stated !== null && stated !== bpm) || (!current.bpmUnconfirmed && current.bpm && current.bpm !== bpm)) return 'conflict';
+    return { source: 'other', bpm };
+  }
+  return stated === null ? 'missing' : { source: 'title', bpm: stated };
 }
 
 const rate = 11025;

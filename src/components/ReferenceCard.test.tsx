@@ -6,7 +6,7 @@ import * as tempo from '../lib/referenceTempo';
 import type { Song } from '../types';
 
 const url = 'https://youtu.be/00000000001?si=example&t=75s';
-const original: Song = { title: 'Demo', originalKey: 'C', currentKey: 'C', timeSignature: '4/4', sections: [],
+const original: Song = { title: 'Demo', tempo: 120, originalKey: 'C', currentKey: 'C', timeSignature: '4/4', sections: [],
   references: { band: { url, bpm: 88, key: 'D' }, vocal: { url: '00000000002' } } };
 const change = vi.fn(), stopToolbar = vi.fn();
 function Form() {
@@ -26,6 +26,55 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('Offline')));
 });
 afterEach(() => vi.unstubAllGlobals());
+
+function pasteVocal(value: string) {
+  const vocal = within(screen.getByRole('group', { name: '歌手版本' }));
+  fireEvent.click(vocal.getByRole('button', { name: '清除歌手版本連結' }));
+  fireEvent.change(vocal.getByPlaceholderText('貼上 YouTube 連結'), { target: { value } });
+  return vocal;
+}
+
+it('looks up another version by ID and start, labels the source, and only saves after applying', async () => {
+  mount();
+  const vocal = pasteVocal('https://www.youtube.com/watch?v=00000000001&start=75');
+  const suggestion = await vocal.findByText('88 BPM');
+  expect(suggestion.parentElement).toHaveTextContent('樂團版本');
+  expect(vocal.getByLabelText('BPM')).toHaveValue('');
+  expect(change.mock.lastCall?.[0].references.vocal.bpm).toBeUndefined();
+  fireEvent.click(vocal.getByRole('button', { name: '套用' }));
+  expect(change.mock.lastCall?.[0].references.vocal.bpm).toBe(88);
+  expect(change.mock.lastCall?.[0].tempo).toBe(120);
+  expect(change.mock.lastCall?.[0].references.band).toEqual(original.references!.band);
+});
+
+it('withholds a suggestion when a title and a matching version disagree', async () => {
+  vi.mocked(fetch).mockImplementation(async () => new Response(JSON.stringify({ title: 'Demo 83 BPM' })));
+  mount();
+  const vocal = pasteVocal(url);
+  expect(await vocal.findByText(/速度資料不一致/)).toBeInTheDocument();
+  expect(vocal.queryByRole('button', { name: '套用' })).toBeNull();
+  expect(vocal.getByLabelText('BPM')).toHaveValue('');
+});
+
+it('does not reuse a preserved number for a new start or replacement until confirmed', async () => {
+  mount();
+  const vocal = pasteVocal('00000000001');
+  expect(await vocal.findByText(/10–15 秒音檔/)).toBeInTheDocument();
+  expect(vocal.queryByText('120 BPM')).toBeNull();
+  fireEvent.click(band().getByRole('button', { name: '起播歸零' }));
+  expect(change.mock.lastCall?.[0].references.band.bpmUnconfirmed).toBe(true);
+  expect(vocal.queryByText('88 BPM')).toBeNull();
+  fireEvent.click(band().getByRole('button', { name: '確認 BPM' }));
+  expect(await vocal.findByText('88 BPM')).toBeInTheDocument();
+  fireEvent.click(band().getByRole('button', { name: '清除樂團版本連結' }));
+  fireEvent.change(band().getByPlaceholderText('貼上 YouTube 連結'), { target: { value: '00000000002' } });
+  pasteVocal('00000000002');
+  expect(await vocal.findByText(/沒有可用速度/)).toBeInTheDocument();
+  expect(band().getByLabelText('BPM')).toHaveValue('88');
+  fireEvent.change(band().getByLabelText('BPM'), { target: { value: '94' } });
+  fireEvent.blur(band().getByLabelText('BPM'));
+  expect(await vocal.findByText('94 BPM')).toBeInTheDocument();
+});
 
 it('offers a unique title BPM without making additional requests or overwriting manual values', async () => {
   vi.mocked(fetch).mockImplementation(async () => new Response(JSON.stringify({ title: 'Demo 4K (83 BPM)' })));
@@ -83,7 +132,7 @@ it('does not overwrite a valid link with a malformed replacement or invalid star
   fireEvent.click(band().getByRole('button', { name: '套用連結' }));
   expect(band().getByLabelText('起播')).toHaveValue('0:50');
   fireEvent.click(band().getByRole('button', { name: '清除樂團版本連結' }));
-  expect(change.mock.lastCall?.[0].references).toEqual({ band: { key: 'D', bpm: 88 }, vocal: original.references!.vocal });
+  expect(change.mock.lastCall?.[0].references).toEqual({ band: { key: 'D', bpm: 88, bpmUnconfirmed: true }, vocal: original.references!.vocal });
 });
 
 it('loads one official embed only by request, handles WebView errors and stops on switching or closing', () => {

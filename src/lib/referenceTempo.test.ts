@@ -1,5 +1,27 @@
 import { expect, it } from 'vitest';
-import { estimateRecordingTempo, statedTempo } from './referenceTempo';
+import { estimateRecordingTempo, statedTempo, videoTempo } from './referenceTempo';
+import { normalizeSongReference } from '../utils/referenceUtils';
+
+const segment = { url: 'https://youtu.be/00000000001?si=share&t=1m15s' };
+const match = { url: 'https://youtube.com/watch?v=00000000001&start=75', bpm: 88 };
+it('compares equivalent links and prefers the confirmed version when the title agrees or is unavailable', () => {
+  for (const title of ['', '4K Demo 2026', 'Demo 88 BPM']) {
+    expect(videoTempo(segment, match, title)).toEqual({ source: 'other', bpm: 88 });
+  }
+  expect(videoTempo(segment, match, undefined)).toBe('checking');
+  expect(videoTempo(segment, match, 'Demo 92 BPM')).toBe('conflict');
+  expect(videoTempo({ ...segment, bpm: 89 }, match, '')).toBe('conflict');
+});
+
+it('excludes different segments, missing or invalid speeds, and unconfirmed values after a reload', () => {
+  const stale = normalizeSongReference({ ...match, bpmUnconfirmed: true }, new Set());
+  expect(stale?.bpmUnconfirmed).toBe(true);
+  for (const other of [undefined, stale, segment, { ...match, bpm: 420 }, { ...match, url: '00000000001' },
+    { ...match, url: 'youtu.be/00000000002?t=75' }, { ...match, url: 'youtu.be/00000000001?t=invalid' }]) {
+    expect(videoTempo(segment, other, '2026')).toBe('missing');
+    expect(videoTempo(segment, other, '92 BPM')).toEqual({ source: 'title', bpm: 92 });
+  }
+});
 
 it.each([['Demo 83 BPM', 83], ['2026 4K | BPM: 102.5', 102.5], ['演練（８３ＢＰＭ）', 83], ['BPM=120', 120]])(
   'accepts an explicit tempo in %s', (title, bpm) => expect(statedTempo(title)).toBe(bpm));

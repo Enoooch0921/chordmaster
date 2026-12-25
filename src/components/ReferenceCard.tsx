@@ -3,16 +3,17 @@ import { ArrowUpRight, Check, Link2, Mic2, Music2, Play, RotateCcw, Square, X } 
 import { useIsPresent } from 'motion/react';
 import { useYouTubePlayer } from '../hooks/useYouTubePlayer';
 import { formatTime } from '../lib/referencePractice';
-import { statedTempo } from '../lib/referenceTempo';
+import { videoTempo } from '../lib/referenceTempo';
 import ReferenceTempo from './ReferenceTempo';
-import type { AppLanguage, SongReferenceKind } from '../types';
+import type { AppLanguage, SongReference, SongReferenceKind } from '../types';
 import { getYouTubeEmbedUrl, getYouTubeWatchUrl, parseReferenceTime, parseYouTubeReference, withReferenceStart } from '../utils/referenceUtils';
 import './ReferenceCard.css';
 
 interface Props {
   kind: SongReferenceKind;
   language: AppLanguage;
-  url: string;
+  reference: SongReference;
+  other?: SongReference;
   onUrl: (url: string) => void;
   playing: boolean;
   onPlaying: (playing: boolean) => void;
@@ -26,20 +27,24 @@ function useVideoTitle(id?: string) {
   React.useEffect(() => {
     if (!id) return;
     const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), 5500);
+    const timeout = window.setTimeout(() => {
+      controller.abort();
+      setResult({ id, title: '' });
+    }, 5500);
     // Send only the validated video ID. Never include share tokens or song metadata.
     const query = new URLSearchParams({ url: getYouTubeWatchUrl(id), format: 'json' });
     void fetch(`https://www.youtube.com/oembed?${query}`, {
       credentials: 'omit', referrerPolicy: 'no-referrer', signal: controller.signal
     }).then(async response => {
-      if (!response.ok) return;
+      if (!response.ok) return '';
       const data = await response.json();
-      if (!controller.signal.aborted && typeof data?.title === 'string') setResult({ id, title: data.title.trim() });
-    }).catch(() => { /* The video link remains usable without oEmbed. */ })
+      return typeof data?.title === 'string' ? data.title.trim() : '';
+    }).catch(() => '')
+      .then(title => { if (!controller.signal.aborted) setResult({ id, title }); })
       .finally(() => window.clearTimeout(timeout));
     return () => { controller.abort(); window.clearTimeout(timeout); };
   }, [id]);
-  return result && result.id === id ? result.title : '';
+  return result && result.id === id ? result.title : undefined;
 }
 
 function VideoSummary({ id, zh, title }: { id: string; zh: boolean; title: string }) {
@@ -68,7 +73,8 @@ function InlinePlayer({ id, start, label, zh }: { id: string; start: number; lab
   </div>;
 }
 
-export default function ReferenceCard({ kind, language, url, onUrl, playing, onPlaying, bpmDraft, onApplyTempo, children }: Props) {
+export default function ReferenceCard({ kind, language, reference, other, onUrl, playing, onPlaying, bpmDraft, onApplyTempo, children }: Props) {
+  const url = reference.url ?? '';
   const zh = language === 'zh';
   const label = kind === 'band' ? (zh ? '樂團版本' : 'Band Version') : (zh ? '歌手版本' : 'Vocal Version');
   const Icon = kind === 'band' ? Music2 : Mic2;
@@ -148,7 +154,7 @@ export default function ReferenceCard({ kind, language, url, onUrl, playing, onP
         <InlinePlayer key={`${link.videoId}:${start}`} id={link.videoId} start={start} label={previewLabel} zh={zh} />
         <button type="button" onClick={() => onPlaying(false)}><Square size={13} fill="currentColor" />{zh ? '停止試聽' : 'Stop preview'}</button>
       </> : <button type="button" className="ref-play" aria-label={previewLabel} onClick={() => onPlaying(true)}>
-        <VideoSummary key={link.videoId} id={link.videoId} zh={zh} title={title} />
+        <VideoSummary key={link.videoId} id={link.videoId} zh={zh} title={title ?? ''} />
       </button>}
       <a href={getYouTubeWatchUrl(link.videoId, start)} target="_blank" rel="noopener noreferrer" onClick={() => onPlaying(false)}
         title={zh ? '在 YouTube 開啟' : 'Open on YouTube'} aria-label={zh ? '在 YouTube 開啟' : 'Open on YouTube'}>
@@ -172,6 +178,8 @@ export default function ReferenceCard({ kind, language, url, onUrl, playing, onP
     </div>
     {invalidTime && <p role="alert">{zh ? '請輸入秒數或分:秒，例如 1:15。' : 'Enter seconds or m:ss, e.g. 1:15.'}</p>}
     <ReferenceTempo key={url} zh={zh} label={label} draft={bpmDraft} onApply={onApplyTempo}
-      titleBpm={showingInput ? null : statedTempo(title)} />
+      otherLabel={kind === 'band' ? (zh ? '歌手版本' : 'Vocal version') : (zh ? '樂團版本' : 'Band version')}
+      unconfirmed={reference.bpmUnconfirmed && Number(bpmDraft) === reference.bpm}
+      video={showingInput || time !== null || link?.start === null ? null : videoTempo(reference, other, title)} />
   </section>;
 }
