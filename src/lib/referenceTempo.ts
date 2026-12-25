@@ -1,4 +1,5 @@
 import type { SongReference } from '../types';
+import { estimateRecordingKey, type RecordingKey } from './referenceKey';
 import { sameVideoSegment } from '../utils/referenceUtils';
 import { MAX_TEMPO_BPM, MIN_TEMPO_BPM } from '../utils/tempoUtils';
 
@@ -113,7 +114,8 @@ export function estimateRecordingTempo(mono: Float32Array): number | null {
 }
 
 /** No playback graph, object URL, network request or persistent file handle. */
-export async function analyzeRecording(file: File, signal: AbortSignal): Promise<number | null> {
+export interface RecordingAnalysis { bpm: number | null; key: RecordingKey | null }
+export async function analyzeRecording(file: File, signal: AbortSignal): Promise<RecordingAnalysis | null> {
   if (!file.size || file.size > MAX_RECORDING_MB * 1024 ** 2) throw new Error('size');
   const bytes = await file.arrayBuffer();
   if (signal.aborted) return null;
@@ -127,5 +129,5 @@ export async function analyzeRecording(file: File, signal: AbortSignal): Promise
     const samples = audio.getChannelData(channel);
     for (let i = 0; i < length; i++) mono[i] += samples[start + i] / audio.numberOfChannels;
   }
-  return estimateRecordingTempo(mono);
+  return { bpm: estimateRecordingTempo(mono), key: estimateRecordingKey(mono) };
 }

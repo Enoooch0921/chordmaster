@@ -9,14 +9,14 @@ const url = 'https://youtu.be/00000000001?si=example&t=75s';
 const original: Song = { title: 'Demo', tempo: 120, originalKey: 'C', currentKey: 'C', timeSignature: '4/4', sections: [],
   references: { band: { url, bpm: 88, key: 'D' }, vocal: { url: '00000000002' } } };
 const change = vi.fn(), stopToolbar = vi.fn();
-function Form() {
-  const [song, setSong] = React.useState(original);
+function Form({ initial = original }: { initial?: Song }) {
+  const [song, setSong] = React.useState(initial);
   return <SongMetadataPanel song={song} language="zh" onChange={next => { change(next); setSong(next); }}
     presentation="popover" onPreviewReference={stopToolbar} deviceLayout="phone" />;
 }
 const band = () => within(screen.getByRole('group', { name: '樂團版本' }));
-const mount = () => {
-  const view = render(<Form />);
+const mount = (initial = original) => {
+  const view = render(<Form initial={initial} />);
   fireEvent.click(screen.getByRole('tab', { name: '參考音源' }));
   return view;
 };
@@ -33,6 +33,44 @@ function pasteVocal(value: string) {
   fireEvent.change(vocal.getByPlaceholderText('貼上 YouTube 連結'), { target: { value } });
   return vocal;
 }
+
+it('offers a confirmed segment key without touching BPM, the other recording or song keys', async () => {
+  mount();
+  const vocal = pasteVocal(url);
+  const input = vocal.getByLabelText('BPM');
+  fireEvent.change(input, { target: { value: '98' } });
+  fireEvent.blur(input);
+  expect((await vocal.findByText('D 大調')).parentElement).toHaveTextContent('樂團版本');
+  fireEvent.click(vocal.getByRole('button', { name: '套用調性' }));
+  expect(change.mock.lastCall?.[0]).toEqual({ ...original, references: { ...original.references, vocal: { url, bpm: 98, key: 'D' } } });
+  expect(vocal.queryByRole('button', { name: '套用調性' })).toBeNull();
+});
+
+it.each(['major', 'minor'] as const)('only applies a title key that matches the current %s mode', async currentKeyMode => {
+  vi.mocked(fetch).mockImplementation(async () => new Response(JSON.stringify({ title: 'Demo F# minor 104 BPM' })));
+  mount({ ...original, currentKeyMode });
+  const vocal = within(screen.getByRole('group', { name: '歌手版本' }));
+  expect(await vocal.findByText('F# 小調')).toBeInTheDocument();
+  expect(band().queryByText('F# 小調')).toBeNull();
+  expect(change).not.toHaveBeenCalled();
+  if (currentKeyMode === 'major') {
+    expect(vocal.getByText(/無法套用/)).toBeInTheDocument();
+    expect(vocal.queryByRole('button', { name: '套用調性' })).toBeNull();
+  } else {
+    fireEvent.click(vocal.getByRole('button', { name: '套用調性' }));
+    expect(change.mock.lastCall?.[0].references.vocal).toEqual({ url: '00000000002', key: 'F#' });
+    expect(vocal.getByRole('button', { name: 'F#m' })).toBeInTheDocument();
+  }
+});
+
+it('accepts key-only audio with no link and preserves the manually set tempo', async () => {
+  vi.spyOn(tempo, 'analyzeRecording').mockResolvedValueOnce({ bpm: null, key: { key: 'G', mode: 'major' } });
+  mount({ ...original, references: { band: { bpm: 112 } } });
+  const picker = band().getByLabelText('樂團版本 音檔測速與調性');
+  fireEvent.change(picker, { target: { files: [new File(['test'], 'sample.wav')] } });
+  fireEvent.click(await band().findByRole('button', { name: '套用調性' }));
+  expect(change.mock.lastCall?.[0].references).toEqual({ band: { bpm: 112, key: 'G' } });
+});
 
 it('looks up another version by ID and start, labels the source, and only saves after applying', async () => {
   mount();
@@ -89,17 +127,18 @@ it('offers a unique title BPM without making additional requests or overwriting 
 });
 
 it('ignores obsolete estimates, applies only the selected speed and keeps BPM on later link entry', async () => {
-  let finish!: (bpm: number) => void;
-  vi.spyOn(tempo, 'analyzeRecording').mockReturnValueOnce(new Promise(resolve => { finish = resolve; })).mockResolvedValueOnce(160);
+  let finish!: (value: tempo.RecordingAnalysis) => void;
+  vi.spyOn(tempo, 'analyzeRecording').mockReturnValueOnce(new Promise(resolve => { finish = resolve; })).mockResolvedValueOnce({ bpm: 160, key: null });
   mount();
   const vocal = within(screen.getByRole('group', { name: '歌手版本' }));
   fireEvent.click(vocal.getByRole('button', {name: '清除歌手版本連結'}));
-  const input = vocal.getByLabelText('歌手版本 選擇音檔測速');
+  const input = vocal.getByLabelText('歌手版本 音檔測速與調性');
   const file = new File(['test'], 'sample.wav', { type: 'audio/wav' });
   fireEvent.change(input, { target: { files: [file] } });
   fireEvent.drop(input.parentElement!, { dataTransfer: { files: [file] } });
   expect(await vocal.findByText('160 BPM')).toBeInTheDocument();
-  await act(async () => finish(110));
+  await act(async () => finish({ bpm: 110, key: { key: 'G', mode: 'major' } }));
+  expect(vocal.queryByText('G 大調')).toBeNull();
   expect(vocal.queryByText('110 BPM')).toBeNull();
   expect(vocal.getByLabelText('BPM')).toHaveValue('');
   fireEvent.click(vocal.getByRole('button', { name: '½×' }));
@@ -132,7 +171,7 @@ it('does not overwrite a valid link with a malformed replacement or invalid star
   fireEvent.click(band().getByRole('button', { name: '套用連結' }));
   expect(band().getByLabelText('起播')).toHaveValue('0:50');
   fireEvent.click(band().getByRole('button', { name: '清除樂團版本連結' }));
-  expect(change.mock.lastCall?.[0].references).toEqual({ band: { key: 'D', bpm: 88, bpmUnconfirmed: true }, vocal: original.references!.vocal });
+  expect(change.mock.lastCall?.[0].references).toEqual({ band: { key: 'D', keyUnconfirmed: true, bpm: 88, bpmUnconfirmed: true }, vocal: original.references!.vocal });
 });
 
 it('loads one official embed only by request, handles WebView errors and stops on switching or closing', () => {

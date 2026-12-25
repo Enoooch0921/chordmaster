@@ -14,6 +14,7 @@ import CapoPicker from './CapoPicker';
 import { CompactSegmentedControl, CompactToggleSwitch } from './SetlistCompactControls';
 import ReferenceCard from './ReferenceCard';
 import { sameVideoSegment } from '../utils/referenceUtils';
+import { currentKeyMode } from '../utils/keyMode';
 import { formatInitialCaps } from '../utils/textUtils';
 import { estimateTapTempo, getRecentTapTimes, resolveTapTempoDisplayBpm, type TapTempoLockState } from '../utils/tapTempoUtils';
 import { formatTempoBpm, isValidTempoDraft, normalizeTempoBpm, sanitizeTempoInput } from '../utils/tempoUtils';
@@ -465,6 +466,7 @@ const SongMetadataPanel: React.FC<SongMetadataPanelProps> = ({
     const currentReference = currentReferences[kind] ?? {};
     const nextReference = { ...currentReference, ...updates };
     const cleanReference: SongReference = {};
+    const changedSegment = 'url' in updates && currentReference.url && !sameVideoSegment(currentReference.url, updates.url);
 
     if (nextReference.url?.trim()) {
       cleanReference.url = nextReference.url;
@@ -472,14 +474,14 @@ const SongMetadataPanel: React.FC<SongMetadataPanelProps> = ({
 
     if (nextReference.key) {
       cleanReference.key = nextReference.key;
+      if (!('key' in updates) && (currentReference.keyUnconfirmed || changedSegment)) cleanReference.keyUnconfirmed = true;
     }
 
     if (typeof nextReference.bpm === 'number') {
       cleanReference.bpm = nextReference.bpm;
       // Keep the user's number, but never attribute it to a different segment.
       // Clearing and then pasting another link must preserve this guard too.
-      if (!('bpm' in updates) && (currentReference.bpmUnconfirmed ||
-        ('url' in updates && currentReference.url && !sameVideoSegment(currentReference.url, updates.url)))) {
+      if (!('bpm' in updates) && (currentReference.bpmUnconfirmed || changedSegment)) {
         cleanReference.bpmUnconfirmed = true;
       }
     }
@@ -544,7 +546,10 @@ const SongMetadataPanel: React.FC<SongMetadataPanelProps> = ({
     const zh = language === 'zh';
     return (
       <ReferenceCard key={`${song.id}:${kind}`} kind={kind} reference={reference} language={language}
-        other={referenceBpmDrafts[otherKind] === formatTempoBpm(other?.bpm) ? other : undefined}
+        other={referenceBpmDrafts[otherKind] === formatTempoBpm(other?.bpm) ? other : { ...other, bpm: undefined }}
+        mode={currentKeyMode(song)} onApplyKey={key => {
+          if (!reference.key || (reference.keyUnconfirmed && reference.key === key)) updateReference(kind, { key });
+        }}
         bpmDraft={bpmDraft} onApplyTempo={bpm => commitReferenceBpmDraft(kind, String(bpm), true)}
         onUrl={value => {
           const timer = referenceBpmCommitTimeoutsRef.current[kind];
@@ -562,6 +567,7 @@ const SongMetadataPanel: React.FC<SongMetadataPanelProps> = ({
           <div><span>{zh ? '調性' : 'Key'}</span>
             <KeyPicker
               value={reference.key ?? null}
+              mode={currentKeyMode(song)}
               onChange={(key) => updateReference(kind, { key: key ?? undefined })}
               label={zh ? '音源調性' : 'Reference Key'}
               triggerLabel={!reference.key ? (zh ? '未設定' : 'Not set') : undefined}

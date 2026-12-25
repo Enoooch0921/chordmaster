@@ -208,7 +208,8 @@ export const resolveSetlistSongCapo = (
 };
 
 const sameRecording = (a?: SongReference, b?: SongReference) =>
-  a?.url === b?.url && a?.key === b?.key && a?.bpm === b?.bpm && a?.bpmUnconfirmed === b?.bpmUnconfirmed;
+  a?.url === b?.url && a?.key === b?.key && a?.bpm === b?.bpm
+  && a?.bpmUnconfirmed === b?.bpmUnconfirmed && a?.keyUnconfirmed === b?.keyUnconfirmed;
 
 // The server merges only score fields, so an old marker can remain after a
 // reconciliation. A recording matching the agreed baseline follows the library.

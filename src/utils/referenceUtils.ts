@@ -108,6 +108,7 @@ export function normalizeSongReference(reference: unknown, validKeys: Set<string
 
   if (typeof raw.key === 'string' && validKeys.has(raw.key)) {
     normalized.key = raw.key as Key;
+    if (raw.keyUnconfirmed === true) normalized.keyUnconfirmed = true;
   }
 
   normalized.bpm = normalizeReferenceBpm(raw.bpm);

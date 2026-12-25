@@ -4,8 +4,9 @@ import { useIsPresent } from 'motion/react';
 import { useYouTubePlayer } from '../hooks/useYouTubePlayer';
 import { formatTime } from '../lib/referencePractice';
 import { videoTempo } from '../lib/referenceTempo';
+import { videoKey } from '../lib/referenceKey';
 import ReferenceTempo from './ReferenceTempo';
-import type { AppLanguage, SongReference, SongReferenceKind } from '../types';
+import type { AppLanguage, Key, SongReference, SongReferenceKind, TonalMode } from '../types';
 import { getYouTubeEmbedUrl, getYouTubeWatchUrl, parseReferenceTime, parseYouTubeReference, withReferenceStart } from '../utils/referenceUtils';
 import './ReferenceCard.css';
 
@@ -14,6 +15,8 @@ interface Props {
   language: AppLanguage;
   reference: SongReference;
   other?: SongReference;
+  mode: TonalMode;
+  onApplyKey: (key: Key) => void;
   onUrl: (url: string) => void;
   playing: boolean;
   onPlaying: (playing: boolean) => void;
@@ -73,7 +76,7 @@ function InlinePlayer({ id, start, label, zh }: { id: string; start: number; lab
   </div>;
 }
 
-export default function ReferenceCard({ kind, language, reference, other, onUrl, playing, onPlaying, bpmDraft, onApplyTempo, children }: Props) {
+export default function ReferenceCard({ kind, language, reference, other, mode, onApplyKey, onUrl, playing, onPlaying, bpmDraft, onApplyTempo, children }: Props) {
   const url = reference.url ?? '';
   const zh = language === 'zh';
   const label = kind === 'band' ? (zh ? '樂團版本' : 'Band Version') : (zh ? '歌手版本' : 'Vocal Version');
@@ -91,6 +94,7 @@ export default function ReferenceCard({ kind, language, reference, other, onUrl,
   const valid = candidate && candidate.start !== null;
   const invalidTime = time !== null && parseReferenceTime(time) === null;
   const showingInput = !link || editing;
+  const canSuggest = !showingInput && time === null && link?.start !== null;
   const canPlay = link && !showingInput && present;
   const previewLabel = zh ? `試聽${label}` : `Preview ${label}`;
 
@@ -180,6 +184,8 @@ export default function ReferenceCard({ kind, language, reference, other, onUrl,
     <ReferenceTempo key={url} zh={zh} label={label} draft={bpmDraft} onApply={onApplyTempo}
       otherLabel={kind === 'band' ? (zh ? '歌手版本' : 'Vocal version') : (zh ? '樂團版本' : 'Band version')}
       unconfirmed={reference.bpmUnconfirmed && Number(bpmDraft) === reference.bpm}
-      video={showingInput || time !== null || link?.start === null ? null : videoTempo(reference, other, title)} />
+      video={canSuggest ? videoTempo(reference, other, title) : null}
+      videoKey={canSuggest ? videoKey(reference, other, title, mode) : null}
+      mode={mode} currentKey={reference.key} confirmKey={Boolean(canSuggest && reference.keyUnconfirmed)} onApplyKey={onApplyKey} />
   </section>;
 }
