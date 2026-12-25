@@ -29,6 +29,13 @@ const pass = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
 beforeEach(() => { localStorage.clear(); vi.useFakeTimers(); });
 afterEach(() => vi.useRealTimers());
 
+it('honours the saved recording start in the toolbar and external fallback', () => {
+  const { container } = open({ ...song, references: { band: { url: `https://youtu.be/${VIDEO}?si=share&t=2m5s` } } });
+  expect(container.querySelector('iframe')?.src).toContain('start=125');
+  pass(8100);
+  expect(screen.getByRole('link', { name: '在 YouTube 開啟' })).toHaveAttribute('href', `https://www.youtube.com/watch?v=${VIDEO}&t=125s`);
+});
+
 it('only asks for rates YouTube really plays', () => {
   expect(snapRate(61.5 / 60.5)).toBe(1);
   expect(snapRate(0.1)).toBe(0.25);

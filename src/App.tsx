@@ -3076,6 +3076,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
       : kind === 'band' ? 'Band' : 'Vocal'
   );
   const openReferencePlayer = (kind: SongReferenceKind) => {
+    if (previewMetaEditTarget?.field === 'metadata') setPreviewMetaEditTarget(null);
     setActiveReferenceKind(kind);
   };
   const renderReferenceButtons = (
@@ -15943,6 +15944,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                     ? buildJianpuPitchContext(activeSetlistPreviewSong) : undefined)
                 ) : undefined}
                 showReferenceFields={fullSongSettings}
+                onPreviewReference={() => setActiveReferenceKind(null)}
                 setlistSongInfo={isSetlistMode && previewMetaEditTarget.field === 'metadata'}
                 onChange={handlePreviewWysiwygEditorChange}
                 saveMetadata={isSetlistMode && canArrangeJoinedSetlist ? saveJoinedSongMetadata : undefined}

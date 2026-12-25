@@ -26,6 +26,7 @@ beforeEach(()=>{
 const live=()=> (state.refresh.mock.calls.at(-1) as unknown as [{workspace:WorkspaceSnapshot}])[0].workspace;
 const mount=async()=>{if(state.cloud)localStorage.setItem('chordmaster.active-library.personal-user.v1','personal');render(<MemoryRouter><ToastProvider><App/></ToastProvider></MemoryRouter>);await screen.findByRole('button',{name:'預覽歌單 → 歌曲庫'}, {timeout:6000});};
 it('edits the selected occurrence in the full song panel and only updates the library after a comparison', async () => {
+  vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Offline test'));
   const fixture = state.fixture!, entry = fixture.setlists[0].songs[0];
   entry.overrideKey = 'E';
   entry.capo = 2;

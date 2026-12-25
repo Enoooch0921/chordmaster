@@ -55,6 +55,7 @@ interface PreviewWysiwygEditorProps {
   onJianpuInputAbsoluteChange?: (value: boolean) => void;
   showReferenceFields?: boolean;
   setlistSongInfo?: boolean;
+  onPreviewReference?: () => void;
   onChange: (song: Song) => void;
   saveMetadata?: (previous: Song, next: Song) => Promise<void>;
   onKeyChange: (key: Key, mode?: TonalMode) => void;
@@ -327,6 +328,7 @@ export default function PreviewWysiwygEditor({
   onJianpuInputAbsoluteChange,
   showReferenceFields = true,
   setlistSongInfo = false,
+  onPreviewReference,
   onChange,
   saveMetadata,
   onKeyChange,
@@ -982,6 +984,7 @@ export default function PreviewWysiwygEditor({
       jianpuInputAbsolute={jianpuInputAbsolute}
       onJianpuInputAbsoluteChange={onJianpuInputAbsoluteChange}
       showReferenceFields={showReferenceFields}
+      onPreviewReference={onPreviewReference}
       variant={usesFullSongInfoPanel ? 'default' : 'preview-header'}
       presentation={deviceLayout === 'desktop' ? 'popover' : 'embedded'}
       deviceLayout={deviceLayout}

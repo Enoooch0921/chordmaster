@@ -12,7 +12,7 @@ import { getUiCopy } from '../constants/i18n';
 import KeyPicker from './KeyPicker';
 import CapoPicker from './CapoPicker';
 import { CompactSegmentedControl, CompactToggleSwitch } from './SetlistCompactControls';
-import { parseYouTubeVideoId } from '../utils/referenceUtils';
+import ReferenceCard from './ReferenceCard';
 import { formatInitialCaps } from '../utils/textUtils';
 import { estimateTapTempo, getRecentTapTimes, resolveTapTempoDisplayBpm, type TapTempoLockState } from '../utils/tapTempoUtils';
 import { formatTempoBpm, isValidTempoDraft, normalizeTempoBpm, sanitizeTempoInput } from '../utils/tempoUtils';
@@ -39,6 +39,7 @@ interface SongMetadataPanelProps {
   jianpuInputAbsolute?: boolean;
   onJianpuInputAbsoluteChange?: (value: boolean) => void;
   showReferenceFields?: boolean;
+  onPreviewReference?: () => void;
   variant?: 'default' | 'preview-header';
   presentation?: 'embedded' | 'popover';
   deviceLayout?: PreviewEditorDeviceLayout;
@@ -276,6 +277,7 @@ const SongMetadataPanel: React.FC<SongMetadataPanelProps> = ({
   jianpuInputAbsolute,
   onJianpuInputAbsoluteChange,
   showReferenceFields = true,
+  onPreviewReference,
   variant = 'default',
   presentation = 'embedded',
   deviceLayout = 'desktop',
@@ -290,14 +292,17 @@ const SongMetadataPanel: React.FC<SongMetadataPanelProps> = ({
   const [tempoDraft, setTempoDraft] = React.useState(formatTempoBpm(song.tempo));
   const [referenceBpmDrafts, setReferenceBpmDrafts] = React.useState<Record<SongReferenceKind, string>>(() => getReferenceBpmDrafts(song));
   const [activeReferenceTapKind, setActiveReferenceTapKind] = React.useState<SongReferenceKind>('band');
+  const [previewKind, setPreviewKind] = React.useState<SongReferenceKind | null>(null);
   const [layoutMode, setLayoutMode] = React.useState<MetadataLayoutMode>('wide');
   // Keep only the core fields visible by default; everything else lives in a
   // collapsible "advanced" block so the panel stays compact on small laptops.
   const [isAdvancedOpen, setIsAdvancedOpen] = React.useState(initialAdvancedOpen);
+  React.useEffect(() => { setPreviewKind(null); }, [song.id, isAdvancedOpen, showReferenceFields]);
   const [activeSection, setActiveSection] = React.useState<'details' | 'layout' | 'references'>('details');
   const tabContentRef = React.useRef<HTMLDivElement>(null);
   useContentSwitchMotion(tabContentRef, activeSection, deviceLayout === 'phone' || presentation === 'popover');
   const selectSection = (section: 'details' | 'layout' | 'references') => {
+    setPreviewKind(null);
     const scroller = panelRef.current?.closest<HTMLElement>('[data-preview-metadata-scroll], [data-mobile-metadata-scroll]');
     if (scroller) scroller.scrollTop = 0;
     setActiveSection(section);
@@ -526,41 +531,21 @@ const SongMetadataPanel: React.FC<SongMetadataPanelProps> = ({
     const reference = song.references?.[kind] ?? {};
     const bpmDraft = referenceBpmDrafts[kind] ?? '';
     const url = reference.url ?? '';
-    const videoId = parseYouTubeVideoId(url);
-    const hasInvalidUrl = url.trim().length > 0 && !videoId;
-    const label = language === 'zh'
-      ? kind === 'band' ? '樂團版本' : '歌手版本'
-      : kind === 'band' ? 'Band Version' : 'Vocal Version';
-
+    const zh = language === 'zh';
     return (
-      <div role="group" aria-label={label} className="grid grid-cols-12 items-center gap-1.5">
-        <div className="col-span-12 flex min-w-0 items-center gap-1.5 sm:col-span-12 lg:col-span-2">
-          <div className="min-w-0 truncate text-[11px] font-bold text-gray-600">{label}</div>
-          {hasInvalidUrl ? (
-            <span className="shrink-0 rounded-full bg-rose-50 px-1.5 py-0.5 text-[10px] font-semibold text-rose-600 ring-1 ring-rose-100">
-              {language === 'zh' ? '無效' : 'Invalid'}
-            </span>
-          ) : videoId ? (
-            <span className="shrink-0 rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 ring-1 ring-emerald-100">
-              YouTube
-            </span>
-          ) : null}
-        </div>
-
-        <div className="col-span-12 grid grid-cols-12 gap-1.5 lg:col-span-10">
-          <input
-            type="url"
-            value={url}
-            onChange={(event) => updateReference(kind, { url: event.target.value })}
-            placeholder={language === 'zh' ? '貼上 YouTube 連結' : 'Paste YouTube URL'}
-            className="col-span-12 h-7 min-w-0 rounded-lg border border-gray-300 bg-white px-2 text-[12px] font-medium text-gray-700 outline-none transition-colors focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500 sm:col-span-6 xl:col-span-7"
-          />
-
-          <div className="col-span-4 sm:col-span-2">
+      <ReferenceCard key={`${song.id}:${kind}`} kind={kind} url={url} language={language}
+        onUrl={value => updateReference(kind, { url: value })} playing={previewKind === kind}
+        onPlaying={active => {
+          if (active) { onPreviewReference?.(); setPreviewKind(kind); }
+          else setPreviewKind(current => current === kind ? null : current);
+        }}>
+          <div><span>{zh ? '調性' : 'Key'}</span>
             <KeyPicker
               value={reference.key ?? null}
               onChange={(key) => updateReference(kind, { key: key ?? undefined })}
-              label={language === 'zh' ? 'Reference 調性' : 'Reference Key'}
+              label={zh ? '音源調性' : 'Reference Key'}
+              triggerLabel={!reference.key ? (zh ? '未設定' : 'Not set') : undefined}
+              language={language}
               originalKey={song.originalKey}
               clearLabel={language === 'zh' ? '清除' : 'Clear'}
               align="left"
@@ -572,7 +557,7 @@ const SongMetadataPanel: React.FC<SongMetadataPanelProps> = ({
             />
           </div>
 
-          <input
+          <label>BPM<input
             type="text"
             inputMode="decimal"
             pattern="[0-9]*[.]?[0-9]{0,2}"
@@ -587,10 +572,10 @@ const SongMetadataPanel: React.FC<SongMetadataPanelProps> = ({
             }}
             onBlur={() => commitReferenceBpmDraft(kind, referenceBpmDrafts[kind] ?? '')}
             placeholder="BPM"
-            className="col-span-4 h-7 min-w-[4.75rem] rounded-lg border border-gray-300 bg-white px-2 text-[12px] font-medium text-gray-700 outline-none transition-colors focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500 sm:col-span-2 xl:col-span-1"
-          />
+            className="w-full min-w-0"
+          /></label>
 
-          <div className="col-span-4 sm:col-span-2">
+          <div><span>{zh ? '點按測速' : 'Tap tempo'}</span>
             <TapTempoButton
               ref={kind === 'band' ? bandTapButtonRef : vocalTapButtonRef}
               language={language}
@@ -598,8 +583,7 @@ const SongMetadataPanel: React.FC<SongMetadataPanelProps> = ({
               onApply={(bpm) => updateReferenceBpmDraft(kind, String(bpm), REFERENCE_BPM_TAP_COMMIT_DELAY_MS)}
             />
           </div>
-        </div>
-      </div>
+      </ReferenceCard>
     );
   };
 
@@ -929,7 +913,7 @@ const SongMetadataPanel: React.FC<SongMetadataPanelProps> = ({
         <div className="text-[11px] font-semibold text-gray-500">{language === 'zh' ? '參考音源' : 'Reference'}</div>
         <div className="h-px flex-1 bg-gray-200" />
       </div>
-      <div className={isPhoneLayout ? 'mt-3 space-y-5' : 'mt-1.5 space-y-1.5'}>
+      <div className="song-info-references mt-2">
         {renderReferenceEditor('band')}
         {renderReferenceEditor('vocal')}
       </div>

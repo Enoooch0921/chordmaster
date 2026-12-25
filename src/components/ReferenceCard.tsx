@@ -1,0 +1,165 @@
+import React from 'react';
+import { ArrowUpRight, Check, Link2, Mic2, Music2, Play, RotateCcw, Square, X } from 'lucide-react';
+import { useIsPresent } from 'motion/react';
+import { useYouTubePlayer } from '../hooks/useYouTubePlayer';
+import { formatTime } from '../lib/referencePractice';
+import type { AppLanguage, SongReferenceKind } from '../types';
+import { getYouTubeEmbedUrl, getYouTubeWatchUrl, parseReferenceTime, parseYouTubeReference, withReferenceStart } from '../utils/referenceUtils';
+import './ReferenceCard.css';
+
+interface Props {
+  kind: SongReferenceKind;
+  language: AppLanguage;
+  url: string;
+  onUrl: (url: string) => void;
+  playing: boolean;
+  onPlaying: (playing: boolean) => void;
+  children: React.ReactNode;
+}
+
+function VideoSummary({ id, zh }: { id: string; zh: boolean }) {
+  const [title, setTitle] = React.useState('');
+  const [broken, setBroken] = React.useState(false);
+  React.useEffect(() => {
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 5500);
+    // Send only the validated video ID. Never include share tokens or song metadata.
+    const query = new URLSearchParams({ url: getYouTubeWatchUrl(id), format: 'json' });
+    void fetch(`https://www.youtube.com/oembed?${query}`, {
+      credentials: 'omit', referrerPolicy: 'no-referrer', signal: controller.signal
+    }).then(async response => {
+      if (!response.ok) return;
+      const data = await response.json();
+      if (!controller.signal.aborted && typeof data?.title === 'string') setTitle(data.title.trim());
+    }).catch(() => { /* The video link remains usable without oEmbed. */ })
+      .finally(() => window.clearTimeout(timeout));
+    return () => { controller.abort(); window.clearTimeout(timeout); };
+  }, [id]);
+  return <>
+    <span className="ref-art">
+      {!broken && <img alt="" referrerPolicy="no-referrer" src={`https://i.ytimg.com/vi/${id}/mqdefault.jpg`} onError={() => setBroken(true)} />}
+      <span><Play size={14} fill="currentColor" /></span>
+    </span>
+    <span className="ref-caption"><strong>{title || `YouTube · ${id}`}</strong>
+      <span>{zh ? '試聽' : 'Preview'}</span>
+    </span>
+  </>;
+}
+
+function InlinePlayer({ id, start, label, zh }: { id: string; start: number; label: string; zh: boolean }) {
+  const player = useYouTubePlayer(() => {});
+  const [failed, setFailed] = React.useState(false);
+  return <div className="ref-inline-player">
+    <iframe title={label} src={getYouTubeEmbedUrl(id, start, true)} ref={player.iframeRef}
+      referrerPolicy="strict-origin-when-cross-origin" allow="autoplay; encrypted-media; picture-in-picture"
+      allowFullScreen onError={() => setFailed(true)} />
+    {(failed || player.errorCode !== null || player.timedOut) && <p role="status">
+      {zh ? '無法嵌入播放，請在 YouTube 開啟。' : 'Cannot load this player. Open the video on YouTube.'}
+    </p>}
+  </div>;
+}
+
+export default function ReferenceCard({ kind, language, url, onUrl, playing, onPlaying, children }: Props) {
+  const zh = language === 'zh';
+  const label = kind === 'band' ? (zh ? '樂團版本' : 'Band Version') : (zh ? '歌手版本' : 'Vocal Version');
+  const Icon = kind === 'band' ? Music2 : Mic2;
+  const present = useIsPresent();
+  const [editing, setEditing] = React.useState(false);
+  const [draft, setDraft] = React.useState(url);
+  const [time, setTime] = React.useState<string | null>(null);
+  const input = React.useRef<HTMLInputElement>(null);
+  const preview = React.useRef<HTMLDivElement>(null);
+  const link = parseYouTubeReference(url);
+  const start = link?.start ?? 0;
+  const candidate = parseYouTubeReference(draft);
+  const valid = candidate && candidate.start !== null;
+  const invalidTime = time !== null && parseReferenceTime(time) === null;
+  const showingInput = !link || editing;
+  const canPlay = link && !showingInput && present;
+  const previewLabel = zh ? `試聽${label}` : `Preview ${label}`;
+
+  React.useEffect(() => { setDraft(url); setTime(null); setEditing(false); }, [url]);
+  React.useEffect(() => {
+    if (editing) { input.current?.focus(); input.current?.select(); }
+  }, [editing]);
+  React.useEffect(() => {
+    if (playing) preview.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [playing]);
+
+  const saveUrl = (value: string) => {
+    const parsed = parseYouTubeReference(value);
+    if (!parsed || parsed.start === null) return;
+    onPlaying(false);
+    onUrl(value.trim());
+    setEditing(false);
+  };
+  const cancel = () => { setDraft(url); setEditing(false); };
+  const changeStart = (seconds: number) => {
+    setTime(null);
+    if (link?.start === seconds) return;
+    onPlaying(false);
+    onUrl(withReferenceStart(url, seconds));
+  };
+
+  return <section className="ref-card" role="group" aria-label={label}>
+    <header>
+      <h4><Icon size={16} aria-hidden="true" />{label}</h4>
+      {link && !editing && <button type="button" onClick={() => { onPlaying(false); setEditing(true); }}>
+        <Link2 size={14} />{zh ? '更換連結' : 'Change link'}
+      </button>}
+      {url && <button type="button" className="ref-clear" aria-label={zh ? `清除${label}連結` : `Clear ${label} link`}
+        title={zh ? '清除連結' : 'Clear link'} onClick={() => { onPlaying(false); onUrl(''); }}><X size={16} /></button>}
+    </header>
+    {showingInput && <div className="ref-entry">
+      <input ref={input} type="url" inputMode="url" autoComplete="off" spellCheck={false} value={draft}
+        aria-label={`${label} YouTube`} aria-invalid={Boolean(draft && !valid)}
+        placeholder={zh ? '貼上 YouTube 連結' : 'Paste YouTube URL'}
+        onChange={e => {
+          const value = e.currentTarget.value;
+          setDraft(value);
+          // A complete pasted link is immediately usable. Do not commit a
+          // partially typed replacement while its query string is being entered.
+          if (!editing && ((e.nativeEvent as InputEvent).inputType === 'insertFromPaste'
+            || (!draft && value.length > 1))) saveUrl(value);
+        }}
+        onBlur={() => { if (!editing && valid) saveUrl(draft); }}
+        onKeyDown={e => {
+          if (e.nativeEvent.isComposing) return;
+          if (e.key === 'Enter') { e.preventDefault(); saveUrl(draft); }
+          if (e.key === 'Escape') { e.stopPropagation(); cancel(); }
+        }} />
+      {editing && <button type="button" onClick={cancel}>{zh ? '取消' : 'Cancel'}</button>}
+      {(editing || valid) && <button type="button" className="ref-apply" disabled={!valid} aria-label={zh ? '套用連結' : 'Apply link'} onClick={() => saveUrl(draft)}><Check size={17} /></button>}
+      {draft && !valid && <p role="alert">{candidate ? (zh ? '請確認網址中的起播時間。' : 'Check the start time in the link.')
+        : (zh ? '請貼上有效的 YouTube 影片連結。' : 'Enter a valid YouTube video link.')}</p>}
+    </div>}
+    {canPlay && <div ref={preview} className="ref-preview">
+      {playing ? <>
+        <InlinePlayer key={`${link.videoId}:${start}`} id={link.videoId} start={start} label={previewLabel} zh={zh} />
+        <button type="button" onClick={() => onPlaying(false)}><Square size={13} fill="currentColor" />{zh ? '停止試聽' : 'Stop preview'}</button>
+      </> : <button type="button" className="ref-play" aria-label={previewLabel} onClick={() => onPlaying(true)}>
+        <VideoSummary key={link.videoId} id={link.videoId} zh={zh} />
+      </button>}
+      <a href={getYouTubeWatchUrl(link.videoId, start)} target="_blank" rel="noopener noreferrer" onClick={() => onPlaying(false)}
+        title={zh ? '在 YouTube 開啟' : 'Open on YouTube'} aria-label={zh ? '在 YouTube 開啟' : 'Open on YouTube'}>
+        {playing && 'YouTube'}<ArrowUpRight size={17} />
+      </a>
+    </div>}
+    <div className="ref-controls">
+      {children}
+      {link && <div className="ref-start">
+        <label>{zh ? '起播' : 'Start'}<input type="text" inputMode="text" aria-invalid={invalidTime || undefined}
+          value={time ?? formatTime(start)} onFocus={e => e.target.select()}
+          onChange={e => setTime(e.target.value)}
+          onBlur={() => { if (time !== null && !invalidTime) changeStart(parseReferenceTime(time)!); }}
+          onKeyDown={e => {
+            if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); }
+            if (e.key === 'Escape') { e.stopPropagation(); setTime(null); }
+          }} /></label>
+        <button type="button" aria-label={zh ? '起播歸零' : 'Reset start time'} title={zh ? '起播歸零' : 'Reset start time'}
+          disabled={!start && time === null} onMouseDown={e => e.preventDefault()} onClick={() => changeStart(0)}><RotateCcw size={14}/></button>
+      </div>}
+    </div>
+    {invalidTime && <p role="alert">{zh ? '請輸入秒數或分:秒，例如 1:15。' : 'Enter seconds or m:ss, e.g. 1:15.'}</p>}
+  </section>;
+}

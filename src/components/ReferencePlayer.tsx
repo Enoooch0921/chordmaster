@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import { AppLanguage, Key, Song, SongReferenceKind } from '../types';
 import { getTransposeOffset } from '../utils/musicUtils';
-import { getYouTubeEmbedUrl, parseYouTubeVideoId } from '../utils/referenceUtils';
+import { getYouTubeEmbedUrl, getYouTubeWatchUrl, parseYouTubeReference, parseYouTubeVideoId } from '../utils/referenceUtils';
 import { getSongTempoPoints } from '../utils/tempoEvents';
 import { currentKeyMode, formatKeyName } from '../utils/keyMode';
 import { useUiMotion } from '../hooks/useUiMotion';
@@ -59,7 +59,9 @@ const field = 'h-11 min-w-0 rounded-lg border border-gray-200 bg-white px-2 text
 const ReferencePlayer: React.FC<ReferencePlayerProps> = (props) => {
   const uiMotion = useUiMotion();
   const present = useIsPresent();
-  const videoId = parseYouTubeVideoId(props.song.references?.[props.activeKind]?.url);
+  const recording = parseYouTubeReference(props.song.references?.[props.activeKind]?.url);
+  const videoId = recording?.videoId;
+  const start = recording?.start ?? 0;
   const performing = Boolean(props.performing);
   // The full panel is for setting up. Once a song has marks, practising only needs the bar.
   const [compact, setCompact] = React.useState(() => performing || Boolean(videoId && loadPractice(videoId).markers.length));
@@ -93,18 +95,19 @@ const ReferencePlayer: React.FC<ReferencePlayerProps> = (props) => {
       data-performing={performing || undefined}
       className="reference-panel fixed inset-x-0 bottom-0 border-t border-gray-200 bg-white shadow-[0_-12px_36px_rgba(15,23,42,0.14)] dark:border-[color:var(--color-border)] dark:bg-[color:var(--color-surface)]"
     >
-      <ReferenceDeck key={videoId} {...props} videoId={videoId} compact={compact} onCompactChange={setCompact} />
+      {present && <ReferenceDeck key={`${videoId}:${start}`} {...props} videoId={videoId} start={start} compact={compact} onCompactChange={setCompact} />}
     </PresenceSurface>
   );
 };
 
 interface DeckProps extends ReferencePlayerProps {
   videoId: string;
+  start: number;
   compact: boolean;
   onCompactChange: (compact: boolean) => void;
 }
 
-function ReferenceDeck({ song, currentKey, activeKind, language, onKindChange, onClose, videoId, compact, onCompactChange }: DeckProps) {
+function ReferenceDeck({ song, currentKey, activeKind, language, onKindChange, onClose, videoId, start, compact, onCompactChange }: DeckProps) {
   const t = (zh: string, en: string) => language === 'zh' ? zh : en;
   const [practice, setPractice] = React.useState<PracticeData>(() => loadPractice(videoId));
   const [looping, setLooping] = React.useState(false);
@@ -305,7 +308,7 @@ function ReferenceDeck({ song, currentKey, activeKind, language, onKindChange, o
   const offset = activeReference?.key ? getOffset(activeReference.key, currentKey) : null;
   const mode = currentKeyMode(song);
   const kinds = (['band', 'vocal'] as SongReferenceKind[]).filter(kind => parseYouTubeVideoId(song.references?.[kind]?.url));
-  const watchUrl = `https://www.youtube.com/watch?v=${videoId}`;
+  const watchUrl = getYouTubeWatchUrl(videoId, start);
   const shownTime = scrub ?? time;
   const at = (value: number) => `${duration > 0 ? Math.max(0, Math.min(100, value / duration * 100)) : 0}%`;
   const playLabel = playing ? t('暫停', 'Pause') : t('播放', 'Play');
@@ -393,7 +396,7 @@ function ReferenceDeck({ song, currentKey, activeKind, language, onKindChange, o
         <iframe
           ref={player.iframeRef}
           title={`${song.title} ${getKindLabel(activeKind, language)} Reference`}
-          src={getYouTubeEmbedUrl(videoId)}
+          src={getYouTubeEmbedUrl(videoId, start)}
           className="h-full w-full"
           referrerPolicy="strict-origin-when-cross-origin"
           allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"

@@ -1,0 +1,55 @@
+.song-info-references { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.ref-card {
+  --ref-green: var(--color-indigo-700);
+  --ref-field: 44px;
+  min-width: 0; padding: 0 14px 14px; border-radius: 16px;
+  background: var(--color-surface); border: 1px solid var(--color-border);
+  color: var(--color-text); font-size: 13px; container-type: inline-size;
+}
+.dark .ref-card { --ref-green: var(--color-indigo-300); }
+.song-info-popover .ref-card { --ref-field: 36px; }
+.ref-card header, .ref-card h4, .ref-card button, .ref-card a, .ref-preview, .ref-entry { display: flex; align-items: center; gap: 6px; }
+.ref-card header { min-height: var(--ref-field); margin: 3px -5px 3px 0; }
+.ref-card h4 { margin-right: auto; font-size: 14px; font-weight: 700; color: var(--ref-green); }
+.ref-card button, .ref-card a { min-height: var(--ref-field); justify-content: center; color: var(--ref-green); cursor: pointer; font-size: 12px; font-weight: 600; border-radius: 8px; }
+.ref-card :is(button,a):hover { background-color: var(--color-surface-muted); }
+.ref-card button:disabled { opacity: .45; cursor: default; }
+.ref-card .ref-clear, .ref-card a { min-width: 32px; color: var(--color-text-muted); }
+.ref-card .ref-clear:hover { color: #b42318; }
+.ref-card p { width: 100%; color: #b45309; font-size: 12px; margin-top: 5px; }
+.ref-entry, .ref-preview { flex-wrap: wrap; }
+.ref-card input:not([type="checkbox"]), .ref-controls button {
+  min-width: 0; width: 100%; height: var(--ref-field); border-radius: 9px; border: 1px solid var(--color-border);
+  color: var(--color-text); background: var(--color-surface-muted); padding: 0 7px; font-size: 14px; font-weight: 500; font-variant-numeric: tabular-nums;
+}
+.ref-card .ref-entry input[type="url"] { flex: 1; padding-inline: 11px; }
+.ref-entry .ref-apply { width: var(--ref-field); background-color: var(--ref-green); color: var(--color-surface); }
+.ref-card input[aria-invalid="true"] { border-color: #c8812d; }
+.ref-card .ref-play { min-width: 0; flex: 1; justify-content: start; text-align: left; gap: 12px; }
+.ref-art { position: relative; width: 90px; aspect-ratio: 16 / 9; border-radius: 8px; overflow: hidden; flex-shrink: 0; background: #315a4a; display: grid; place-items: center; }
+.ref-art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.ref-art span { position: relative; border-radius: 50%; padding: 7px; color: white; background: #10261eb8; }
+.ref-caption { display: grid; min-width: 0; gap: 3px; }
+.ref-caption strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; color: var(--color-text); }
+.ref-preview a { margin-left: auto; }
+.ref-inline-player { width: 100%; }
+.ref-inline-player iframe { width: 100%; min-height: 200px; aspect-ratio: 16 / 9; border: none; border-radius: 10px; background: #121b18; }
+.ref-controls { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); margin-top: 12px; align-items: end; gap: 8px; }
+.ref-controls:has(.ref-start) { grid-template-columns: 1fr 1.1fr 1fr 1.65fr; }
+.ref-controls > *, .ref-controls label { min-width: 0; color: var(--color-text-muted); font-size: 11px; font-weight: 600; }
+.ref-controls > div > span, .ref-controls input { display: block; }
+.ref-controls input, .ref-controls > div > :is(button,div) { margin-top: 5px; }
+.ref-controls input { text-align: center; }
+.ref-controls button[aria-haspopup] { justify-content: space-between; }
+.ref-controls button.reference-tap { color: var(--ref-green); background: var(--color-indigo-50); border-color: var(--color-indigo-100); font-size: 12px; font-weight: 700; }
+.ref-start { display: flex; align-items: end; gap: 2px; }
+.ref-start label { flex: 1; }
+.ref-start button { width: 30px; padding: 0; color: var(--ref-green); background: transparent; border-color: transparent; }
+@container (max-width: 300px) {
+  .ref-controls:has(.ref-start) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ref-art { width: 68px; }
+}
+@container (max-width: 199px) { .ref-card .ref-play, .ref-inline-player { display: none; } }
+@media (pointer: coarse) {
+  .ref-card input:not([type="checkbox"]) { font-size: 16px; padding-inline: 4px; }
+}

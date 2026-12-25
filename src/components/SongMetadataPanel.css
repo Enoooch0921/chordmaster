@@ -39,10 +39,6 @@
 .song-info-form [data-song-metadata-field="key"] > label:last-child,
 .song-info-form [data-song-metadata-field="timeSignature"] > label:last-child { color: var(--color-text-muted); }
 .song-info-layout { display: grid; gap: 28px; padding-block: 4px 12px; }
-.song-info-references { display: grid; gap: 24px; }
-.song-info-references > div + div { border-top: 1px solid var(--color-border); padding-top: 24px; }
-.song-info-references button { min-height: 48px; }
-.song-info-references [class*="text-gray-"] { color: var(--color-text-muted); }
 @media (prefers-reduced-motion: reduce) {
   .song-info-form *, .song-info-form *::before, .song-info-form *::after { transition-duration: 0s !important; }
 }
@@ -52,7 +48,6 @@
 [data-song-info-dialog="phone"], [data-song-info-dialog="phone"] [data-song-info-heading] { background: var(--color-surface); border-color: var(--color-border); }
 [data-song-info-dialog="phone"] [data-song-info-heading] .text-gray-900 { color: var(--color-text); }
 
-.song-info-references button { background: var(--color-surface-muted) !important; color: var(--color-text-muted) !important; border-color: var(--color-border) !important; border-radius: 10px; }
 .song-info-layout > div > div { background: var(--color-surface-muted); border-color: var(--color-border); }
 .song-info-layout button { color: var(--color-text-muted); }
 .song-info-layout button[class*="bg-white"] { background: var(--color-surface-raised); color: var(--color-indigo-700); }
@@ -83,13 +78,6 @@
 .song-info-popover .song-info-musical:has([data-song-metadata-field="capo"]) [data-song-metadata-field="groove"] { grid-column: 1 / -1; }
 .song-info-popover .song-info-layout { gap: 20px; }
 .song-info-popover .song-info-layout button { min-height: 32px; }
-.song-info-popover .song-info-references { gap: 20px; }
-.song-info-popover .song-info-references > div + div { padding-top: 20px; }
-.song-info-popover .song-info-references > [role="group"] > div { grid-column: 1 / -1; }
-.song-info-popover .song-info-references input[type="url"] { grid-column: 1 / -1; }
-.song-info-popover .song-info-references input[inputmode="decimal"],
-.song-info-popover .song-info-references > [role="group"] > div > div { grid-column: span 4; }
-.song-info-popover .song-info-references button { min-height: 36px; }
 
 /* Tempo taps are immediate state feedback, including keyboard / reduced motion. */
 button.reference-tap {
