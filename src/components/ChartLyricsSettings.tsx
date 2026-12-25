@@ -108,7 +108,8 @@ function PairEditor({ song, zh, onChange, undoSlot }: Props) {
   const text = layout[active]?.text ?? '';
   const bar = current && pair.section.bars[current.index];
   const events = text ? lyricChords(bar, beats) : [];
-  const anchors = events.length ? chordLyricAnchors(plan, active, text, events) : [];
+  const anchors = events.length ? chordLyricAnchors(plan, active, text, events, beats, layout[active].tailDelay) : [];
+  const automatic = !plan?.cuts.chordLetters?.[active];
   const selected = events.find(event => event.position === aligning);
   const aligned = anchors.find(anchor => anchor.position === aligning);
   const syllables = selected ? advanceLetters(text) : [];
@@ -225,7 +226,7 @@ function PairEditor({ song, zh, onChange, undoSlot }: Props) {
             <button type="button" onClick={() => setAligning('')}>{t('收合', 'Close')}</button></div>
           <div className="chart-pair-chars chart-advance-letters" role="group" aria-label={t('對齊的歌詞', 'Lyric letters')}>
             {syllables.map(({ letter, end }, i) => <button key={end} type="button" aria-pressed={aligned?.index === i}
-              disabled={anchors.some(a => a.beat < selected.beat ? a.index >= i : a.beat > selected.beat && a.index <= i)}
+              disabled={!automatic && anchors.some(a => a.beat < selected.beat ? a.index >= i : a.beat > selected.beat && a.index <= i)}
               onClick={() => saveCut(setChordLetter(plan, active, text, events, aligning, i))}>{letter}</button>)}
           </div>
           <div className="chart-pair-delay">
@@ -237,8 +238,11 @@ function PairEditor({ song, zh, onChange, undoSlot }: Props) {
                 <small>{event.position}</small> {label}<div>{linked ? syllables[linked.index].letter : '—'}</div>
               </button>;
             })}</div></div>
-            <div className="chart-pair-hint"><small>{t('空間不足時依字序靠攏', 'Letters keep their order in tight bars')}</small>
-              <button type="button" disabled={!aligned} onClick={() => saveCut(setChordLetter(plan, active, text, events, aligning))}>{t('清除此對齊', 'Clear link')}</button></div>
+            <div className="chart-pair-hint">
+              <button type="button" aria-pressed={automatic} onClick={() => saveCut(setChordLetter(plan, active, text, events, 'auto'))}>{t('自動分配','Auto')}</button>
+              <button type="button" aria-pressed={!automatic && !anchors.length} onClick={() => saveCut(setChordLetter(plan, active, text, events, 'together'))}>{t('連寫','Keep together')}</button>
+              <button type="button" disabled={!aligned} onClick={() => saveCut(setChordLetter(plan, active, text, events, aligning, undefined, anchors))}>{t('清除此對齊', 'Clear link')}</button></div>
+            {lyricWidth(text) > 7 && <small>{t('空間不足時依字序靠攏', 'Letters keep their order in tight bars')}</small>}
           </div>
         </> : editingAdvance ? <>
           <div className="chart-pair-prompt">

@@ -110,6 +110,31 @@ it('uses one extra fixed line only on the row where both verses sing and restore
   expect(container.querySelector('[data-chart-lyrics]')).toBeNull();
 });
 
+it('automatically splits the sixth bar and preserves a manual empty beat until reset', () => {
+  const song = structuredClone(sample);
+  song.sections[0].bars[5].chords = ['C','','G/B',''];
+  song.lyricsDoc!.blocks![0].chinese = '雨停了 你推開窗 晨光落在 琴上\n遠山 小木船 河流 晚風';
+  song.chartLyrics = { enabled: true };
+  function Form() {
+    const [value, setValue] = React.useState(song);
+    return <><ChartLyricsSettings direct song={value} zh onChange={chartLyrics => setValue({ ...value, chartLyrics })} />
+      <ChordSheet song={value} language="zh" currentKey="C" /></>;
+  }
+  const { container } = render(<Form />);
+  const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+  const parts = () => Array.from(container.querySelectorAll('[data-lyric-chord]'), e => e.textContent);
+  expect(parts()).toEqual(['小木','船']);
+  press('第 6 小節'); press('對齊和弦'); press('3 · G/B'); press('清除此對齊');
+  expect(parts()).toEqual(['小木船']);
+  press('連寫');
+  expect(parts()).toEqual([]);
+  expect(container.querySelectorAll('.sheet-bar')[5]).toHaveTextContent('小木船');
+  press('自動分配');
+  expect(parts()).toEqual(['小木','船']);
+  press('復原');
+  expect(parts()).toEqual([]);
+});
+
 it('pairs unequal and repeated chords, prevents crossed links, clears a link and undoes it', () => {
   const song = structuredClone(sample);
   song.sections[0].bars[2].chords = ['F','F','','G/B'];
@@ -128,7 +153,9 @@ it('pairs unequal and repeated chords, prevents crossed links, clears a link and
   expect(container.querySelector('[data-lyric-chord="2"]')).toHaveTextContent('光落');
   expect(container.querySelector('[data-lyric-chord="4"]')).toHaveTextContent('在');
   press('清除此對齊');
-  expect(container.querySelector('[data-lyric-chord="4"]')).toBeNull();
+  const lanes = container.querySelectorAll('.chart-aligned-lyrics');
+  expect(lanes[0].querySelector('[data-lyric-chord="4"]')).toBeNull();
+  expect(lanes[1].querySelector('[data-lyric-chord="4"]')).toHaveTextContent('了');
   press('復原'); press('收合');
   expect(container.querySelector('[data-lyric-chord="4"]')).toHaveTextContent('在');
   expect(container.querySelector('.chart-aligned-lyrics')).toHaveTextContent('晨光落在');

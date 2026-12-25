@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ChartLyricCuts, Song } from '../types';
-import { lyricChords, setChordLetter } from './chartLyrics';
+import { chordLyricAnchors, lyricChords, setChordLetter } from './chartLyrics';
 import { chartLyricBlocks, chartLyricsForSong, chartPairing, copyLyricCuts, lyricPlan, moveLyricStart, restoreEmptyBar, setLyricAdvance, setLyricDelay, skipLyricBar, songLyricLayouts } from './chartLyrics';
 
 const first = '雨停了 你推開窗 晨光落在 琴上\n我輕輕 撥動琴弦 你跟著我 唱';
@@ -25,6 +25,30 @@ function editor(song: Song) {
 }
 
 describe('chart lyrics', () => {
+  it('suggests a proportional split for untouched measures without changing lyrics or cuts', () => {
+    const song = sample();
+    const bar = song.sections[0].bars[5];
+    bar.chords = ['C','','G/B',''];
+    song.lyricsDoc!.blocks![0].chinese = '雨停了 你推開窗 晨光落在 琴上\n遠山 小木船 河流 晚風';
+    const { plan, save } = editor(song);
+    save(plan().cuts);
+    const unchanged = structuredClone(song);
+    const events = lyricChords(bar,4);
+    const project = (text: string, chords = events) => chordLyricAnchors(plan(),5,text,chords,4).map(a => [a.position,a.offset]);
+    expect(chartLyricsForSong(song)[0]?.get(5)?.anchors[0].map(a => [a.position,a.offset])).toEqual([['1',0],['3',2]]);
+    expect(project('小 木船')).toEqual([['1',0],['3',2]]);
+    expect(project('blue skies')).toEqual([['1',0],['3',5]]);
+    expect(project('we’re')).toEqual([]);
+    expect(project('雨停雲開',lyricChords({chords:['C','','','F']},4))).toEqual([['1',0],['4',3]]);
+    expect(project('雨停雲開',lyricChords({chords:['C','G','','F']},4))).toEqual([['1',0],['2',1],['4',3]]);
+    expect(project('雨停雲開',lyricChords({chords:['C','G','G','F']},4))).toEqual([['1',0],['2',1],['3',2],['4',3]]);
+    expect(song).toEqual(unchanged);
+    save(setLyricDelay(plan(),5,4,1));
+    expect(project('小木船')).toEqual([['3',1]]);
+    save(setLyricDelay(plan(),5,4,3));
+    expect(project('小木船')).toEqual([]);
+  });
+
   it('aligns separate attacks of the same chord and keeps their original syllables when the prefix moves', () => {
     const song = sample();
     const bar = song.sections[0].bars[2];
@@ -36,7 +60,7 @@ describe('chart lyrics', () => {
     save(setChordLetter(plan(), 2, '晨光落在', events, '1', 0));
     save(setChordLetter(plan(), 2, '晨光落在', events, '2', 1));
     save(setChordLetter(plan(), 2, '晨光落在', events, '4', 3));
-    expect(cells().get(2)?.anchors[1]).toEqual([]);
+    expect(cells().get(2)?.anchors[1].map(a => a.index)).toEqual([0,1,3]);
     save(setLyricAdvance(plan(), 2, 1, true));
     expect(cells().get(1)?.tails[0]).toBe('晨');
     expect(cells().get(2)?.anchors[0].map(a => [a.position,a.index])).toEqual([['2',0],['4',2]]);

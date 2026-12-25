@@ -248,9 +248,44 @@ export function lyricChords(bar: Section['bars'][number], beats: number) {
 
 export type LyricAnchor = { position: string; beat: number; index: number; offset: number };
 
-export function chordLyricAnchors(plan: LyricPlan, index: number, text: string, events: ReturnType<typeof lyricChords>) {
+/** Unedited bars get a display-only split. A delayed first word is kept on
+ * its own beat even when no chord is struck there. */
+function suggestChordLetters(text: string, events: ReturnType<typeof lyricChords>, delay: number, end: number) {
+  if (events.length < 2 || !text || delay >= end) return [];
+  const remaining = events.filter(e => e.beat >= delay && e.beat < end);
+  if (!remaining.length) return [];
+  if (delay && remaining[0].beat > delay) remaining.unshift({ beat: delay, position: '', chord: '' });
+  if (remaining.length < 2) return [];
+  const letters = advanceLetters(text);
+  const units: { index: number; offset: number; spaced: boolean }[] = [];
+  const latin = /^[\p{Script=Latin}\p{Number}'’ʼ＇]/u;
+  letters.forEach(({ end, letter }, i) => {
+    const offset = end - letter.length;
+    const spaced = i > 0 && offset > letters[i-1].end;
+    if (i && !spaced && latin.test(letter) && latin.test(letters[i-1].letter)) return;
+    units.push({ index: i, offset, spaced });
+  });
+  if (units.length < 2) return [];
+  const boundaries = units.filter(unit => unit.spaced);
+  const count = Math.min(remaining.length, units.length);
+  const first = remaining[0].beat;
+  const result: LyricAnchor[] = [];
+  let previous = -1;
+  for (let j = 0; j < count; j++) {
+    const { beat, position } = remaining[j];
+    const ideal = Math.round(units.length * (beat - first) / (end - first));
+    const cut = Math.min(units.length - count + j, Math.max(previous + 1, ideal));
+    const { index, offset } = j && boundaries.length === count - 1 ? boundaries[j-1] : units[cut];
+    if (position) result.push({ position, beat, index, offset });
+    previous = cut;
+  }
+  return result;
+}
+
+export function chordLyricAnchors(plan: LyricPlan, index: number, text: string, events: ReturnType<typeof lyricChords>, beats: number, end = beats) {
   const saved = plan.cuts.chordLetters?.[index];
-  if (!saved || saved.start !== plan.cuts.starts[index] || saved.events !== JSON.stringify(events) || !text) return [];
+  if (!saved) return suggestChordLetters(text, events, lyricDelay(plan.cells[index].delay, beats), end);
+  if (saved.start !== plan.cuts.starts[index] || saved.events !== JSON.stringify(events) || !text) return [];
   const letters = advanceLetters(text);
   const skipped = advanceLetters(plan.cells[index].text).length - letters.length;
   const result: LyricAnchor[] = [];
@@ -262,16 +297,21 @@ export function chordLyricAnchors(plan: LyricPlan, index: number, text: string, 
   return result;
 }
 
-export function setChordLetter(plan: LyricPlan, index: number, text: string, events: ReturnType<typeof lyricChords>, position: string, letter?: number): ChartLyricCuts {
+export function setChordLetter(plan: LyricPlan, index: number, text: string, events: ReturnType<typeof lyricChords>, position: string, letter?: number, suggestions: LyricAnchor[] = []): ChartLyricCuts {
   const chordLetters = { ...plan.cuts.chordLetters };
   const signature = JSON.stringify(events);
   const start = plan.cuts.starts[index];
   const saved = chordLetters[index];
-  const letters = saved?.start === start && saved.events === signature ? { ...saved.letters } : {};
-  if (letter === undefined) delete letters[position];
-  else letters[position] = letter + advanceLetters(plan.cells[index].text).length - advanceLetters(text).length;
-  if (Object.keys(letters).length) chordLetters[index] = { start, events: signature, letters };
-  else delete chordLetters[index];
+  const skipped = advanceLetters(plan.cells[index].text).length - advanceLetters(text).length;
+  const letters = saved?.start === start && saved.events === signature ? { ...saved.letters }
+    : Object.fromEntries(suggestions.map(a => [a.position, a.index + skipped]));
+  if (position === 'auto') delete chordLetters[index];
+  else {
+    if (letter === undefined) delete letters[position];
+    else letters[position] = letter + skipped;
+    // An explicit empty map is the singer's choice to keep the words together.
+    chordLetters[index] = { start, events: signature, letters: position === 'together' ? {} : letters };
+  }
   return { ...plan.cuts, chordLetters: Object.keys(chordLetters).length ? chordLetters : undefined };
 }
 
@@ -478,8 +518,10 @@ export function chartLyricsForSong(song: Song, signatures?: string[][]) {
       const active = visible.filter((_, j) => activeRows[j].has(row));
       if (active.length) cells.set(index, { text: active.map(p => p.cells[i].text), pickup: active.map(p => p.cells[i].pickup),
         tails: active.map(p => p.cells[i].tail), tailDelays: active.map(p => p.cells[i].tailDelay), delays: active.map(p => p.cells[i].delay),
-        anchors: active.map(({ plan, cells }) => plan.cuts.chordLetters?.[i] ? chordLyricAnchors(plan, i, cells[i].text,
-          lyricChords(pair.section.bars[index], parseInt(meters[sectionIndex][index], 10) || 4)) : []) });
+        anchors: active.map(({ plan, cells }) => {
+          const beats = parseInt(meters[sectionIndex][index], 10) || 4;
+          return chordLyricAnchors(plan, i, cells[i].text, lyricChords(pair.section.bars[index], beats), beats, cells[i].tailDelay);
+        }) });
     });
     return cells;
   });
