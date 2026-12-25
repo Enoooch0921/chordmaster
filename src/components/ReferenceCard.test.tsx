@@ -20,11 +20,45 @@ const mount = (initial = original) => {
   return view;
 };
 beforeEach(() => {
+  localStorage.removeItem('chordmaster.song-info-section.v1');
   vi.clearAllMocks();
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('Offline')));
 });
 afterEach(() => vi.unstubAllGlobals());
+
+it('stores a valid position without restarting the preview, and rejects stale or failed reports', () => {
+  const { container } = mount();
+  const play = () => fireEvent.click(band().getByRole('button', { name: '試聽樂團版本' }));
+  play();
+  const frame = container.querySelector('iframe')!;
+  const src = frame.src;
+  const button = () => screen.getByRole('button', { name: '用目前位置' });
+  const report = (info: unknown, event = 'infoDelivery') => act(() => {
+    window.dispatchEvent(new MessageEvent('message', { source: frame.contentWindow, origin: 'https://www.youtube.com', data: { event, info } }));
+  });
+  expect(button()).toBeDisabled();
+  report({ playerState: 1 });
+  expect(button()).toBeDisabled();
+  report({ currentTime: 83.7, duration: 240, playerState: 2 });
+  fireEvent.click(button());
+  expect(change.mock.lastCall?.[0].references).toEqual({ ...original.references,
+    band: { ...original.references!.band, url: 'https://youtu.be/00000000001?si=example&t=83' } });
+  expect(container.querySelector('iframe')).toBe(frame);
+  expect(frame.src).toBe(src);
+  expect(band().getByLabelText('起播')).toHaveValue('1:23');
+  expect(band().getByRole('link')).toHaveAttribute('href', 'https://www.youtube.com/watch?v=00000000001&t=83s');
+  report({ currentTime: NaN });
+  expect(button()).toBeDisabled();
+  report({ currentTime: 84, playerState: 1 });
+  report(153, 'onError');
+  expect(button()).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: '試聽歌手版本' }));
+  expect(button()).toBeDisabled();
+  expect(change).toHaveBeenCalledOnce();
+  play();
+  expect(container.querySelector('iframe')!.src).toContain('start=83');
+});
 
 it('uses the video title only for preview and leaves identical recordings independently editable', async () => {
   const title = 'Demo | Key of G | 87 BPM';

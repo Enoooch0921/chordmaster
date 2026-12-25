@@ -17,10 +17,34 @@ import { sameVideoSegment } from '../utils/referenceUtils';
 import { currentKeyMode } from '../utils/keyMode';
 import { formatInitialCaps } from '../utils/textUtils';
 import { estimateTapTempo, getRecentTapTimes, resolveTapTempoDisplayBpm, type TapTempoLockState } from '../utils/tapTempoUtils';
-import { formatTempoBpm, isValidTempoDraft, normalizeTempoBpm, sanitizeTempoInput } from '../utils/tempoUtils';
+import { formatTempoBpm, isValidTempoDraft, MAX_TEMPO_BPM, MIN_TEMPO_BPM, normalizeTempoBpm, sanitizeTempoInput } from '../utils/tempoUtils';
 import type { PreviewEditorDeviceLayout } from '../lib/previewEditorLayout';
 
 type PreviewMetadataFocusField = 'title' | 'credits' | 'key' | 'tempo' | 'timeSignature' | 'capo' | 'groove';
+
+type InfoSection = 'details' | 'layout' | 'references';
+const sectionPreference = 'chordmaster.song-info-section.v1';
+
+function readInfoSection(showReferences: boolean): InfoSection {
+  try {
+    const value = window.localStorage.getItem(sectionPreference);
+    if (value === 'layout' || (showReferences && value === 'references')) return value;
+  } catch { /* Private browsing may block storage. */ }
+  return 'details';
+}
+
+function TempoSteps({ label, zh, draft, fallback, onStep, children }: {
+  label: string; zh: boolean; draft: string; fallback?: number; onStep: (value: string) => void; children: React.ReactNode;
+}) {
+  const value = normalizeTempoBpm(draft) ?? normalizeTempoBpm(fallback) ?? 120;
+  const step = (delta: -1 | 1) => {
+    const action = zh ? (delta === 1 ? '增加' : '減少') : (delta === 1 ? 'Increase' : 'Decrease');
+    return <button type="button" className="tempo-step" aria-label={zh ? `${label}${action} 1 BPM` : `${action} ${label} by 1 BPM`}
+      disabled={!isValidTempoDraft(draft) || (delta === 1 ? value >= MAX_TEMPO_BPM : value <= MIN_TEMPO_BPM)}
+      onClick={() => onStep(formatTempoBpm(value + delta))}>{delta === 1 ? '+' : '−'}</button>;
+  };
+  return <div className="tempo-steps">{step(-1)}{children}{step(1)}</div>;
+}
 
 interface SongMetadataPanelProps {
   song: Song & { id?: string };
@@ -95,12 +119,14 @@ const getMetadataLayoutMode = (width: number): MetadataLayoutMode => {
 interface TapTempoButtonProps {
   language: AppLanguage;
   onApply: (bpm: number) => void;
+  onEstimate: (bpm: number | null) => void;
   onActivate?: () => void;
 }
 
 interface TapTempoButtonHandle {
   tap: (eventTimeStamp?: number) => void;
   release: () => void;
+  reset: () => void;
 }
 
 const TAP_RESET_AFTER_MS = 2500;
@@ -135,7 +161,7 @@ const isEditableKeyboardTarget = (target: EventTarget | null): boolean => {
     || target.tagName === 'SELECT';
 };
 
-const TapTempoButton = React.forwardRef<TapTempoButtonHandle, TapTempoButtonProps>(({ language, onApply, onActivate }, ref) => {
+const TapTempoButton = React.forwardRef<TapTempoButtonHandle, TapTempoButtonProps>(({ language, onApply, onActivate, onEstimate }, ref) => {
   const buttonRef = React.useRef<HTMLButtonElement>(null);
   const tapTimesRef = React.useRef<number[]>([]);
   const detectedBpmRef = React.useRef<number | null>(null);
@@ -146,6 +172,7 @@ const TapTempoButton = React.forwardRef<TapTempoButtonHandle, TapTempoButtonProp
   const displayFrameRef = React.useRef<number | null>(null);
   const onApplyRef = React.useRef(onApply);
   const [displayedBpm, setDisplayedBpm] = React.useState<number | null>(null);
+  const reportEstimate = useStableEvent(onEstimate);
 
   React.useEffect(() => {
     onApplyRef.current = onApply;
@@ -166,6 +193,7 @@ const TapTempoButton = React.forwardRef<TapTempoButtonHandle, TapTempoButtonProp
     }
 
     displayedBpmRef.current = bpm;
+    reportEstimate(bpm);
     if (displayFrameRef.current !== null) {
       window.cancelAnimationFrame(displayFrameRef.current);
     }
@@ -174,7 +202,17 @@ const TapTempoButton = React.forwardRef<TapTempoButtonHandle, TapTempoButtonProp
       setDisplayedBpm(displayedBpmRef.current);
       displayFrameRef.current = null;
     });
-  }, []);
+  }, [reportEstimate]);
+
+  const reset = React.useCallback(() => {
+    if (applyTimeoutRef.current !== null) window.clearTimeout(applyTimeoutRef.current);
+    applyTimeoutRef.current = null;
+    tapTimesRef.current = [];
+    detectedBpmRef.current = null;
+    detectedPreciseBpmRef.current = null;
+    tapLockStateRef.current = { lockedBpm: null, recentPreciseBpms: [] };
+    updateDisplayedBpm(null);
+  }, [updateDisplayedBpm]);
 
   const handleTap = React.useCallback((eventTimeStamp?: number) => {
     const now = getTapTimestamp(eventTimeStamp);
@@ -222,7 +260,7 @@ const TapTempoButton = React.forwardRef<TapTempoButtonHandle, TapTempoButtonProp
     window.addEventListener('blur', release);
     return () => window.removeEventListener('blur', release);
   }, [release]);
-  React.useImperativeHandle(ref, () => ({ tap: handleTap, release }), [handleTap, release]);
+  React.useImperativeHandle(ref, () => ({ tap: handleTap, release, reset }), [handleTap, release, reset]);
 
   return (
     <button
@@ -294,20 +332,26 @@ const SongMetadataPanel: React.FC<SongMetadataPanelProps> = ({
   const [tempoDraft, setTempoDraft] = React.useState(formatTempoBpm(song.tempo));
   const [referenceBpmDrafts, setReferenceBpmDrafts] = React.useState<Record<SongReferenceKind, string>>(() => getReferenceBpmDrafts(song));
   const [activeReferenceTapKind, setActiveReferenceTapKind] = React.useState<SongReferenceKind>('band');
+  const [tapEstimates, setTapEstimates] = React.useState<Partial<Record<SongReferenceKind, number | null>>>({});
   const [previewKind, setPreviewKind] = React.useState<SongReferenceKind | null>(null);
   const [layoutMode, setLayoutMode] = React.useState<MetadataLayoutMode>('wide');
   // Keep only the core fields visible by default; everything else lives in a
   // collapsible "advanced" block so the panel stays compact on small laptops.
   const [isAdvancedOpen, setIsAdvancedOpen] = React.useState(initialAdvancedOpen);
   React.useEffect(() => { setPreviewKind(null); }, [song.id, isAdvancedOpen, showReferenceFields]);
-  const [activeSection, setActiveSection] = React.useState<'details' | 'layout' | 'references'>('details');
+  const [selectedSection, setSelectedSection] = React.useState<InfoSection>(() =>
+    initialFocusField || variant === 'preview-header' ? 'details' : readInfoSection(showReferenceFields));
+  const activeSection = variant === 'preview-header' || (selectedSection === 'references' && !showReferenceFields)
+    ? 'details' : selectedSection;
   const tabContentRef = React.useRef<HTMLDivElement>(null);
   useContentSwitchMotion(tabContentRef, activeSection, deviceLayout === 'phone' || presentation === 'popover');
-  const selectSection = (section: 'details' | 'layout' | 'references') => {
+  const selectSection = (section: InfoSection) => {
+    if (section !== 'references') setTapEstimates({});
     setPreviewKind(null);
     const scroller = panelRef.current?.closest<HTMLElement>('[data-preview-metadata-scroll], [data-mobile-metadata-scroll]');
     if (scroller) scroller.scrollTop = 0;
-    setActiveSection(section);
+    setSelectedSection(section);
+    try { window.localStorage.setItem(sectionPreference, section); } catch { /* Keep the in-memory selection. */ }
   };
   const bandTapButtonRef = React.useRef<TapTempoButtonHandle>(null);
   const vocalTapButtonRef = React.useRef<TapTempoButtonHandle>(null);
@@ -365,7 +409,7 @@ const SongMetadataPanel: React.FC<SongMetadataPanelProps> = ({
 
     const focusField = () => {
       const field = panelRef.current?.querySelector<HTMLElement>(`[data-song-metadata-field="${initialFocusField}"]`);
-      const control = field?.querySelector<HTMLElement>('input:not([type="hidden"]), button, select, textarea');
+      const control = field?.querySelector<HTMLElement>('input:not([type="hidden"]), button:not(.tempo-step), select, textarea');
       if (!control) return;
       control.focus({ preventScroll: true });
       if (control instanceof HTMLInputElement && control.type !== 'checkbox') {
@@ -387,7 +431,7 @@ const SongMetadataPanel: React.FC<SongMetadataPanelProps> = ({
 
   React.useEffect(() => {
     setTempoDraft(formatTempoBpm(song.tempo));
-  }, [song.tempo]);
+  }, [song.id, song.tempo]);
 
   React.useEffect(() => {
     setReferenceBpmDrafts(getReferenceBpmDrafts(song));
@@ -447,15 +491,16 @@ const SongMetadataPanel: React.FC<SongMetadataPanelProps> = ({
     };
   }, [activeReferenceTapKind, showReferenceFields]);
 
-  const commitTempoDraft = React.useCallback(() => {
-    if (!isValidTempoDraft(tempoDraft)) return;
-    const parsedTempo = normalizeTempoBpm(tempoDraft);
+  const commitTempoDraft = (draft: string) => {
+    if (!isValidTempoDraft(draft)) return;
+    const parsedTempo = normalizeTempoBpm(draft);
     setTempoDraft(formatTempoBpm(parsedTempo));
+    if (song.tempo === parsedTempo) return;
     onChange({
       ...song,
       tempo: parsedTempo
     });
-  }, [onChange, song, tempoDraft]);
+  };
 
   const updateField = <K extends keyof Song>(field: K, value: Song[K]) => {
     onChange({ ...song, [field]: value });
@@ -532,11 +577,13 @@ const SongMetadataPanel: React.FC<SongMetadataPanelProps> = ({
   const renderReferenceEditor = (kind: SongReferenceKind) => {
     const reference = song.references?.[kind] ?? {};
     const bpmDraft = referenceBpmDrafts[kind] ?? '';
+    const tapRef = kind === 'band' ? bandTapButtonRef : vocalTapButtonRef;
     const url = reference.url ?? '';
     const zh = language === 'zh';
     return (
       <ReferenceCard key={`${song.id}:${kind}`} kind={kind} url={url} language={language}
         onUrl={value => {
+          if (url !== value) tapRef.current?.reset();
           const timer = referenceBpmCommitTimeoutsRef.current[kind];
           if (timer !== null && url && !sameVideoSegment(url, value)) {
             window.clearTimeout(timer);
@@ -568,7 +615,14 @@ const SongMetadataPanel: React.FC<SongMetadataPanelProps> = ({
             />
           </div>
 
-          <label>BPM<input
+          <div className="ref-bpm">
+            <label htmlFor={`${metadataInputId}-${kind}-bpm`}>BPM</label>
+            <TempoSteps label={kind === 'band' ? (zh ? '樂團版本' : 'band tempo') : (zh ? '歌手版本' : 'vocal tempo')}
+              zh={zh} draft={tapEstimates[kind]?.toString() ?? bpmDraft} fallback={song.tempo} onStep={draft => {
+                tapRef.current?.reset();
+                commitReferenceBpmDraft(kind, draft);
+              }}>
+            <input id={`${metadataInputId}-${kind}-bpm`}
             type="text"
             inputMode="decimal"
             pattern="[0-9]*[.]?[0-9]{0,2}"
@@ -579,17 +633,21 @@ const SongMetadataPanel: React.FC<SongMetadataPanelProps> = ({
             aria-invalid={!isValidTempoDraft(bpmDraft) || undefined}
             title={language === 'zh' ? '請輸入單一速度，20–400 BPM' : 'Enter one tempo, 20–400 BPM'}
             onChange={(event) => {
+              tapRef.current?.reset();
               updateReferenceBpmDraft(kind, event.target.value, REFERENCE_BPM_INPUT_COMMIT_DELAY_MS);
             }}
             onBlur={() => commitReferenceBpmDraft(kind, referenceBpmDrafts[kind] ?? '')}
             placeholder="BPM"
             className="w-full min-w-0"
-          /></label>
+            />
+            </TempoSteps>
+          </div>
 
           <div><span>{zh ? '點按測速' : 'Tap tempo'}</span>
             <TapTempoButton
               key={url}
-              ref={kind === 'band' ? bandTapButtonRef : vocalTapButtonRef}
+              ref={tapRef}
+              onEstimate={bpm => setTapEstimates(current => ({ ...current, [kind]: bpm }))}
               language={language}
               onActivate={() => setActiveReferenceTapKind((current) => current === kind ? current : kind)}
               onApply={(bpm) => updateReferenceBpmDraft(kind, String(bpm), REFERENCE_BPM_TAP_COMMIT_DELAY_MS)}
@@ -741,6 +799,7 @@ const SongMetadataPanel: React.FC<SongMetadataPanelProps> = ({
   const tempoField = (
     <div data-song-metadata-field="tempo">
       <label htmlFor={`${metadataInputId}-tempo`} className={labelClassName}>{copy.editor.tempo}</label>
+      <TempoSteps label={language === 'zh' ? '歌曲速度' : 'song tempo'} zh={language === 'zh'} draft={tempoDraft} onStep={commitTempoDraft}>
       <input id={`${metadataInputId}-tempo`}
         type="text"
         inputMode="decimal"
@@ -752,15 +811,15 @@ const SongMetadataPanel: React.FC<SongMetadataPanelProps> = ({
         aria-invalid={!isValidTempoDraft(tempoDraft) || undefined}
         title={language === 'zh' ? '請輸入單一速度，20–400 BPM' : 'Enter one tempo, 20–400 BPM'}
         onChange={(event) => setTempoDraft(sanitizeTempoInput(event.target.value))}
-        onBlur={commitTempoDraft}
+        onBlur={() => commitTempoDraft(tempoDraft)}
         onKeyDown={(event) => {
           if (event.key === 'Enter') {
-            commitTempoDraft();
             event.currentTarget.blur();
           }
         }}
         className={fieldClassName}
       />
+      </TempoSteps>
       {!isValidTempoDraft(tempoDraft) && <p role="status" className="mt-1 text-xs text-rose-600">{language === 'zh' ? '請輸入單一速度，20–400 BPM' : 'Enter one tempo, 20–400 BPM'}</p>}
     </div>
   );

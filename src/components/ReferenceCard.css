@@ -32,21 +32,27 @@
 .ref-caption { display: grid; min-width: 0; gap: 3px; }
 .ref-caption strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; color: var(--color-text); }
 .ref-preview a { margin-left: auto; }
+.ref-card .ref-use-position { padding-inline: 8px; background: var(--color-indigo-50); }
 .ref-inline-player { width: 100%; }
 .ref-inline-player iframe { width: 100%; min-height: 200px; aspect-ratio: 16 / 9; border: none; border-radius: 10px; background: #121b18; }
-.ref-controls { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); margin-top: 12px; align-items: end; gap: 8px; }
-.ref-controls:has(.ref-start) { grid-template-columns: minmax(76px,1.15fr) 1fr 1fr 1.6fr; }
+.ref-controls { display: grid; grid-template-columns: minmax(76px,1fr) minmax(132px,1.6fr) minmax(66px,1fr); margin-top: 12px; align-items: end; gap: 8px; }
+.ref-controls:has(.ref-start) { grid-template-columns: minmax(76px,1fr) minmax(132px,1.6fr) minmax(66px,1fr) minmax(104px,1.4fr); }
 .ref-controls > *, .ref-controls label { min-width: 0; color: var(--color-text-muted); font-size: 11px; font-weight: 600; }
 .ref-controls > div > span, .ref-controls input { display: block; }
 .ref-controls input, .ref-controls > div > :is(button,div) { margin-top: 5px; }
+.ref-controls .tempo-steps input { margin-top: 0; }
 .ref-controls input { text-align: center; }
 .ref-controls button[aria-haspopup] { justify-content: space-between; gap: 2px; padding-inline: 5px; }
 .ref-controls button.reference-tap { color: var(--ref-green); background: var(--color-indigo-50); border-color: var(--color-indigo-100); font-size: 12px; font-weight: 700; }
 .ref-start { display: flex; align-items: end; gap: 2px; }
 .ref-start label { flex: 1; }
 .ref-start button { width: 30px; padding: 0; color: var(--ref-green); background: transparent; border-color: transparent; }
+@container (max-width: 410px) {
+  .ref-controls:has(.ref-start) { grid-template-columns: minmax(0,1fr) minmax(132px,1.3fr); }
+}
 @container (max-width: 300px) {
-  .ref-controls:has(.ref-start) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ref-controls { grid-template-columns: minmax(0,1fr) minmax(132px,1.3fr); }
+  .ref-controls:not(:has(.ref-start)) > div:last-child { grid-column: 1 / -1; }
   .ref-art { width: 68px; }
 }
 @container (max-width: 199px) { .ref-card .ref-play, .ref-inline-player { display: none; } }

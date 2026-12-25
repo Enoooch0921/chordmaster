@@ -31,6 +31,8 @@ export function useYouTubePlayer(onEnded: () => void) {
   const [muted, setMuted] = useState(false);
   const [errorCode, setErrorCode] = useState<number | null>(null);
   const [needsTap, setNeedsTap] = useState(false);
+  const [hasPosition, setHasPosition] = useState(false);
+  const positionReportedAt = useRef<number | null>(null);
   // Media position at a wall-clock moment; interpolated between YouTube's reports.
   const clock = useRef({ time: 0, at: 0, rate: 1, state: -1, duration: 0 });
   const pendingSeek = useRef<{ time: number; until: number } | null>(null);
@@ -68,6 +70,8 @@ export function useYouTubePlayer(onEnded: () => void) {
         if (clock.current.rate !== 1) command('setPlaybackRate', [clock.current.rate]);
       }
       if (data.event === 'onError') {
+        positionReportedAt.current = null;
+        setHasPosition(false);
         setErrorCode(typeof data.info === 'number' ? data.info : -1);
         return;
       }
@@ -87,14 +91,19 @@ export function useYouTubePlayer(onEnded: () => void) {
           setRateState(info.playbackRate);
         }
       }
-      if (typeof info.currentTime === 'number') {
+      if (typeof info.currentTime === 'number' && Number.isFinite(info.currentTime) && info.currentTime >= 0) {
         const waiting = pendingSeek.current;
         // Reports sent before a seek landed would otherwise throw the playhead back.
         if (!waiting || now > waiting.until || Math.abs(info.currentTime - waiting.time) < 0.75) {
           pendingSeek.current = null;
           clock.current.time = info.currentTime;
           clock.current.at = now;
+          positionReportedAt.current = now;
+          setHasPosition(true);
         }
+      } else if ('currentTime' in info) {
+        positionReportedAt.current = null;
+        setHasPosition(false);
       }
       if (typeof info.playerState === 'number') {
         const next = info.playerState;
@@ -172,9 +181,18 @@ export function useYouTubePlayer(onEnded: () => void) {
     setMuted(!muted);
   }, [command, muted]);
 
+  // The initial clock value of zero is not a position reported by the player.
+  const positionReady = hasPosition && (state === PLAYING || state === 2) && errorCode === null && !timedOut;
+  const readPosition = () => {
+    const at = positionReportedAt.current;
+    if (!positionReady || at === null || (state === PLAYING && performance.now() - at > 2500)) return null;
+    const time = getTime();
+    return Number.isFinite(time) && time >= 0 && (!duration || time < duration) ? Math.floor(time) : null;
+  };
+
   return {
     iframeRef, onLoad: () => setLoaded(true), loaded, timedOut, connected, needsTap, errorCode,
     playing: state === PLAYING || state === BUFFERING, buffering: state === BUFFERING,
-    duration, rate, volume, muted, getTime, play, pause, seek, setRate, setVolume, toggleMute
+    duration, rate, volume, muted, getTime, positionReady, readPosition, play, pause, seek, setRate, setVolume, toggleMute
   };
 }

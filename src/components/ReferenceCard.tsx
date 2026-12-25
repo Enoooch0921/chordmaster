@@ -52,17 +52,27 @@ function VideoSummary({ id, zh, title }: { id: string; zh: boolean; title: strin
   </>;
 }
 
-function InlinePlayer({ id, start, label, zh }: { id: string; start: number; label: string; zh: boolean }) {
+function InlinePlayer({ id, start, label, zh, onPosition }: {
+  id: string; start: number; label: string; zh: boolean; onPosition: (seconds: number) => void;
+}) {
   const player = useYouTubePlayer(() => {});
   const [failed, setFailed] = React.useState(false);
-  return <div className="ref-inline-player">
-    <iframe title={label} src={getYouTubeEmbedUrl(id, start, true)} ref={player.iframeRef}
+  // A changed start applies to the next preview, not the active iframe.
+  const [src] = React.useState(() => getYouTubeEmbedUrl(id, start, true));
+  return <><div className="ref-inline-player">
+    <iframe title={label} src={src} ref={player.iframeRef}
       referrerPolicy="strict-origin-when-cross-origin" allow="autoplay; encrypted-media; picture-in-picture"
       allowFullScreen onError={() => setFailed(true)} />
     {(failed || player.errorCode !== null || player.timedOut) && <p role="status">
       {zh ? '無法嵌入播放，請在 YouTube 開啟。' : 'Cannot load this player. Open the video on YouTube.'}
     </p>}
-  </div>;
+  </div>
+    <button type="button" className="ref-use-position" disabled={failed || !player.positionReady}
+      onClick={() => {
+        const seconds = player.readPosition();
+        if (seconds !== null) onPosition(seconds);
+      }}>{zh ? '用目前位置' : 'Use current position'}</button>
+  </>;
 }
 
 export default function ReferenceCard({ kind, language, url, onUrl, playing, onPlaying, children }: Props) {
@@ -155,7 +165,11 @@ export default function ReferenceCard({ kind, language, url, onUrl, playing, onP
     </div>}
     {canPlay && <div ref={preview} className="ref-preview">
       {playing ? <>
-        <InlinePlayer key={`${link.videoId}:${start}`} id={link.videoId} start={start} label={previewLabel} zh={zh} />
+        <InlinePlayer key={link.videoId} id={link.videoId} start={start} label={previewLabel} zh={zh}
+          onPosition={seconds => {
+            setTime(null);
+            if (seconds !== start) onUrl(withReferenceStart(url, seconds));
+          }} />
         <button type="button" onClick={() => onPlaying(false)}><Square size={13} fill="currentColor" />{zh ? '停止試聽' : 'Stop preview'}</button>
       </> : <button type="button" className="ref-play" aria-label={previewLabel} onClick={() => onPlaying(true)}>
         <VideoSummary key={link.videoId} id={link.videoId} zh={zh} title={title} />

@@ -28,6 +28,13 @@
 }
 .song-info-form input::placeholder { color: var(--color-text-muted); opacity: 1; }
 .song-info-form input[type="checkbox"] { accent-color: var(--color-indigo-600); }
+.tempo-steps { display: grid; grid-template-columns: minmax(24px, 26%) minmax(0, 1fr) minmax(24px, 26%); align-items: stretch; }
+.tempo-steps .tempo-step { color: var(--color-indigo-700); font-size: 19px; font-weight: 500; line-height: 1; padding: 0; background: var(--color-surface-muted); border: 1px solid var(--color-border); border-radius: 9px 0 0 9px; cursor: pointer; touch-action: manipulation; user-select: none; }
+.tempo-steps .tempo-step:last-child { border-radius: 0 9px 9px 0; }
+.tempo-steps .tempo-step:active:not(:disabled) { background: var(--color-indigo-100); }
+.tempo-steps .tempo-step:disabled { opacity: .45; cursor: default; }
+.tempo-steps input[type="text"], .song-info-form .tempo-steps input[type="text"], .ref-card .tempo-steps input[type="text"] { text-align: center; min-width: 0; border-inline: none; border-radius: 0; padding-inline: 0; font-variant-numeric: tabular-nums; }
+.tempo-steps :focus-visible { position: relative; z-index: 1; }
 .song-info-name input { font-size: 20px !important; font-weight: 600; }
 .song-info-credits, .song-info-musical { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 16px; }
 .song-info-credits { margin-top: 20px; }
