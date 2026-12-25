@@ -22,11 +22,6 @@
   --chart-second-ink: #60646b;
   --chart-inner-rule: #b6bdc4;
   --chart-edge-rule: #434a54;
-  & [data-preview-section-title] {
-    color: var(--chart-chord-ink) !important;
-    background-color: transparent !important;
-    border-color: transparent !important;
-  }
   & .chart-lyric-box { color: var(--chart-first-ink); }
   & .chart-lyric-box > div > :nth-child(2) { color: var(--chart-second-ink); }
   & .sheet-bar { border-color: var(--chart-inner-rule); }

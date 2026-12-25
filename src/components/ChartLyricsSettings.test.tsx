@@ -4,6 +4,7 @@ import { expect, it, vi } from 'vitest';
 import type { Song } from '../types';
 import ChartLyricsSettings from './ChartLyricsSettings';
 import ChordSheet from './ChordSheet';
+import lyricStyles from './ChartLyricLine.css?raw';
 import { chartLyricBlocks, chartPairing, lyricPlan } from '../utils/chartLyrics';
 
 vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
@@ -16,6 +17,23 @@ const sample: Song = {
     { id: 'l2', marker: '主歌二', chinese: '風吹來 你笑著說 街角開了 花朵', english: '' }
   ] }
 };
+
+it('keeps the original section badges when the lyrics and chords share a row', () => {
+  const song = structuredClone(sample);
+  song.sections.push({ ...structuredClone(song.sections[0]), id: 's2', title: 'Chorus' });
+  song.lyricsDoc!.blocks![1].marker = 'Chorus';
+  const { container, rerender } = render(<ChordSheet song={song} language="zh" currentKey="C" />);
+  const badges = () => Array.from(container.querySelectorAll<HTMLElement>('[data-preview-section-title]'), node =>
+    [node.style.color, node.style.backgroundColor, node.style.borderColor]);
+  const original = badges();
+  expect(original).toHaveLength(2);
+  expect(original[0]).not.toEqual(original[1]);
+  rerender(<ChordSheet song={{ ...song, chartLyrics: { enabled: true } }} language="zh" currentKey="C" />);
+  expect(container.querySelectorAll('[data-chart-lyric-row] [data-preview-section-title]')).toHaveLength(2);
+  expect(badges()).toEqual(original);
+  // jsdom does not apply nested CSS selectors over the inline badge palette.
+  expect(lyricStyles).not.toContain('[data-preview-section-title]');
+});
 
 it('omits punctuation from tap targets, silent cells and the printed chart', () => {
   const song = structuredClone(sample);
