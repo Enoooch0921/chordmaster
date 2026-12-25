@@ -202,10 +202,8 @@ function PairEditor({ song, zh, onChange, undoSlot }: Props) {
             if (!c) return null;
             if (c === '\n') return <br key={i} />;
             if (!c.trim()) return <span key={i}> </span>;
-            const min = plan.cuts.starts[active-1] ?? 0;
-            const max = measures[active+1]?.first ? plan.cuts.rowStarts[current.row+1] : plan.cuts.starts[active+1] ?? plan.chars.length;
             return <button key={i} type="button" aria-pressed={i === position} data-lyric-anchor={i === candidate || undefined}
-              disabled={silent || i < min || (i > max && i !== shared)} onClick={() => saveCut(moveLyricStart(plan, measures, active, i, moveRow))}>{c}</button>;
+              disabled={silent} onClick={() => saveCut(moveLyricStart(plan, measures, active, i, moveRow))}>{c}</button>;
           })}
         </div>
         <div className="chart-pair-delay" role="group" aria-label={t('起唱位置', 'Vocal entry')}>

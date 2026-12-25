@@ -41,7 +41,7 @@ function Editor() {
     <ChordSheet song={song} currentKey="C" language="zh" /></>;
 }
 
-it('does not highlight a borrowed start until tapped, then transfers only one character and preserves the next beat', () => {
+it('transfers a later initial on the first tap and preserves the next beat', () => {
   const { container } = render(<Editor />);
   const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
   press('歌詞配對');
@@ -50,8 +50,6 @@ it('does not highlight a borrowed start until tapped, then transfers only one ch
   press('第 4 拍');
   press('第 2 小節');
   const tapStart = () => fireEvent.click(chars.getByRole('button', { name: '晨' }));
-  tapStart();
-  expect(container.querySelector('.chart-pair-chars [aria-pressed=true]')).toBeNull();
   expect(screen.getByRole('button', { name: '第 3 小節' })).toHaveTextContent('晨光落在');
   tapStart();
   expect(screen.getByRole('button', { name: '第 2 小節' })).toHaveTextContent('晨');
@@ -61,7 +59,7 @@ it('does not highlight a borrowed start until tapped, then transfers only one ch
   expect(screen.getByText('第 4 拍')).toBeVisible();
   press('復原');
   press('第 2 小節');
-  expect(container.querySelector('.chart-pair-chars [aria-pressed=true]')).toBeNull();
+  expect(container.querySelector('.chart-pair-chars [aria-pressed=true]')).toHaveTextContent('你');
 });
 
 it('uses one extra fixed line only on the row where both verses sing and restores it on undo', () => {

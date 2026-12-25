@@ -24,6 +24,47 @@ function editor(song: Song) {
 }
 
 describe('chart lyrics', () => {
+  it.each([false, true])('reassigns bar 13 to bar 11 across a 17-bar chorus, pickup=%s', pickup => {
+    const song = sample(['C1'], ['Chorus']);
+    song.sections[0].bars = Array.from({ length: 17 }, (_, i) => ({ id: `b${i}`, chords: ['C'] }));
+    const shift = pickup ? 1 : 0;
+    const text = `東山天青\n南岸雲白\n木橋風來了\n${pickup ? '小' : ''}船靠岸邊\n好`;
+    song.lyricsDoc!.blocks![0].chinese = text;
+    const { plan, save, measures } = editor(song);
+    save({ ...plan().cuts, starts: [0,1,2,3,5,6,7,8,10,12,13,14,16+shift,17+shift,20+shift,20+shift,21+shift], rowStarts: [0,5,10,16,21+shift] });
+    save(setLyricDelay(plan(), 13, 4, 3));
+    const before = plan();
+    expect(before.cells.slice(8,16).map(c => c.text.length)).toEqual([2,1,1,1,1,3,0,0]);
+    expect(before.cells[12].pickup).toBe(pickup ? '小' : '');
+    save(moveLyricStart(before, measures, 10, before.chars.indexOf('船')));
+    const saved = editor(JSON.parse(JSON.stringify(song))).plan();
+    expect(saved.manual).toBe(true);
+    expect(saved.cells.slice(10,14).map(c => c.text)).toEqual(['船', '', '', '靠岸邊']);
+    expect(saved.cells[13].delay).toBe(3);
+    expect(saved.cells.map(c => c.pickup + c.text).join('').replace(/\s/g, '')).toBe(text.replace(/\s/g, ''));
+    save(moveLyricStart(saved, measures, 11, saved.chars.lastIndexOf('岸')));
+    expect(plan().cells[11].text).toBe('岸');
+    save(before.cuts);
+    expect(plan().cells).toEqual(before.cells);
+  });
+
+  it('can pick any later visible character, including the last, without changing an unrelated verse', () => {
+    const song = sample();
+    song.lyricsDoc!.blocks![0].chinese = '雨停了，你推開窗。（晨光）！…琴上。\n我輕輕、撥動琴弦；你跟著我，唱！';
+    const { plan, save, measures } = editor(song);
+    const before = plan(), other = plan(1);
+    for (let bar = 0; bar < measures.length; bar++) {
+      before.chars.forEach((char, i) => {
+        if (!char.trim()) return;
+        save(moveLyricStart(before, measures, bar, i));
+        const changed = plan();
+        expect(changed.manual).toBe(true);
+        expect(changed.cells[bar].text.startsWith(char)).toBe(true);
+        expect(changed.cells.map(c => c.pickup + c.text).join('').replace(/\s/g, '')).toBe(before.chars.join('').replace(/\s/g, ''));
+      });
+    }
+    expect(plan(1).cells).toEqual(other.cells);
+  });
   it('hides punctuation while retaining original offsets, pickups, rests and beats across reload', () => {
     const song = sample();
     const text = '「雨停了，你推開窗。（晨光）！…琴上。」\n我輕輕、撥動琴弦；你跟著我，唱！';

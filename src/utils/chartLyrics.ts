@@ -237,18 +237,20 @@ export function sharedLyricStart(plan: LyricPlan, measures: Measure[], index: nu
 }
 
 export function moveLyricStart(plan: LyricPlan, measures: Measure[], index: number, position: number, moveRow = false): ChartLyricCuts {
-  if (plan.cells[index].silent) return plan.cuts;
+  if (plan.cells[index].silent || !plan.chars[position]?.trim()) return plan.cuts;
   const starts = [...plan.cuts.starts], rowStarts = [...plan.cuts.rowStarts];
-  if (!moveRow && position >= 0 && position === sharedLyricStart(plan, measures, index)) {
-    starts[index] = position;
-    starts[index+1] = position + 1;
-    return { ...plan.cuts, starts };
-  }
   const { row, first } = measures[index];
-  const previous = starts[index - 1] ?? 0;
-  const next = measures[index+1]?.first ? rowStarts[row+1] : starts[index+1] ?? plan.chars.length;
-  if (first && row > 0 && (moveRow || position < rowStarts[row])) rowStarts[row] = Math.max(previous, Math.min(next, position));
-  starts[index] = Math.max(first ? rowStarts[row] : previous, Math.min(next, position));
+  // Cuts are half-open ranges. Reserve the tapped grapheme for this bar and
+  // move only boundaries that would otherwise overlap it. Equal cuts are
+  // intentional: crossed bars can be filled again in either direction.
+  starts[index] = position;
+  if (first && row > 0 && moveRow) rowStarts[row] = position;
+  for (let i = 0; i < starts.length; i++) {
+    const measure = measures[i];
+    const fit = (offset: number) => i <= index ? Math.min(offset, position) : Math.max(offset, position + 1);
+    starts[i] = fit(starts[i]);
+    if (measure.first) rowStarts[measure.row] = fit(rowStarts[measure.row]);
+  }
   return { ...plan.cuts, starts, rowStarts };
 }
 
