@@ -48,6 +48,7 @@
 .chart-pair-measures small { color: var(--color-text-muted); font-size: 11px; font-variant-numeric: tabular-nums; opacity: .8; }
 .chart-pair-measures span:first-of-type { font-size: clamp(16px, 5cqi, 19px); line-height: 1.4; font-weight: 670; letter-spacing: -.03em; }
 .chart-pair-measures span:last-child { color: var(--color-text-muted); font-size: clamp(13px, 4cqi, 15px); }
+.chart-pair-measures em { float: right; padding-left: .25em; font-style: normal; }
 .chart-pair-measures i { border-left: 1px solid currentColor; margin: 0 3px; opacity: .5; }
 .chart-pair-measures button[aria-pressed=true] { color: var(--pair-accent); background: var(--pair-mint); border-left: 2px solid currentColor; }
 .chart-pair-measures button[aria-pressed=true] > * { color: inherit; opacity: 1; }
@@ -55,6 +56,7 @@
 .chart-pair-prompt strong { font-size: 15px; font-weight: 650; }
 .chart-pair-prompt strong span { font-size: 14px; font-weight: 450; color: var(--color-text-muted); }
 .chart-pair-prompt button, .chart-pair-hint button { min-height: 40px; }
+.chart-pair-hint { flex-wrap: wrap; row-gap: 0; }
 .chart-pair-hint button { flex-shrink: 0; }
 .chart-pair-hint button[aria-pressed=true] { text-decoration: underline; }
 .chart-pair-measures small b { float: right; font-weight: 600; color: var(--pair-accent); }

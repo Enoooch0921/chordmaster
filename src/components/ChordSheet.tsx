@@ -1341,7 +1341,6 @@ const ChordBeatGroup: React.FC<{
 
 const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMapEditor, onSongSettings, lastEditedAt, language, currentKey, practiceTuning, transposeFromOriginal = true, showWrittenKeyInMetadata = false, onElementClick, onMetaClick, onAddBarClick, onAddSectionAfterClick, onBarLabelLaneChange, highlightedSectionIds = [], activeSectionId = null, activeBar = null, previewEditing = false, activePreviewNotationTarget = null, activeChordSlot = null, selectedPreviewBars = [], onPreviewBarMetaClick, onPreviewBarContextMenu, previewIdentity = null, readerAudition = false, showPageBadges = true, excerpt, onSectionReorder, timingControls, onReviewEdit }) => {
   const pendingTitle = onReviewEdit && previewIdentity ? titleWithoutReviewMarker(song.title) : null;
-  const lyricSections = React.useMemo(() => chartLyricsForSong(song), [song.sections, song.lyricsDoc, song.chartLyrics]);
   const editedAt = lastEditedAt === undefined ? getChartEditedAt(song) : lastEditedAt;
   const primaryLabel = React.useMemo(() => primaryVoiceLabels(song, language), [song.sections, song.pickup, language]);
   const jianpuArcCarries = React.useMemo(() => {
@@ -1722,6 +1721,7 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
     createScoreRhythmGrid(bar, meterIndex.states.barActiveTimeSignatures[sIdx][bIdx])
   )), [song.sections, meterIndex]);
   const songTimeSignatureStates = meterIndex.states;
+  const lyricSections = React.useMemo(() => chartLyricsForSong(song, songTimeSignatureStates.barActiveTimeSignatures), [song, songTimeSignatureStates]);
   const getBarEffectiveTimeSignature = (bar?: Pick<Bar, 'id' | 'timeSignature'> | null) => (
     bar ? meterIndex.effective(bar) : getEffectiveTimeSignature(undefined, song.timeSignature)
   );
@@ -2656,6 +2656,7 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                   data-preview-section-start-lower-gutter={row.hasSectionStartLowerGutter ? true : undefined}
                   data-preview-layout-weight={row.layoutWeight}
                   data-chart-double-lyrics={row.lyricHeight || undefined}
+                  data-chart-lyric-row={row.bars.some((_, i) => lyricMeasures?.has(row.startBIdx + i)) || undefined}
                   data-preview-section-drop-target={row.startBIdx === 0 ? section?.id || '' : undefined}
                   style={{
                     ...(row.lyricHeight ? { flexBasis: row.lyricHeight, minHeight: (row.hasThreeNotationRows ? 94 : row.hasLowerNotationRows ? 68 : barRowCount === 1 ? 34 : 56) + row.lyricHeight } : {}),
@@ -3371,6 +3372,7 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                         onContextMenu={(event) => emitPreviewBarContextMenu(event, previewBarSectionId, previewBarId)}
                       >
                         {lyricMeasures && <ChartLyricLine lines={lyricMeasures.get(globalBarIndex)?.text} below={lyricBelow}
+                          tails={lyricMeasures.get(globalBarIndex)?.tails}
                           delays={lyricMeasures.get(globalBarIndex)?.delays} beats={beatsPerBar}
                           inset={bar?.repeatStart || previousBar?.repeatEnd} endInset={bar?.repeatEnd} />}
                         {(isActiveBar || isPreviewSelectedBar) && <span data-preview-edit-ui data-preview-bar-selection aria-hidden="true"

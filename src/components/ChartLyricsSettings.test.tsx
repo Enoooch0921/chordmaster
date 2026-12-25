@@ -4,6 +4,7 @@ import { expect, it, vi } from 'vitest';
 import type { Song } from '../types';
 import ChartLyricsSettings from './ChartLyricsSettings';
 import ChordSheet from './ChordSheet';
+import { chartLyricBlocks, chartPairing, lyricPlan } from '../utils/chartLyrics';
 
 vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
 
@@ -91,14 +92,51 @@ it('uses one extra fixed line only on the row where both verses sing and restore
   expect(container.querySelector('[data-chart-lyrics]')).toBeNull();
 });
 
+it('previews the same tail as the score and lets a singer choose and undo a line pickup', () => {
+  const song = structuredClone(sample);
+  const pair = chartPairing(song, 0, chartLyricBlocks(song));
+  const { cuts } = lyricPlan(pair, pair.matches[0]);
+  cuts.starts[4] += 2;
+  cuts.delays = [0,0,0,0,3];
+  song.chartLyrics = { enabled: true, sections: [{ sectionId: pair.id, cuts: [cuts] }] };
+  function Form() {
+    const [value, setValue] = React.useState(song);
+    return <><ChartLyricsSettings direct song={value} zh onChange={chartLyrics => setValue({ ...value, chartLyrics })} />
+      <ChordSheet song={value} language="zh" currentKey="C" /></>;
+  }
+  const { container } = render(<Form />);
+  const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+  const tails = () => Array.from(container.querySelectorAll('.chart-pair-measures em, [data-chart-lyrics=measure] em'), e => e.textContent);
+  press('第 5 小節');
+  expect(tails()).toEqual(['我輕', '我輕']);
+  press('前面的詞移回行首');
+  expect(tails()).toEqual([]);
+  expect(container.querySelector('[data-chart-lyrics=pickup]')).toHaveTextContent('我輕');
+  press('前面的詞移到上行末');
+  expect(tails()).toEqual(['我輕', '我輕']);
+  press('復原');
+  expect(tails()).toEqual([]);
+  expect(container.querySelector('[data-chart-lyrics=measure] span[style*="75%"]')).toHaveTextContent('輕');
+});
+
 it('allows a page break for a full page of paired verses without dropping any words', () => {
   const song: Song = { ...sample, chartLyrics: { enabled: true },
     sections: [{ ...sample.sections[0], bars: Array.from({ length: 40 }, (_, i) => ({ id: `b${i}`, chords: ['C'] })) }],
-    lyricsDoc: { chinese: '', blocks: sample.lyricsDoc!.blocks!.map(b => ({ ...b, chinese: Array(10).fill('雨 落 天 青').join('\n') })) } };
+    lyricsDoc: { chinese: '', blocks: sample.lyricsDoc!.blocks!.map(b => ({ ...b, chinese: Array(10).fill('白帆船 落 天 青').join('\n') })) } };
+  const pair = chartPairing(song, 0, chartLyricBlocks(song));
+  const { cuts } = lyricPlan(pair, pair.matches[0]);
+  cuts.starts = cuts.starts.map((value, i) => i % 4 === 0 ? value + 2 : value);
+  cuts.delays = cuts.starts.map((_, i) => i % 4 === 0 ? 3.5 : 0);
+  song.chartLyrics!.sections = [{ sectionId: pair.id, cuts: [cuts] }];
   const { container } = render(<ChordSheet song={song} currentKey="C" language="zh" />);
   expect(container.querySelectorAll('[data-print-page]')).toHaveLength(2);
   expect(container.querySelectorAll('[data-chart-double-lyrics]')).toHaveLength(10);
   expect(container.querySelectorAll('[data-chart-lyrics=measure] span')).toHaveLength(80);
+  expect(container.querySelectorAll('[data-chart-lyrics=pickup]')).toHaveLength(1);
+  expect(container.querySelectorAll('[data-chart-lyrics=measure] em')).toHaveLength(9);
+  const pages = container.querySelectorAll('[data-print-page]');
+  expect(Array.from(pages[0].querySelectorAll('[data-chart-lyrics=measure]')).at(-1)?.textContent).toBe('青白帆青');
+  expect(pages[1].querySelector('[data-chart-lyrics=measure]')?.textContent).toBe('船白帆船');
 });
 
 it('allows direct pairing with the display off and does not turn it on when editing or undoing', () => {

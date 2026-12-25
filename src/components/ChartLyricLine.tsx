@@ -6,7 +6,8 @@ import './ChartLyricLine.css';
  * anchor even when the bar grows. Neither line participates in chord fitting. */
 export const LYRIC_LINE_HEIGHT = 24;
 
-export function ChartLyricLine({ lines, pickup, below, inset, endInset, delays, beats = 4 }: {
+export function ChartLyricLine({ lines, tails, pickup, below, inset, endInset, delays, beats = 4 }: {
+  tails?: string[];
   delays?: number[]; beats?: number;
   lines?: string[]; pickup?: boolean; below: boolean; inset?: boolean; endInset?: boolean;
 }) {
@@ -22,7 +23,7 @@ export function ChartLyricLine({ lines, pickup, below, inset, endInset, delays, 
       // Measure against the full bar. Leave room for an ellipsis even in a split measure.
       const offset = fraction ? `calc(${fraction * 100}% + ${(left + right) * fraction}px)` : undefined;
       const style: React.CSSProperties & { '--vocal-entry'?: string } = { height: LYRIC_LINE_HEIGHT, '--vocal-entry': offset };
-      return <span key={i} style={style}>{text}</span>;
+      return <span key={i} style={style}>{text}{tails?.[i] && <em>{tails[i]}</em>}</span>;
     })}</div>
   </div>;
 }

@@ -24,6 +24,47 @@ function editor(song: Song) {
 }
 
 describe('chart lyrics', () => {
+  it.each([3, 3.5])('places a legacy chorus prefix at the end of bar 12 without changing the entry at %s', delay => {
+    const song = sample(['C1'], ['Chorus']);
+    song.sections[0].bars = Array.from({ length: 17 }, (_, i) => ({ id: `b${i}`, chords: ['C'] }));
+    const text = '東山天青\n南岸雲白\n木橋風來了\n白帆船靠岸邊\n好';
+    song.lyricsDoc!.blocks![0].chinese = text;
+    const { plan, save } = editor(song);
+    save({ ...setLyricDelay(plan(), 12, 4, delay), starts: [0,1,2,3,5,6,7,8,10,12,13,14,18,19,20,21,23] });
+    const stored = structuredClone(song);
+    const cells = chartLyricsForSong(song)[0]!;
+    expect(cells.get(11)).toMatchObject({ text: ['了'], tails: ['白帆'] });
+    expect(cells.get(12)).toMatchObject({ text: ['船'], pickup: [''], delays: [delay] });
+    expect([...cells.values()].map(c => c.pickup[0] + c.text[0] + c.tails[0]).join('')).toBe(text.replace(/\s/g, ''));
+    expect(song).toEqual(stored);
+  });
+
+  it('respects changed line breaks, adjacent rests, crowded bars, section starts and the active meter', () => {
+    const song = sample(['V1'], ['Verse']);
+    song.sections[0].bars[3].timeSignature = '3/4';
+    const { plan, measures, save } = editor(song);
+    const start = plan().cuts.starts[4];
+    save(moveLyricStart(plan(), measures, 4, start + 2));
+    const cells = () => chartLyricsForSong(song)[0]!;
+    expect(cells().get(4)?.pickup).toEqual(['我輕']);
+    save(setLyricDelay(plan(), 4, 3, 2));
+    const late = plan().cuts;
+    expect(cells().get(3)?.tails).toEqual(['我輕']);
+    save({ ...late, silent: [3] });
+    expect(cells().get(4)?.pickup).toEqual(['我輕']);
+    save(late);
+    save(setLyricDelay(plan(), 3, 3, 2.5));
+    expect(cells().get(4)?.pickup).toEqual(['我輕']);
+    save({ ...late, rowStarts: [0, start + 1] });
+    expect(cells().get(4)?.pickup).toEqual(['輕']);
+    save(moveLyricStart(plan(), measures, 4, start, true));
+    save(moveLyricStart(plan(), measures, 4, start + 2));
+    expect(cells().get(4)?.pickup).toEqual(['我輕']);
+    save(moveLyricStart(plan(), measures, 0, 1));
+    save(setLyricDelay(plan(), 0, 4, 3));
+    expect(cells().get(0)?.pickup).toEqual(['雨']);
+  });
+
   it.each([false, true])('reassigns bar 13 to bar 11 across a 17-bar chorus, pickup=%s', pickup => {
     const song = sample(['C1'], ['Chorus']);
     song.sections[0].bars = Array.from({ length: 17 }, (_, i) => ({ id: `b${i}`, chords: ['C'] }));

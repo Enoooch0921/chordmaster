@@ -2,7 +2,7 @@ import React from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, ChevronLeft, ChevronRight, SlidersHorizontal, Undo2 } from 'lucide-react';
 import type { ChartLyrics, ChartLyricSection, ChartLyricCuts, Song } from '../types';
-import { chartLyricBlocks, chartLyricLabel, chartPairing, copyLyricCuts, lyricDelay, lyricPlan, moveLyricStart, restoreEmptyBar, setLyricDelay, sharedLyricStart, skipLyricBar } from '../utils/chartLyrics';
+import { chartLyricBlocks, chartLyricLabel, chartPairing, copyLyricCuts, layoutLyricCells, lyricCapacity, lyricDelay, lyricPlan, lyricWidth, moveLyricStart, restoreEmptyBar, setLyricDelay, sharedLyricStart, skipLyricBar } from '../utils/chartLyrics';
 import { getSongTimeSignatureStates } from '../lib/songEditing';
 import { CompactToggleSwitch } from './SetlistCompactControls';
 import './ChartLyricsSettings.css';
@@ -98,12 +98,11 @@ function PairEditor({ song, zh, onChange, undoSlot }: Props) {
   const delay = singing ? lyricDelay(plan.cells[active].delay, beats) : 0;
   const beatName = (value: number) => t(`第 ${Math.floor(value)+1} 拍${value % 1 ? '後半' : ''}`, `Beat ${Math.floor(value)+1}${value % 1 ? ' &' : ''}`);
   const lastSingingBar = plan && plan.cells.filter(cell => cell.text).length <= 1;
-  const wide = (text: string) => Array.from(text).reduce((n, c) => n + (c.charCodeAt(0) < 128 ? 0.65 : 1), 0);
-  const crowded = plan?.cells.flatMap(({ index, text, pickup, delay }, i) => {
-    const bar = pair.section.bars[index];
-    const narrow = bar.sharePreviousBarWidth || pair.section.bars[index + 1]?.sharePreviousBarWidth;
-    const capacity = (narrow ? 3 : bar.repeatStart || bar.repeatEnd ? 6 : 7) - (narrow ? 4 : 8.6) * lyricDelay(delay, beatsAt(index)) / beatsAt(index);
-    return wide(pickup) > 2.8 || (text && wide(text) > capacity) ? [i + 1] : [];
+  const layout = plan ? layoutLyricCells(pair, block, plan, meters[sectionIndex]) : [];
+  const onPrevious = !!layout[active-1]?.tail;
+  const crowded = layout.flatMap(({ index, text, pickup, delay }, i) => {
+    const capacity = lyricCapacity(pair.section, index, delay, beatsAt(index));
+    return lyricWidth(pickup) > 2.8 || (text && lyricWidth(text) > capacity) ? [i + 1] : [];
   });
   const config = song.chartLyrics ?? { enabled: false };
   const change = (patch: Partial<ChartLyricSection>) => {
@@ -184,11 +183,11 @@ function PairEditor({ song, zh, onChange, undoSlot }: Props) {
           <button type="button" disabled={end === measures.length} aria-label={t('下一組小節', 'Next bars')} onClick={() => jump(end)}><ChevronRight size={18}/></button>
         </div>}
         </div>
-        <div className="chart-pair-measures">{plan.cells.map((cell, i) => i >= start && i < end && <button type="button" key={cell.index}
+        <div className="chart-pair-measures">{layout.map((cell, i) => i >= start && i < end && <button type="button" key={cell.index}
           aria-pressed={active === i} aria-label={t(`第 ${i+1} 小節`, `Bar ${i+1}`)}
           onClick={() => jump(i)}>
           <small>{i+1}{!!cell.text && cell.delay > 0 && <b>{Math.floor(lyricDelay(cell.delay, beatsAt(cell.index))) + 1}{cell.delay % 1 ? ' &' : ''}</b>}</small><span>{pair.section.bars[cell.index].chords.filter(Boolean).join(' ') || '—'}</span>
-          <span>{cell.pickup && <>{cell.pickup}<i aria-hidden="true" /></>}{cell.text}</span>
+          <span>{cell.pickup && <>{cell.pickup}<i aria-hidden="true" /></>}{cell.text}{cell.tail && <em>{cell.tail}</em>}</span>
         </button>)}</div>
         <div className="chart-pair-prompt">
           <strong aria-live="polite">{t(`第 ${active+1} 小節`, `Bar ${active+1}`)}<span> · {moveRow ? t('點選行首', 'Tap line start') : t('點選首字', 'Tap first letter')}</span></strong>
@@ -218,7 +217,11 @@ function PairEditor({ song, zh, onChange, undoSlot }: Props) {
             </button>
           </div>
         </div>
-        {!silent && !singing ? <p>{shared >= 0 ? t(`點「${plan.chars[shared]}」可將這個字從下一小節移到這裡。`, `Tap “${plan.chars[shared]}” to move it here from the next bar.`) : legacyDraft ? t('沒有原切分，可重新估算或點選首字。', 'No saved split. Reassign or tap a first letter.') : t('請點選首字，或調整下一小節的首字。', 'Choose a first letter or adjust the next bar’s start.')}</p> : !silent && current.first && <div className="chart-pair-hint"><p>{t('首字前的歌詞會放在小節線左側。', 'Earlier words appear left of the barline.')}</p>
+        {!silent && !singing ? <p>{shared >= 0 ? t(`點「${plan.chars[shared]}」可將這個字從下一小節移到這裡。`, `Tap “${plan.chars[shared]}” to move it here from the next bar.`) : legacyDraft ? t('沒有原切分，可重新估算或點選首字。', 'No saved split. Reassign or tap a first letter.') : t('請點選首字，或調整下一小節的首字。', 'Choose a first letter or adjust the next bar’s start.')}</p> : !silent && current.first && <div className="chart-pair-hint">
+          {layout[active].canPlacePrefix ? <button type="button" onClick={() => saveCut({ ...plan.cuts,
+            pickupPlacement: { ...plan.cuts.pickupPlacement, [current.row]: onPrevious ? 'line' : 'previous' }
+          })}>{onPrevious ? t('前面的詞移回行首', 'Move prefix to line start') : t('前面的詞移到上行末', 'Move prefix to previous bar')}</button>
+            : <p>{t('首字前的歌詞會放在小節線左側。', 'Earlier words appear left of the barline.')}</p>}
           {current.row > 0 && <button type="button" aria-pressed={moveRow} onClick={() => setMoveRow(!moveRow)}>
             {t('改換行位置', 'Move line break')}
           </button>}</div>}

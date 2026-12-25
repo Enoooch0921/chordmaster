@@ -220,6 +220,8 @@ export interface ChartLyricCuts {
   /** Grapheme offsets ordered by open measure, and by printed row. */
   starts: number[];
   rowStarts: number[];
+  /** Explicit placement of words before the first sung letter, by printed row. */
+  pickupPlacement?: Record<number, 'line' | 'previous'>;
   /** Optional beat delays, in half-beat increments, ordered like starts. */
   delays?: number[];
   /** Zero-based open measures. Original boundaries and entry beats remain editable. */
