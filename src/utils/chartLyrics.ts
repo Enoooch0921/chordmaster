@@ -42,7 +42,7 @@ export function chartLyricBlocks(song: Song) {
     && typeof b.chinese === 'string' && typeof b.english === 'string');
   const sorted = sortLyricsSections(valid, song.lyricsDoc?.sectionOrder)
     .map(block => ({ ...block, text: lyricText(block), heading: heading(block.marker) })).filter(block => block.text);
-  const labels = sorted.map(block => chartLyricLabel(block.marker) || block.text.slice(0, 12));
+  const labels = sorted.map(block => chartLyricLabel(block.marker) || chartCharacters(block.text).join('').slice(0, 12));
   return sorted.map((block, i) => {
     const label = labels[i];
     const duplicate = labels.indexOf(label) !== labels.lastIndexOf(label);
@@ -87,6 +87,16 @@ function sourceKey(section: Section, measures: Measure[], text: string) {
   return `${source.length}:${hash}`;
 }
 
+// Keep an empty slot for each punctuation grapheme. All saved cuts (including
+// legacy offsets) and the fingerprint still address the original sung text.
+function chartCharacters(text: string) {
+  const raw = segmenter ? Array.from(segmenter.segment(text), v => v.segment) : Array.from(text);
+  return raw.map((char, i) => {
+    if (/^['’ʼ＇]$/u.test(char) && /\p{Script=Latin}/u.test(raw[i-1] ?? '') && /\p{Script=Latin}/u.test(raw[i+1] ?? '')) return char;
+    return /^[\p{P}~～…]/u.test(char) ? '' : char;
+  });
+}
+
 const punctuation = /[，。！？、；：,.!?;:]/u;
 const isSpace = (char?: string) => !!char && /\s/u.test(char);
 function split(chars: string[], from: number, to: number, count: number) {
@@ -126,30 +136,83 @@ function validCuts(cuts: ChartLyricCuts, measures: Measure[], length: number) {
 
 export function lyricPlan(pair: ChartPairing, block: ChartBlock) {
   const { measures, settings, section } = pair;
-  const chars = segmenter ? Array.from(segmenter.segment(block.text), v => v.segment) : Array.from(block.text);
+  const chars = chartCharacters(block.text);
   const source = sourceKey(section, measures, block.text);
   const stored = Array.isArray(settings?.cuts) ? settings.cuts.find(c => c?.blockId === block.id) : undefined;
   const manual = stored?.source === source && validCuts(stored, measures, chars.length);
   let cuts: ChartLyricCuts;
   if (manual) cuts = stored;
   else {
+    // Split a compact draft with one boundary hint per punctuation run, then
+    // translate its cut points back to original source offsets.
+    const draft: string[] = [], offsets: number[] = [];
+    let boundary = false;
+    chars.forEach((c, i) => {
+      if (!c) { boundary = true; return; }
+      if (boundary && draft.length && !isSpace(draft.at(-1)) && !isSpace(c)) {
+        draft.push(' '); offsets.push(i);
+      }
+      boundary = false;
+      if (isSpace(c) && isSpace(draft.at(-1))) {
+        if (c === '\n') draft[draft.length-1] = c;
+        return;
+      }
+      draft.push(c); offsets.push(i);
+    });
+    const sourceOffset = (i: number) => i === 0 ? 0 : offsets[i] ?? chars.length;
     const rows = measures.filter(m => m.first).length;
-    const lines = [0, ...chars.flatMap((c, i) => c === '\n' ? [i + 1] : [])];
-    const words = block.text.split(/\s+/u);
+    const lines = [0, ...draft.flatMap((c, i) => c === '\n' ? [i + 1] : [])];
+    const words = draft.join('').split(/\s+/u);
     const firstRowBars = measures.filter(m => m.row === 0).length;
-    const fitsFirstRow = lines.length === 1 && (chars.length <= firstRowBars || words.length === firstRowBars);
-    const rowStarts = fitsFirstRow ? [0, ...Array(Math.max(0, rows - 1)).fill(chars.length)]
-      : lines.length === rows ? lines : split(chars, 0, chars.length, rows);
-    const starts = rowStarts.flatMap((from, row) => split(chars, from, rowStarts[row + 1] ?? chars.length,
+    const fitsFirstRow = lines.length === 1 && (draft.length <= firstRowBars || words.length === firstRowBars);
+    const rowStarts = fitsFirstRow ? [0, ...Array(Math.max(0, rows - 1)).fill(draft.length)]
+      : lines.length === rows ? lines : split(draft, 0, draft.length, rows);
+    const starts = rowStarts.flatMap((from, row) => split(draft, from, rowStarts[row + 1] ?? draft.length,
       measures.filter(m => m.row === row).length));
-    cuts = { blockId: block.id, source, starts, rowStarts };
+    cuts = { blockId: block.id, source, starts: starts.map(sourceOffset), rowStarts: rowStarts.map(sourceOffset) };
   }
   const portion = (start: number, end: number) => chars.slice(start, end).join('').replace(/\s+/g, ' ').trim();
+  const silent = new Set(Array.isArray(cuts.silent) ? cuts.silent : []);
   const cells = measures.map(({ row, first, index }, i) => ({ index,
+    silent: silent.has(i),
     delay: Array.isArray(cuts.delays) && Number.isFinite(cuts.delays[i]) ? cuts.delays[i] : 0,
     pickup: first ? portion(cuts.rowStarts[row], cuts.starts[i]) : '',
     text: portion(cuts.starts[i], measures[i+1]?.first ? cuts.rowStarts[row+1] : cuts.starts[i+1] ?? chars.length)
   }));
+  // Silence is a view over the unmodified cuts. Reproject from those cuts on
+  // every edit so restoring any subset never rewinds another bar or verse.
+  if (silent.size) {
+    const destinations = cells.flatMap((cell, i) => !cell.silent && cell.text ? [i] : []);
+    if (!destinations.length) cells.forEach(cell => { cell.silent = false; });
+    else {
+      // Project each source slice exactly once, in reading order. Empty cells
+      // in old drafts may separate two muted cells sharing a destination.
+      const parts = cells.map(() => [] as string[]);
+      let next = 0;
+      cells.forEach((cell, i) => {
+        if (!cell.silent) {
+          parts[i].push(cell.text);
+          if (destinations[next] === i) next++;
+          return;
+        }
+        const following = destinations[next];
+        const target = !next || measures[following]?.row === measures[i].row ? following : destinations[next-1];
+        const start = measures[i].first ? cuts.rowStarts[measures[i].row] : cuts.starts[i];
+        const end = measures[i+1]?.first ? cuts.rowStarts[measures[i+1].row] : cuts.starts[i+1] ?? chars.length;
+        parts[target].push(portion(start, end));
+        if (target > i && cells[target].pickup) {
+          // The destination's pickup follows any earlier redistributed words.
+          // Merge it when visiting the destination, before its first word.
+          const targetRow = measures[target].row;
+          cells[target].text = portion(cuts.rowStarts[targetRow], measures[target+1]?.first
+            ? cuts.rowStarts[targetRow+1] : cuts.starts[target+1] ?? chars.length);
+          cells[target].pickup = '';
+        }
+        cell.pickup = '';
+      });
+      cells.forEach((cell, i) => { cell.text = parts[i].filter(Boolean).join(' '); });
+    }
+  }
   return { chars, cuts, cells, manual, outdated: !!stored && !manual };
 }
 export type LyricPlan = ReturnType<typeof lyricPlan>;
@@ -159,7 +222,7 @@ export function lyricDelay(value: number | undefined, beats: number) {
 }
 
 export function setLyricDelay(plan: LyricPlan, index: number, beats: number, value: number): ChartLyricCuts {
-  const delays = plan.cells.map((cell, i) => cell.text ? (i === index ? lyricDelay(value, beats) : cell.delay) : 0);
+  const delays = plan.cells.map((cell, i) => i === index ? lyricDelay(value, beats) : cell.delay);
   return { ...plan.cuts, delays: delays.some(Boolean) ? delays : undefined };
 }
 
@@ -184,27 +247,31 @@ export function copyLyricCuts(from: LyricPlan, to: LyricPlan, measures: Measure[
 }
 
 export function skipLyricBar(plan: LyricPlan, measures: Measure[], index: number): ChartLyricCuts {
-  const starts = [...plan.cuts.starts], rowStarts = [...plan.cuts.rowStarts];
-  // Move to the nearest *singing* bar so clearing consecutive bars never
-  // silently fills one that was just cleared. Preserve every grapheme.
-  const following = plan.cells.findIndex((cell, i) => i > index && !!cell.text);
-  let preceding = index - 1;
-  while (preceding >= 0 && !plan.cells[preceding].text) preceding--;
+  const silent = measures.flatMap((_, i) => (i === index ? !plan.cells[i].silent : plan.cells[i].silent) ? [i] : []);
+  return { ...plan.cuts, silent: silent.length ? silent : undefined };
+}
+
+/** Old scores stored only equal cut points for a rest. Try the draft range
+ * within the two neighbouring bars, never resetting unrelated corrections. */
+export function restoreEmptyBar(plan: LyricPlan, pair: ChartPairing, block: ChartBlock, index: number) {
+  const draft = lyricPlan({ ...pair, settings: undefined }, block);
+  const { measures } = pair;
   const { row, first } = measures[index];
-  if (following >= 0 && (measures[following].row === row || preceding < 0)) {
-    const from = first ? rowStarts[row] : starts[index];
-    for (let i = index; i <= following; i++) {
-      starts[i] = from;
-      if (measures[i].first) rowStarts[measures[i].row] = from;
-    }
-  } else if (preceding >= 0) {
-    const to = measures[index+1]?.first ? rowStarts[row+1] : starts[index+1] ?? plan.chars.length;
-    for (let i = preceding + 1; i <= index; i++) {
-      starts[i] = to;
-      if (measures[i].first) rowStarts[measures[i].row] = to;
-    }
+  const { starts, rowStarts } = plan.cuts;
+  const previous = starts[index - 1] ?? 0;
+  const left = first && row === 0 ? 0 : previous;
+  const right = measures[index+2]?.first ? rowStarts[measures[index+2].row] : starts[index+2] ?? plan.chars.length;
+  const from = Math.max(left, Math.min(right, draft.cuts.starts[index]));
+  const to = Math.max(from, Math.min(right, draft.cuts.starts[index+1] ?? plan.chars.length));
+  if (to <= from) return;
+  const restored = { ...plan.cuts, starts: [...starts], rowStarts: [...rowStarts] };
+  restored.starts[index] = from;
+  if (first && row > 0) restored.rowStarts[row] = from;
+  if (measures[index+1]) {
+    restored.starts[index+1] = to;
+    if (measures[index+1].first) restored.rowStarts[row+1] = to;
   }
-  return { ...setLyricDelay(plan, index, 1, 0), starts, rowStarts };
+  return restored;
 }
 
 export function chartLyricsForSong(song: Song) {

@@ -82,3 +82,48 @@
   .chart-pair-measures span:first-of-type { font-size: 14px; }
   .chart-pair-prompt strong, .chart-pair-prompt strong span { font-size: 13px; }
 }
+
+/* The phone sheet owns the available height. Only lyrics and the expanded
+   settings pane scroll, so changing measures never moves the beat controls. */
+[data-phone-pair] [data-song-info-heading] { padding-block: 6px; }
+[data-phone-pair] [data-preview-metadata-scroll] { padding-inline: 16px; }
+.chart-pair-notice { width: 7px; height: 7px; border-radius: 50%; background: #c08424; }
+.chart-pair-config[aria-expanded=true] { text-decoration: underline; text-underline-offset: 5px; }
+.chart-pair-pages, .chart-pair-bar-nav:has(.chart-pair-pages) { display: flex; align-items: center; justify-content: space-between; }
+.chart-pair-pages { flex-shrink: 0; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--color-text-muted); margin-left: auto; }
+.chart-pair-pages button { display: grid; place-items: center; width: 44px; height: 44px; color: var(--pair-accent); }
+.chart-pair-pages button:disabled { opacity: .35; }
+.chart-pair-editor[data-compact] { padding: 0; }
+.chart-pair-editor[data-compact] .chart-pair-tabs { gap: 16px; min-width: 0; }
+.chart-pair-editor[data-compact] .chart-pair-measures { margin: 12px 0; row-gap: 10px; }
+.chart-pair-editor[data-compact] .chart-pair-chars { max-height: 176px; overflow-y: auto; overscroll-behavior: contain; margin-top: 0; }
+.chart-pair-editor[data-compact] .chart-pair-prompt { padding-top: 0; }
+.chart-pair-editor[data-compact] .chart-pair-delay { margin-top: 8px; }
+.chart-pair-editor[data-compact] .chart-pair-hint { min-height: 40px; }
+.chart-pair-editor[data-compact] .chart-pair-hint p { margin: 0; }
+.chart-pair-editor[data-compact] .chart-pair-options { max-height: 46dvh; overflow-y: auto; overscroll-behavior: contain; }
+@media (max-width: 767px), (max-height: 500px) {
+  .chart-lyric-settings[data-direct] { display: flex; flex-direction: column; min-height: 0; height: 100%; }
+  .chart-lyric-settings[data-direct] .song-info-map-visibility { margin: 4px 0 0; padding: 0; flex-shrink: 0; }
+  .chart-lyric-settings[data-direct] .chart-pair-editor { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+  .chart-lyric-settings[data-direct] .chart-pair-editor > * { flex-shrink: 0; }
+  .chart-lyric-settings[data-direct] .chart-pair-chars { flex: 1 1 auto; min-height: 44px; max-height: none; }
+  .chart-lyric-settings[data-direct] .chart-pair-options { flex: 1 1 auto; min-height: 0; max-height: none; }
+}
+@media (max-height: 710px) {
+  .chart-pair-editor[data-compact] .chart-pair-measures { margin: 6px 0; }
+  .chart-pair-editor[data-compact] .chart-pair-measures button { min-height: 62px; gap: 0; padding-block: 2px; }
+  .chart-pair-editor[data-compact] .chart-pair-hint p { font-size: 12px; }
+  .chart-pair-editor[data-compact] .chart-pair-delay { margin-top: 4px; }
+  .chart-pair-editor[data-compact] .chart-entry-beats { margin-top: 3px; }
+}
+@media (max-height: 500px) and (min-width: 560px) {
+  .chart-lyric-settings[data-direct] .chart-pair-editor:not([data-configure]) {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 16px;
+    grid-template-rows: 44px 44px auto minmax(44px, 1fr);
+  }
+  .chart-pair-toolbar, .chart-pair-bar-nav, .chart-pair-measures, .chart-pair-hint { grid-column: 1; }
+  .chart-pair-prompt { grid-column: 2; grid-row: 1; }
+  .chart-pair-chars { grid-column: 2; grid-row: 2 / 4; }
+  .chart-pair-delay { grid-column: 2; grid-row: 4; }
+}

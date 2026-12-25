@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ChartLyricCuts, Song } from '../types';
-import { chartLyricBlocks, chartLyricsForSong, chartPairing, copyLyricCuts, lyricPlan, moveLyricStart, skipLyricBar } from './chartLyrics';
+import { chartLyricBlocks, chartLyricsForSong, chartPairing, copyLyricCuts, lyricPlan, moveLyricStart, restoreEmptyBar, setLyricDelay, skipLyricBar } from './chartLyrics';
 
 const first = '雨停了 你推開窗 晨光落在 琴上\n我輕輕 撥動琴弦 你跟著我 唱';
 const second = '風吹來 你笑著說 街角開了 花朵\n我走過 弧形小橋 你向著我 笑';
@@ -24,6 +24,60 @@ function editor(song: Song) {
 }
 
 describe('chart lyrics', () => {
+  it('hides punctuation while retaining original offsets, pickups, rests and beats across reload', () => {
+    const song = sample();
+    const text = '「雨停了，你推開窗。（晨光）！…琴上。」\n我輕輕、撥動琴弦；你跟著我，唱！';
+    song.lyricsDoc!.blocks![0].chinese = text;
+    const { plan, save, measures } = editor(song);
+    expect(plan().cells.map(c => c.text)).toEqual(['雨停了', '你推開窗', '晨光', '琴上', '我輕輕', '撥動琴弦', '你跟著我', '唱']);
+    expect(plan().chars.indexOf('晨')).toBe(text.indexOf('晨'));
+    save(moveLyricStart(plan(), measures, 0, text.indexOf('停')));
+    save(setLyricDelay(plan(), 0, 4, 3));
+    save(skipLyricBar(plan(), measures, 0));
+    const reopened = editor(JSON.parse(JSON.stringify(song)));
+    reopened.save(skipLyricBar(reopened.plan(), measures, 0));
+    expect(reopened.plan().cells[0]).toMatchObject({ text: '停了', pickup: '雨', delay: 3 });
+    expect(reopened.plan().manual).toBe(true);
+    expect(song.lyricsDoc!.blocks![0].chinese).toBe(text);
+  });
+
+  it('keeps English contractions, spaces and line breaks', () => {
+    const song = sample();
+    song.lyricsDoc!.blocks![0].chinese = `“I'm here,” you’re near!\n(Blue sky)… soft light.`;
+    expect(editor(song).plan().chars.join('')).toBe(`I'm here you’re near\nBlue sky soft light`);
+  });
+  it('restores individual silent bars after saving without undoing later timing or verse edits', () => {
+    const song = sample();
+    const { plan, save, measures } = editor(song);
+    save(moveLyricStart(plan(), measures, 4, plan().chars.indexOf('輕')));
+    save(setLyricDelay(plan(), 4, 4, 3));
+    const original = plan().cells[4];
+    for (const i of [4, 5, 6]) save(skipLyricBar(plan(), measures, i));
+    save(setLyricDelay(plan(), 3, 4, 3));
+    save(setLyricDelay(plan(1), 4, 4, 2.5));
+    const reopened = editor(JSON.parse(JSON.stringify(song)));
+    for (const i of [5, 4, 6]) {
+      reopened.save(skipLyricBar(reopened.plan(), measures, i));
+      const cells = reopened.plan().cells;
+      expect(cells[i].silent).toBe(false);
+      expect(cells.map(c => c.pickup + c.text).join('').replace(/\s/g, '')).toBe(first.replace(/\s/g, ''));
+    }
+    expect(reopened.plan().cells[4]).toEqual(original);
+    expect(reopened.plan().cells[3].delay).toBe(3);
+    expect(reopened.plan(1).cells[4].delay).toBe(2.5);
+  });
+
+  it('recovers a legacy empty range locally without resetting a manual pickup', () => {
+    const song = sample();
+    const { plan, save, measures } = editor(song);
+    save(moveLyricStart(plan(), measures, 0, 1));
+    save(moveLyricStart(plan(), measures, 2, plan().cuts.starts[1]));
+    expect(plan().cells[1].text).toBe('');
+    const blocks = chartLyricBlocks(song);
+    save(restoreEmptyBar(plan(), chartPairing(song, 0, blocks), blocks[0], 1)!);
+    expect(plan().cells[1].text).toBe('你推開窗');
+    expect(plan().cells[0].pickup).toBe('雨');
+  });
   it('normalizes labels and distinguishes duplicates without editing markers or ids', () => {
     const markers = ['V1', 'Verse One', '主歌二', 'C1', '副歌二', 'Bridge One', '橋段二', '窗外'];
     const song = sample(markers);

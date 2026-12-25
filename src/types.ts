@@ -222,6 +222,8 @@ export interface ChartLyricCuts {
   rowStarts: number[];
   /** Optional beat delays, in half-beat increments, ordered like starts. */
   delays?: number[];
+  /** Zero-based open measures. Original boundaries and entry beats remain editable. */
+  silent?: number[];
 }
 
 // Bilingual sections are the editable source; legacy text bodies remain populated

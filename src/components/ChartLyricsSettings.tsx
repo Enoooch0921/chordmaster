@@ -1,8 +1,8 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDown, ChevronRight, SlidersHorizontal, Undo2 } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, SlidersHorizontal, Undo2 } from 'lucide-react';
 import type { ChartLyrics, ChartLyricSection, ChartLyricCuts, Song } from '../types';
-import { chartLyricBlocks, chartLyricLabel, chartPairing, copyLyricCuts, lyricDelay, lyricPlan, moveLyricStart, setLyricDelay, skipLyricBar } from '../utils/chartLyrics';
+import { chartLyricBlocks, chartLyricLabel, chartPairing, copyLyricCuts, lyricDelay, lyricPlan, moveLyricStart, restoreEmptyBar, setLyricDelay, skipLyricBar } from '../utils/chartLyrics';
 import { getSongTimeSignatureStates } from '../lib/songEditing';
 import { CompactToggleSwitch } from './SetlistCompactControls';
 import './ChartLyricsSettings.css';
@@ -28,6 +28,24 @@ export default function ChartLyricsSettings(props: Props) {
   </div>;
 }
 
+function useBarPageSize() {
+  const [size, setSize] = React.useState(Infinity);
+  React.useLayoutEffect(() => {
+    if (!window.matchMedia) return;
+    const phone = window.matchMedia('(max-width: 767px), (max-height: 500px)');
+    const short = window.matchMedia('(max-height: 710px)');
+    const update = () => setSize(phone.matches ? short.matches ? 4 : 8 : Infinity);
+    update();
+    phone.addEventListener('change', update);
+    short.addEventListener('change', update);
+    return () => {
+      phone.removeEventListener('change', update);
+      short.removeEventListener('change', update);
+    };
+  }, []);
+  return size;
+}
+
 function PairEditor({ song, zh, onChange, undoSlot }: Props) {
   const blocks = React.useMemo(() => chartLyricBlocks(song), [song.lyricsDoc]);
   const meters = React.useMemo(() => getSongTimeSignatureStates(song).barActiveTimeSignatures, [song.sections, song.timeSignature]);
@@ -38,18 +56,43 @@ function PairEditor({ song, zh, onChange, undoSlot }: Props) {
   const [history, setHistory] = React.useState<ChartLyrics[]>([]);
   const [moveRow, setMoveRow] = React.useState(false);
   const [configure, setConfigure] = React.useState(false);
+  const pageSize = useBarPageSize();
+  const compact = Number.isFinite(pageSize);
+  const charsRef = React.useRef<HTMLDivElement>(null);
   const pair = sections[sectionIndex] ?? sections[0];
   const t = (chinese: string, english: string) => zh ? chinese : english;
-  if (!blocks.length) return <p>{t('請先在「歌詞」錄入歌詞並標記段落。', 'Add lyrics and section headings in Lyrics first.')}</p>;
-  if (!pair) return <p>{t('請先加入和弦段落。', 'Add chart sections first.')}</p>;
-  const { settings, matches, measures } = pair;
+  const { settings, matches, measures } = pair ?? { settings: undefined, matches: [], measures: [] };
   const block = matches.find(item => item.id === blockId) ?? matches[0];
   const plan = block && measures.length ? lyricPlan(pair, block) : null;
   const active = Math.min(measure, measures.length - 1);
   const current = measures[active];
+  const start = compact ? Math.max(0, Math.floor(active / pageSize) * pageSize) : 0;
+  const end = Math.min(start + pageSize, measures.length);
+  const startOffset = plan && (moveRow ? plan.cuts.rowStarts[current.row] : plan.cuts.starts[active]);
+  const position = plan?.chars.findIndex((c, i) => i >= startOffset && !!c.trim());
+  React.useLayoutEffect(() => {
+    const area = charsRef.current;
+    if (!compact || !area) return;
+    const align = () => {
+      const target = area.querySelector<HTMLElement>('[aria-pressed=true]') ?? area.querySelector<HTMLElement>('button:enabled:last-of-type');
+      if (!target) return;
+      // Move only this pane. scrollIntoView would also pan the enclosing sheet.
+      area.scrollTop += target.getBoundingClientRect().top - area.getBoundingClientRect().top
+        - (area.clientHeight - target.offsetHeight) / 2;
+    };
+    align();
+    if (!window.ResizeObserver) return;
+    const observer = new ResizeObserver(align);
+    observer.observe(area);
+    return () => observer.disconnect();
+  }, [compact, active, position, block?.id, pair?.id, configure, pageSize]);
+  if (!blocks.length) return <p>{t('請先在「歌詞」錄入歌詞並標記段落。', 'Add lyrics and section headings in Lyrics first.')}</p>;
+  if (!pair) return <p>{t('請先加入和弦段落。', 'Add chart sections first.')}</p>;
   const beatsAt = (index: number) => parseInt(meters[sectionIndex]?.[index], 10) || 4;
   const beats = current ? beatsAt(current.index) : 4;
   const singing = !!plan?.cells[active]?.text;
+  const silent = plan?.cells[active]?.silent;
+  const legacyDraft = plan?.manual && !singing && !silent ? restoreEmptyBar(plan, pair, block, active) : undefined;
   const delay = singing ? lyricDelay(plan.cells[active].delay, beats) : 0;
   const beatName = (value: number) => t(`第 ${Math.floor(value)+1} 拍${value % 1 ? '後半' : ''}`, `Beat ${Math.floor(value)+1}${value % 1 ? ' &' : ''}`);
   const lastSingingBar = plan && plan.cells.filter(cell => cell.text).length <= 1;
@@ -78,7 +121,14 @@ function PairEditor({ song, zh, onChange, undoSlot }: Props) {
       onChange({ ...history[history.length - 1], enabled: config.enabled }); setHistory(history.slice(0,-1)); setMoveRow(false);
     }}><Undo2 size={20} aria-hidden="true" /></button>;
   const titles = sections.map(item => chartLyricLabel(item.section.title) || t('未命名', 'Untitled'));
-  return <div className="chart-pair-editor">
+  const jump = (index: number) => { selectMeasure(index); setMoveRow(false); };
+  const notices = <>
+    {matches.length > 2 && !settings?.selectedId && <p>{t('譜上可並排兩段，請從「配對設定」切換其他段。', 'Only two verses fit. Choose another in Pairing settings.')}</p>}
+    {plan?.outdated && <p role="status">{t('歌詞或小節有變動，已重新估算切分。', 'Lyrics or measures changed. Check the new draft.')}</p>}
+    {!!crowded?.length && <p role="status">{t(`第 ${crowded.join('、')} 小節的歌詞或弱起可能超出欄寬，譜上會以省略號顯示。請調整切分點或換行，原文完整保留。`, `Bars ${crowded.join(', ')} may show an ellipsis. Adjust the split or line break. The full lyrics are saved.`)}</p>}
+    {lastSingingBar && <p>{t('若整段不唱，請取消勾選這段歌詞。', 'Uncheck this verse to leave the whole section silent.')}</p>}
+  </>;
+  return <div className="chart-pair-editor" data-compact={compact || undefined} data-configure={configure || undefined}>
     <div className="chart-pair-toolbar">
     <label className="chart-pair-section"><span>{titles[sectionIndex] ?? titles[0]}</span><ChevronDown size={18} aria-hidden="true" />
       <select aria-label={t('和弦段落', 'Chart section')} value={sectionIndex} onChange={event => { selectSection(Number(event.target.value)); setBlock(''); }}>
@@ -88,12 +138,14 @@ function PairEditor({ song, zh, onChange, undoSlot }: Props) {
     {undoSlot ? createPortal(undo, undoSlot) : undo}
     <button type="button" className="chart-pair-config" aria-expanded={configure} onClick={() => setConfigure(!configure)}>
       <SlidersHorizontal size={16} aria-hidden="true" />{t('配對設定', 'Pairing settings')}
+      {compact && (crowded?.length || plan?.outdated || matches.length > 2) ? <span className="chart-pair-notice" aria-label={t('查看提示', 'Show notices')} /> : null}
     </button></div>
     {configure && <div className="chart-pair-options">
+    {compact && notices}
     <fieldset><legend>{t('配對歌詞段落（可複選）', 'Lyrics sections (select any)')}</legend>
       <div className="chart-pair-actions">{blocks.map(item => {
         const checked = matches.includes(item);
-        return <label key={item.id} title={item.text}><input type="checkbox" checked={checked} onChange={() => {
+        return <label key={item.id}><input type="checkbox" checked={checked} onChange={() => {
           const ids = matches.map(b => b.id);
           const blockIds = checked ? ids.filter(id => id !== item.id) : [...ids, item.id];
           change({ blockIds, selectedId: blockIds.includes(settings?.selectedId ?? '') ? settings?.selectedId : undefined });
@@ -116,35 +168,42 @@ function PairEditor({ song, zh, onChange, undoSlot }: Props) {
         {t('沿用第一段切分', 'Copy first verse splits')}
       </button>}
     </div></div>}
-    {matches.length > 2 && !settings?.selectedId && <p>{t('譜上可並排兩段，請從「配對設定」切換其他段。', 'Only two verses fit. Choose another in Pairing settings.')}</p>}
+    {!compact && notices}
+    {(!compact || !configure) && <>
     {!measures.length ? <p>{t('這段沒有可配對的小節。', 'No measured bars in this section.')}</p>
       : !plan ? <p>{t('這段只顯示和弦。可從「配對設定」加入歌詞。', 'Chords only. Add lyrics in Pairing settings.')}</p> : <>
+        <div className="chart-pair-bar-nav">
         {matches.length > 1 && <div className="chart-pair-tabs" role="group" aria-label={t('校正歌詞段落', 'Edit lyrics section')}>
           {matches.map(item => <button type="button" key={item.id} aria-pressed={block.id === item.id} onClick={() => setBlock(item.id)}>{name(item)}</button>)}
         </div>}
-        {plan.outdated && <p role="status">{t('歌詞或小節有變動，已重新估算切分。', 'Lyrics or measures changed. Check the new draft.')}</p>}
-        {!!crowded?.length && <p role="status">{t(`第 ${crowded.join('、')} 小節的歌詞或弱起可能超出欄寬，譜上會以省略號顯示。請調整切分點或換行，原文完整保留。`, `Bars ${crowded.join(', ')} may show an ellipsis. Adjust the split or line break. The full lyrics are saved.`)}</p>}
-        {lastSingingBar && <p>{t('若整段不唱，請取消勾選這段歌詞。', 'Uncheck this verse to leave the whole section silent.')}</p>}
-        <div className="chart-pair-measures">{plan.cells.map((cell, i) => <button type="button" key={cell.index}
+        {measures.length > pageSize && <div className="chart-pair-pages">
+          <button type="button" disabled={!start} aria-label={t('上一組小節', 'Previous bars')} onClick={() => jump(start - pageSize)}><ChevronLeft size={18}/></button>
+          <span aria-live="polite">{start+1}–{end} / {measures.length}</span>
+          <button type="button" disabled={end === measures.length} aria-label={t('下一組小節', 'Next bars')} onClick={() => jump(end)}><ChevronRight size={18}/></button>
+        </div>}
+        </div>
+        <div className="chart-pair-measures">{plan.cells.map((cell, i) => i >= start && i < end && <button type="button" key={cell.index}
           aria-pressed={active === i} aria-label={t(`第 ${i+1} 小節`, `Bar ${i+1}`)}
-          onClick={() => { selectMeasure(i); setMoveRow(false); }}>
+          onClick={() => jump(i)}>
           <small>{i+1}{!!cell.text && cell.delay > 0 && <b>{Math.floor(lyricDelay(cell.delay, beatsAt(cell.index))) + 1}{cell.delay % 1 ? ' &' : ''}</b>}</small><span>{pair.section.bars[cell.index].chords.filter(Boolean).join(' ') || '—'}</span>
-          <span>{cell.pickup && <>{cell.pickup}<i aria-hidden="true" /></>}{cell.text || '·'}</span>
+          <span>{cell.pickup && <>{cell.pickup}<i aria-hidden="true" /></>}{cell.text}</span>
         </button>)}</div>
         <div className="chart-pair-prompt">
           <strong aria-live="polite">{t(`第 ${active+1} 小節`, `Bar ${active+1}`)}<span> · {moveRow ? t('點選行首', 'Tap line start') : t('點選首字', 'Tap first letter')}</span></strong>
-          {measures.length > 1 && <button type="button" disabled={lastSingingBar || !plan.cells[active].text} onClick={() => saveCut(skipLyricBar(plan, measures, active))}>
-            {t('此小節不唱', 'Leave bar empty')}
+          {legacyDraft ? <button type="button" onClick={() => saveCut(legacyDraft)}>{t('重新分配', 'Reassign lyrics')}</button>
+          : measures.length > 1 && <button type="button" disabled={!silent && (lastSingingBar || !singing)} onClick={() => saveCut(skipLyricBar(plan, measures, active))}>
+            {silent ? t('恢復演唱', 'Restore vocals') : t('此小節不唱', 'Leave bar empty')}
           </button>}
         </div>
-        <div className="chart-pair-chars" role="group" aria-label={t('點選小節首字', 'Choose the first character')}>
+        <div className="chart-pair-chars" ref={charsRef} role="group" aria-label={t('點選小節首字', 'Choose the first character')}>
           {plan.chars.map((c, i) => {
+            if (!c) return null;
             if (c === '\n') return <br key={i} />;
             if (!c.trim()) return <span key={i}> </span>;
             const min = plan.cuts.starts[active-1] ?? 0;
             const max = measures[active+1]?.first ? plan.cuts.rowStarts[current.row+1] : plan.cuts.starts[active+1] ?? plan.chars.length;
-            return <button key={i} type="button" aria-pressed={i === (moveRow ? plan.cuts.rowStarts[current.row] : plan.cuts.starts[active])}
-              disabled={i < min || i > max} onClick={() => saveCut(moveLyricStart(plan, measures, active, i, moveRow))}>{c}</button>;
+            return <button key={i} type="button" aria-pressed={i === position}
+              disabled={silent || i < min || i > max} onClick={() => saveCut(moveLyricStart(plan, measures, active, i, moveRow))}>{c}</button>;
           })}
         </div>
         <div className="chart-pair-delay" role="group" aria-label={t('起唱位置', 'Vocal entry')}>
@@ -159,10 +218,11 @@ function PairEditor({ song, zh, onChange, undoSlot }: Props) {
             </button>
           </div>
         </div>
-        {current.first && <div className="chart-pair-hint"><p>{t('首字前的歌詞會放在小節線左側。', 'Earlier words appear left of the barline.')}</p>
+        {!silent && !singing ? <p>{legacyDraft ? t('沒有原切分，可重新估算或點選首字。', 'No saved split. Reassign or tap a first letter.') : t('請點選首字，或調整下一小節的首字。', 'Choose a first letter or adjust the next bar’s start.')}</p> : !silent && current.first && <div className="chart-pair-hint"><p>{t('首字前的歌詞會放在小節線左側。', 'Earlier words appear left of the barline.')}</p>
           {current.row > 0 && <button type="button" aria-pressed={moveRow} onClick={() => setMoveRow(!moveRow)}>
             {t('改換行位置', 'Move line break')}
           </button>}</div>}
       </>}
+    </>}
   </div>;
 }

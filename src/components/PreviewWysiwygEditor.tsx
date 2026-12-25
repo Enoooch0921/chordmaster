@@ -632,6 +632,7 @@ export default function PreviewWysiwygEditor({
       inert={!present ? true : undefined}
       aria-hidden={!present ? true : undefined}
       data-song-info-dialog={fullMetadata ? deviceLayout : undefined}
+      data-phone-pair={pairing && deviceLayout === 'phone' || undefined}
       role={fullMetadata ? 'dialog' : undefined}
       aria-modal={fullMetadata && isTouchLayout ? true : undefined}
       aria-label={fullMetadata ? title : undefined}
@@ -658,7 +659,7 @@ export default function PreviewWysiwygEditor({
       onTouchStart={(event) => event.stopPropagation()}
       onKeyDown={handleEscape}
     >
-      {fullMetadata && deviceLayout === 'phone' ? <div data-sheet-drag-handle aria-hidden="true" className="mx-auto mt-2.5 h-1 w-9 shrink-0 rounded-full bg-gray-200" /> : null}
+      {fullMetadata && !pairing && deviceLayout === 'phone' ? <div data-sheet-drag-handle aria-hidden="true" className="mx-auto mt-2.5 h-1 w-9 shrink-0 rounded-full bg-gray-200" /> : null}
       <div data-sheet-drag-handle data-song-info-heading className={`sticky top-0 z-10 flex shrink-0 items-center justify-between gap-3 rounded-t-[inherit] border-b border-gray-100 bg-white ${fullMetadata && deviceLayout === 'phone' ? 'px-5 pb-4 pt-3' : 'px-4 py-3'}`}>
         <div className={`flex min-w-0 ${fullMetadata && deviceLayout === 'phone' ? 'flex-col items-start gap-1' : 'items-center gap-2'}`}>
           <div className={`truncate font-bold text-gray-900 ${fullMetadata && deviceLayout === 'phone' ? 'text-lg tracking-tight' : 'text-sm'}`}>{title}</div>
@@ -1044,7 +1045,9 @@ export default function PreviewWysiwygEditor({
   const body = renderBody();
 
   if (usesMetadataPanel && isTouchLayout) {
-    const maxHeight = deviceLayout === 'phone'
+    const maxHeight = deviceLayout === 'phone' && pairing
+      ? `min(100%, calc(${visualViewportState.height}px - env(safe-area-inset-top, 0px)))`
+      : deviceLayout === 'phone'
       ? Math.min(760, visualViewportState.height * 0.9)
       : Math.min(640, visualViewportState.height * 0.9);
     return (

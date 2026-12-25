@@ -16,6 +16,25 @@ const sample: Song = {
   ] }
 };
 
+it('omits punctuation from tap targets, silent cells and the printed chart', () => {
+  const song = structuredClone(sample);
+  song.lyricsDoc!.blocks![0].chinese = '雨停了，你推開窗。（晨光）！…琴上。\n我輕輕、撥動琴弦；你跟著我，唱！';
+  song.chartLyrics = { enabled: true };
+  function Form() {
+    const [value, setValue] = React.useState(song);
+    return <><ChartLyricsSettings direct song={value} zh={false} onChange={chartLyrics => setValue({ ...value, chartLyrics })} />
+      <ChordSheet song={value} language="en" currentKey="C" /></>;
+  }
+  const { container } = render(<Form />);
+  for (const node of container.querySelectorAll('.chart-pair-chars, .chart-pair-measures, [data-print-page] [data-chart-lyrics]')) {
+    expect(node.textContent).not.toMatch(/[、，。（）！…；]/);
+  }
+  fireEvent.click(screen.getByRole('button', { name: 'Leave bar empty' }));
+  expect(screen.getByRole('button', { name: 'Bar 1' })).not.toHaveTextContent('·');
+  fireEvent.click(screen.getByRole('button', { name: 'Restore vocals' }));
+  expect(screen.getByRole('button', { name: 'Bar 1' })).toHaveTextContent('雨停了');
+});
+
 function Editor() {
   const [song, setSong] = React.useState(sample);
   return <><ChartLyricsSettings song={song} zh onChange={chartLyrics => setSong({ ...song, chartLyrics })} />
@@ -115,6 +134,10 @@ it('delays a single verse in half beats and supports undo, reset and silence', (
   expect(screen.getByText('第 2 拍後半')).toBeVisible();
   press('此小節不唱');
   expect(screen.getByRole('button', { name: '後半拍' })).toBeDisabled();
+  press('恢復演唱');
+  expect(screen.getByText('第 2 拍後半')).toBeVisible();
+  press('復原');
+  expect(screen.getByRole('button', { name: '恢復演唱' })).toBeVisible();
   press('復原');
   press('配對設定');
   press('重設此段切分');
