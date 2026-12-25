@@ -92,6 +92,30 @@ it('uses one extra fixed line only on the row where both verses sing and restore
   expect(container.querySelector('[data-chart-lyrics]')).toBeNull();
 });
 
+it('pairs unequal and repeated chords, prevents crossed links, clears a link and undoes it', () => {
+  const song = structuredClone(sample);
+  song.sections[0].bars[2].chords = ['F','F','','G/B'];
+  song.chartLyrics = { enabled: true };
+  function Form() {
+    const [value, setValue] = React.useState(song);
+    return <><ChartLyricsSettings direct song={value} zh onChange={chartLyrics => setValue({ ...value, chartLyrics })} />
+      <ChordSheet song={value} language="zh" currentKey="C" /></>;
+  }
+  const { container } = render(<Form />);
+  const button = (name: string) => screen.getByRole('button', { name });
+  const press = (name: string) => fireEvent.click(button(name));
+  press('第 3 小節'); press('對齊和弦'); press('2 · F'); press('光'); press('4 · G/B');
+  expect(button('晨')).toBeDisabled();
+  press('在');
+  expect(container.querySelector('[data-lyric-chord="2"]')).toHaveTextContent('光落');
+  expect(container.querySelector('[data-lyric-chord="4"]')).toHaveTextContent('在');
+  press('清除此對齊');
+  expect(container.querySelector('[data-lyric-chord="4"]')).toBeNull();
+  press('復原'); press('收合');
+  expect(container.querySelector('[data-lyric-chord="4"]')).toHaveTextContent('在');
+  expect(container.querySelector('.chart-aligned-lyrics')).toHaveTextContent('晨光落在');
+});
+
 it('keeps a cue above the chord and edits an independent previous-bar entry in the same lane', () => {
   const song = structuredClone(sample);
   song.sections[0].bars[3].label = 'MD CUE';

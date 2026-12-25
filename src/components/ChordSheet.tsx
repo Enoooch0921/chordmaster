@@ -40,7 +40,7 @@ import SongTitle from './SongTitle';
 import { getChartEditedAt } from '../lib/chartRevision';
 import { createPortal } from 'react-dom';
 import { Song, Section, Bar, Key, AppLanguage, NavigationMarker, BarLabelLane } from '../types';
-import { getTransposeOffset, transposeChordForDisplay, getSectionColor, getNashvilleNumber, isNashville, parseNashvilleToChord, getPlayKey, transposeKeyPreferFlats, normalizeKeySpelling, getParenthesizedChordInner } from '../utils/musicUtils';
+import { getTransposeOffset, displayHarmony, getSectionColor, getPlayKey, transposeKeyPreferFlats, normalizeKeySpelling, getParenthesizedChordInner } from '../utils/musicUtils';
 import { getChordFontFamily } from '../constants/chordFonts';
 import {
   findSongBar,
@@ -1129,15 +1129,7 @@ const getDisplayedChordString = (
     return chord.trim();
   }
 
-  if (useNashvilleNumbers && sectionWrittenKey) {
-    const displayed = isNashville(chord) ? chord : getNashvilleNumber(chord, sectionWrittenKey);
-    return abbreviateQuality ? abbreviateChordQualityForDisplay(displayed) : displayed;
-  }
-
-  const transposed = transposeChordForDisplay(chord, sectionOffset, sectionPlayKey, sectionWrittenKey);
-  const displayedChord = useNashvilleNumbers
-    ? isNashville(transposed) ? transposed : getNashvilleNumber(transposed, sectionPlayKey)
-    : isNashville(transposed) ? parseNashvilleToChord(transposed, sectionPlayKey) : transposed;
+  const displayedChord = displayHarmony(chord, sectionOffset, sectionPlayKey, useNashvilleNumbers, sectionWrittenKey);
 
   return abbreviateQuality ? abbreviateChordQualityForDisplay(displayedChord) : displayedChord;
 };
@@ -3373,6 +3365,7 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                       >
                         {lyricMeasures && <ChartLyricLine lines={lyricMeasures.get(globalBarIndex)?.text} below={lyricBelow}
                           tails={lyricMeasures.get(globalBarIndex)?.tails}
+                          anchors={lyricMeasures.get(globalBarIndex)?.anchors}
                           tailDelays={lyricMeasures.get(globalBarIndex)?.tailDelays}
                           delays={lyricMeasures.get(globalBarIndex)?.delays} beats={beatsPerBar}
                           inset={bar?.repeatStart || previousBar?.repeatEnd} endInset={bar?.repeatEnd} />}

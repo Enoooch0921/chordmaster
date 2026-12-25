@@ -226,6 +226,8 @@ export interface ChartLyricCuts {
   advances?: Record<number, { start: number; count: number; offbeat: boolean }>;
   /** Explicit section-boundary links, one per printed occurrence. */
   previousSectionPickups?: Record<number, string>;
+  /** Ordered sung-letter positions relative to the unadvanced source cell. */
+  chordLetters?: Record<number, { start: number; events: string; letters: Record<string, number> }>;
   /** Optional beat delays, in half-beat increments, ordered like starts. */
   delays?: number[];
   /** Zero-based open measures. Original boundaries and entry beats remain editable. */

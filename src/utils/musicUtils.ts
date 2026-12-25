@@ -733,3 +733,9 @@ export function getSuggestedGuitarCapo(targetKey: Key): number {
 
   return 0;
 }
+export function displayHarmony(chord: string, offset: number, playKey: Key, numbers: boolean, writtenKey?: Key) {
+  if (numbers && writtenKey) return isNashville(chord) ? chord : getNashvilleNumber(chord, writtenKey);
+  const transposed = transposeChordForDisplay(chord, offset, playKey, writtenKey);
+  return numbers ? isNashville(transposed) ? transposed : getNashvilleNumber(transposed, playKey)
+    : isNashville(transposed) ? parseNashvilleToChord(transposed, playKey) : transposed;
+}

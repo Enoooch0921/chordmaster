@@ -1,5 +1,7 @@
 import type { ChartLyricCuts, LyricsBlock, Section, Song } from '../types';
 import { getSongTimeSignatureStates } from '../lib/songEditing';
+import { getChordEvents, chordEventLabel } from './chordSubdivisions';
+import { movableHarmony } from '../lib/chordTimingReview';
 import { getLyricsBlocks } from './lyricsDocument';
 import { lyricsSectionLabel, sortLyricsSections } from './lyricsSections';
 import { getScoreRows } from './scoreRows';
@@ -239,6 +241,40 @@ export function advanceLetters(text: string) {
   });
 }
 
+export function lyricChords(bar: Section['bars'][number], beats: number) {
+  const events = getChordEvents(bar, beats).filter(event => movableHarmony(event.chord));
+  return events.map(({ chord, beat, offset }) => ({ chord, position: chordEventLabel(beat, offset), beat: beat + offset }));
+}
+
+export type LyricAnchor = { position: string; beat: number; index: number; offset: number };
+
+export function chordLyricAnchors(plan: LyricPlan, index: number, text: string, events: ReturnType<typeof lyricChords>) {
+  const saved = plan.cuts.chordLetters?.[index];
+  if (!saved || saved.start !== plan.cuts.starts[index] || saved.events !== JSON.stringify(events) || !text) return [];
+  const letters = advanceLetters(text);
+  const skipped = advanceLetters(plan.cells[index].text).length - letters.length;
+  const result: LyricAnchor[] = [];
+  for (const { position, beat } of events) {
+    const i = saved.letters?.[position] - skipped;
+    if (!Number.isInteger(i) || !letters[i] || i <= (result.at(-1)?.index ?? -1)) continue;
+    result.push({ position, beat, index: i, offset: letters[i].end - letters[i].letter.length });
+  }
+  return result;
+}
+
+export function setChordLetter(plan: LyricPlan, index: number, text: string, events: ReturnType<typeof lyricChords>, position: string, letter?: number): ChartLyricCuts {
+  const chordLetters = { ...plan.cuts.chordLetters };
+  const signature = JSON.stringify(events);
+  const start = plan.cuts.starts[index];
+  const saved = chordLetters[index];
+  const letters = saved?.start === start && saved.events === signature ? { ...saved.letters } : {};
+  if (letter === undefined) delete letters[position];
+  else letters[position] = letter + advanceLetters(plan.cells[index].text).length - advanceLetters(text).length;
+  if (Object.keys(letters).length) chordLetters[index] = { start, events: signature, letters };
+  else delete chordLetters[index];
+  return { ...plan.cuts, chordLetters: Object.keys(chordLetters).length ? chordLetters : undefined };
+}
+
 export function setLyricAdvance(plan: LyricPlan, index: number, count: number, offbeat: boolean): ChartLyricCuts {
   const advances = { ...plan.cuts.advances };
   if (count) advances[index] = { start: plan.cuts.starts[index], count, offbeat };
@@ -429,19 +465,21 @@ export function chartLyricsForSong(song: Song, signatures?: string[][]) {
   const meters = signatures ?? getSongTimeSignatureStates(song).barActiveTimeSignatures;
   const blocks = chartLyricBlocks(song);
   const pairs = song.sections.map((_, index) => chartPairing(song, index, blocks));
-  return songLyricLayouts(song, pairs, meters).map(({ visible }, index) => {
+  return songLyricLayouts(song, pairs, meters).map(({ visible }, sectionIndex) => {
     if (!visible.length) return null;
-    const pair = pairs[index];
+    const pair = pairs[sectionIndex];
     const plans = visible.map(lane => lane.cells);
-    const cells = new Map<number, { text: string[]; pickup: string[]; tails: string[]; tailDelays: (number | undefined)[]; delays: number[] }>();
+    const cells = new Map<number, { text: string[]; pickup: string[]; tails: string[]; tailDelays: (number | undefined)[]; delays: number[]; anchors: LyricAnchor[][] }>();
     // Keep the same lyric lanes across an entire printed row, including silent
     // bars. A verse with no words anywhere on this row uses no vertical space.
     const activeRows = plans.map(plan => new Set(plan.flatMap((cell, i) =>
       cell.text || cell.pickup || cell.tail ? [pair.measures[i].row] : [])));
     pair.measures.forEach(({ index, row }, i) => {
-      const active = plans.filter((_, j) => activeRows[j].has(row));
-      if (active.length) cells.set(index, { text: active.map(p => p[i].text), pickup: active.map(p => p[i].pickup),
-        tails: active.map(p => p[i].tail), tailDelays: active.map(p => p[i].tailDelay), delays: active.map(p => p[i].delay) });
+      const active = visible.filter((_, j) => activeRows[j].has(row));
+      if (active.length) cells.set(index, { text: active.map(p => p.cells[i].text), pickup: active.map(p => p.cells[i].pickup),
+        tails: active.map(p => p.cells[i].tail), tailDelays: active.map(p => p.cells[i].tailDelay), delays: active.map(p => p.cells[i].delay),
+        anchors: active.map(({ plan, cells }) => plan.cuts.chordLetters?.[i] ? chordLyricAnchors(plan, i, cells[i].text,
+          lyricChords(pair.section.bars[index], parseInt(meters[sectionIndex][index], 10) || 4)) : []) });
     });
     return cells;
   });

@@ -77,7 +77,9 @@
 .chart-pair-chars { margin-top: 6px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 18px; line-height: 44px; }
 .chart-pair-chars button { min-width: 24px; height: 40px; line-height: 40px; border-radius: 6px; font-weight: 500; }
 .chart-advance-letters button { min-width: 42px; margin-right: 2px; }
-.chart-advance-letters button:last-child { color: var(--pair-accent); font-size: 14px; }
+.chart-advance-letters button:not([aria-pressed]) { color: var(--pair-accent); font-size: 14px; }
+.chart-entry-beats button.chart-chord-choice { min-width: max-content; padding-inline: 8px; height: 56px; }
+.chart-pair-hint button:disabled { opacity: .5; }
 .chart-pair-chars button:disabled { color: var(--color-text-muted); opacity: .75; }
 .chart-pair-chars button[aria-pressed=true] { color: white; background: #206d4c; }
 @media (hover:hover) {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ChartLyricCuts, Song } from '../types';
+import { lyricChords, setChordLetter } from './chartLyrics';
 import { chartLyricBlocks, chartLyricsForSong, chartPairing, copyLyricCuts, lyricPlan, moveLyricStart, restoreEmptyBar, setLyricAdvance, setLyricDelay, skipLyricBar, songLyricLayouts } from './chartLyrics';
 
 const first = '雨停了 你推開窗 晨光落在 琴上\n我輕輕 撥動琴弦 你跟著我 唱';
@@ -24,6 +25,29 @@ function editor(song: Song) {
 }
 
 describe('chart lyrics', () => {
+  it('aligns separate attacks of the same chord and keeps their original syllables when the prefix moves', () => {
+    const song = sample();
+    const bar = song.sections[0].bars[2];
+    bar.chords = ['F','F','','G/B'];
+    const events = lyricChords(bar, 4);
+    expect(events.map(e => e.position)).toEqual(['1','2','4']);
+    const { plan, save } = editor(song);
+    const cells = () => chartLyricsForSong(structuredClone(song))[0]!;
+    save(setChordLetter(plan(), 2, '晨光落在', events, '1', 0));
+    save(setChordLetter(plan(), 2, '晨光落在', events, '2', 1));
+    save(setChordLetter(plan(), 2, '晨光落在', events, '4', 3));
+    expect(cells().get(2)?.anchors[1]).toEqual([]);
+    save(setLyricAdvance(plan(), 2, 1, true));
+    expect(cells().get(1)?.tails[0]).toBe('晨');
+    expect(cells().get(2)?.anchors[0].map(a => [a.position,a.index])).toEqual([['2',0],['4',2]]);
+    save(setChordLetter(plan(), 2, '光落在', events, '2'));
+    save(setLyricAdvance(plan(), 2, 0, false));
+    expect(cells().get(2)?.anchors[0].map(a => [a.position,a.index])).toEqual([['1',0],['4',3]]);
+    bar.chords = ['F','','F','G/B'];
+    expect(cells().get(2)?.anchors[0]).toEqual([]);
+    expect(cells().get(2)?.text[0]).toBe('晨光落在');
+  });
+
   it.each([0,1,2])('advances one or all letters without overwriting an existing beat %s', existing => {
     const song = sample();
     const { plan, save } = editor(song);
