@@ -193,6 +193,8 @@ it.each(['viewer', 'manager'] as const)('uses the direct %s role for the shared 
   saveNavigationLocation(navigationKey(), { ...loadNavigationLocation(navigationKey())!, view: 'detail' });
   mount();
   const key = await screen.findByRole('button', { name: 'Key C' });
+  expect(screen.queryByRole('button', { name: '歌詞選項' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '歌詞配對' })).toBeNull();
   if (role === 'manager') {
     expect(key).toBeEnabled();
     fireEvent.click(key);

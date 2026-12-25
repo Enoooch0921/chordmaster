@@ -24,6 +24,7 @@ import { canOpenSoftwareKeyboard, getVisibleBounds, subscribeVisibleBounds } fro
 
 export interface PreviewWysiwygTarget {
   pairLyrics?: boolean;
+  pairingScope?: string;
   field: ChordSheetMetaField;
   anchorRect: PreviewAnchorRect;
   anchorKey: string;
@@ -56,6 +57,7 @@ interface PreviewWysiwygEditorProps {
   jianpuInputAbsolute?: boolean;
   onJianpuInputAbsoluteChange?: (value: boolean) => void;
   showReferenceFields?: boolean;
+  canPairLyrics?: boolean;
   setlistSongInfo?: boolean;
   onPreviewReference?: () => void;
   onChange: (song: Song) => void;
@@ -329,6 +331,7 @@ export default function PreviewWysiwygEditor({
   jianpuInputAbsolute,
   onJianpuInputAbsoluteChange,
   showReferenceFields = true,
+  canPairLyrics = false,
   setlistSongInfo = false,
   onPreviewReference,
   onChange,
@@ -350,7 +353,7 @@ export default function PreviewWysiwygEditor({
   const [savingMetadata, setSavingMetadata] = React.useState(false);
   const [metadataError, setMetadataError] = React.useState('');
   const [pairUndoSlot, setPairUndoSlot] = React.useState<HTMLDivElement | null>(null);
-  const pairing = target.field === 'metadata' && target.pairLyrics && showReferenceFields && !saveMetadata;
+  const pairing = target.field === 'metadata' && target.pairLyrics && canPairLyrics && showReferenceFields && !saveMetadata;
   const usesMetadataPanel = target.field === 'metadata'
     || target.field === 'groove'
     || (deviceLayout !== 'desktop' && target.field !== 'performanceKey');
@@ -999,6 +1002,7 @@ export default function PreviewWysiwygEditor({
       jianpuInputAbsolute={jianpuInputAbsolute}
       onJianpuInputAbsoluteChange={onJianpuInputAbsoluteChange}
       showReferenceFields={showReferenceFields}
+      canPairLyrics={canPairLyrics && !saveMetadata}
       onPreviewReference={onPreviewReference}
       variant={usesFullSongInfoPanel ? 'default' : 'preview-header'}
       presentation={deviceLayout === 'desktop' ? 'popover' : 'embedded'}

@@ -66,6 +66,7 @@ interface SongMetadataPanelProps {
   jianpuInputAbsolute?: boolean;
   onJianpuInputAbsoluteChange?: (value: boolean) => void;
   showReferenceFields?: boolean;
+  canPairLyrics?: boolean;
   onPreviewReference?: () => void;
   variant?: 'default' | 'preview-header';
   presentation?: 'embedded' | 'popover';
@@ -318,6 +319,7 @@ const SongMetadataPanel: React.FC<SongMetadataPanelProps> = ({
   jianpuInputAbsolute,
   onJianpuInputAbsoluteChange,
   showReferenceFields = true,
+  canPairLyrics = false,
   onPreviewReference,
   variant = 'default',
   presentation = 'embedded',
@@ -979,7 +981,7 @@ const SongMetadataPanel: React.FC<SongMetadataPanelProps> = ({
     </div>
   );
 
-  const chartLyricsField = !isPreviewHeader && showReferenceFields && (
+  const chartLyricsField = !isPreviewHeader && showReferenceFields && canPairLyrics && (
     <ChartLyricsSettings key={song.id} song={song} zh={language === 'zh'} onChange={value => updateField('chartLyrics', value)} />
   );
 
