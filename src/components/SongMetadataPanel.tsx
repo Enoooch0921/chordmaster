@@ -4,6 +4,7 @@ import { shouldShowSongMap } from '../lib/songMap';
 import { AnimatedDisclosure } from './ui/InteractionMotion';
 import SlidingSelection from './ui/SlidingSelection';
 import { useContentSwitchMotion } from '../hooks/useContentSwitchMotion';
+import { useStableEvent } from '../hooks/useStableEvent';
 import React from 'react';
 import './SongMetadataPanel.css';
 import { AppLanguage, BarNumberMode, Key, SetlistDisplayMode, Song, SongReference, SongReferenceKind } from '../types';
@@ -34,9 +35,7 @@ interface SongMetadataPanelProps {
   onCapoChange?: (capo: number) => void;
   displayMode?: SetlistDisplayMode;
   onDisplayModeChange?: (mode: SetlistDisplayMode) => void;
-  // Song-library context: provide a jianpu *input* setting (固定/首調) in place of
-  // the display-mode control (which lives in the top-right toolbar there), and hide
-  // the Capo field (also available top-right). Absent for setlist instance settings.
+  // Full score settings edit input mode. Performance settings stay in the toolbar.
   jianpuInputAbsolute?: boolean;
   onJianpuInputAbsoluteChange?: (value: boolean) => void;
   showReferenceFields?: boolean;
@@ -486,7 +485,8 @@ const SongMetadataPanel: React.FC<SongMetadataPanelProps> = ({
     });
   };
 
-  const commitReferenceBpmDraft = (kind: SongReferenceKind, draft: string) => {
+  // A delayed tap must use the latest song, including edits made on another tab.
+  const commitReferenceBpmDraft = useStableEvent((kind: SongReferenceKind, draft: string) => {
     const currentTimeout = referenceBpmCommitTimeoutsRef.current[kind];
     if (currentTimeout !== null) {
       window.clearTimeout(currentTimeout);
@@ -499,8 +499,8 @@ const SongMetadataPanel: React.FC<SongMetadataPanelProps> = ({
     setReferenceBpmDrafts((current) => (
       current[kind] === nextDraft ? current : { ...current, [kind]: nextDraft }
     ));
-    updateReference(kind, { bpm: nextBpm });
-  };
+    if (song.references?.[kind]?.bpm !== nextBpm) updateReference(kind, { bpm: nextBpm });
+  });
 
   const scheduleReferenceBpmCommit = (kind: SongReferenceKind, draft: string, delay: number) => {
     const currentTimeout = referenceBpmCommitTimeoutsRef.current[kind];
@@ -672,11 +672,17 @@ const SongMetadataPanel: React.FC<SongMetadataPanelProps> = ({
     </div>
   );
 
+  const editingOriginalKey = Boolean(onJianpuInputAbsoluteChange) && !isPreviewHeader;
+  const keyLabel = editingOriginalKey ? (language === 'zh' ? '原調' : copy.editor.originalKey) : copy.key;
   const keyField = (
     <div data-song-metadata-field="key">
-      <label className={labelClassName}>{copy.key}</label>
+      <label className={labelClassName}>{keyLabel}</label>
       <KeyPicker
         value={resolvedKey}
+        language={language}
+        mode={editingOriginalKey ? song.originalKeyMode : undefined}
+        originalMode={song.originalKeyMode}
+        onModeChange={editingOriginalKey ? mode => updateField('originalKeyMode', mode) : undefined}
         disabled={!canEditKey}
         onChange={(key) => {
           if (!key) {
@@ -690,7 +696,7 @@ const SongMetadataPanel: React.FC<SongMetadataPanelProps> = ({
 
           updateField('originalKey', key);
         }}
-        label={copy.key}
+        label={keyLabel}
         originalKey={song.originalKey}
         panelMetaText={song.originalKey === resolvedKey ? copy.original : song.originalKey}
         align="left"
@@ -854,9 +860,7 @@ const SongMetadataPanel: React.FC<SongMetadataPanelProps> = ({
     </div>
   );
 
-  // In the song library, the panel offers a jianpu *input* setting (固定/首調)
-  // instead of a display control, and hides Capo — both live in the top-right
-  // toolbar there, so repeating them in the editor only wastes space.
+  // Both library and editable setlist scores use the full input controls.
   const isLibraryInputMode = Boolean(onJianpuInputAbsoluteChange);
 
   const jianpuInputField = (

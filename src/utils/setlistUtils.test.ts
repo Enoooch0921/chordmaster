@@ -11,6 +11,8 @@ import {
   reorderSetlistSongs,
   reorderSetlistSectionOrder,
   deriveSetlistPreview,
+  applySetlistMetadataEdit,
+  clearSyncedReferenceOverrides,
   applySetlistSongOverrides
 } from './setlistUtils';
 
@@ -47,6 +49,29 @@ const makeSetlist = (id: string, songs: SetlistSong[] = setlistSongs): Setlist =
   createdAt: 1,
   updatedAt: 1,
   songs
+});
+
+describe('setlist song information', () => {
+  it('keeps following both library recordings on a legacy tempo copy until each one is edited', () => {
+    const stored = { ...previousSong, tempo: 80, references: { band: { url: 'old' } } };
+    const library = { ...previousSong, references: { band: { url: 'new' }, vocal: { url: 'added' } } };
+    const preview = (song: Song) => deriveSetlistPreview(song, makeSetlist('list'), setlistSongs[0], {}, library);
+    const shown = { ...stored, references: preview(stored).references };
+    const renamed = applySetlistMetadataEdit(stored, shown, { ...shown, title: '改歌名' });
+    expect(renamed.setlistReferenceOverrides).toBeUndefined();
+    expect(renamed.references).toEqual(stored.references);
+    expect(preview(renamed).references).toEqual(library.references);
+    const edited = applySetlistMetadataEdit(renamed, shown, { ...shown, references: { ...shown.references, band: { url: 'custom' } } });
+    library.references.vocal.url = 'latest';
+    expect(edited.setlistReferenceOverrides).toEqual({ band: true });
+    expect(preview(edited).references).toEqual({ band: { url: 'custom' }, vocal: { url: 'latest' } });
+    const cleared = applySetlistMetadataEdit(edited, preview(edited), { ...edited, references: { vocal: { url: 'latest' } } });
+    expect(preview(cleared).references?.band).toBeUndefined();
+    expect(preview(cleared).references?.vocal).toEqual({ url: 'latest' });
+    const baseline = { songId: 'song', sourceContent: cleared, entryContent: cleared, sourceRevision: '1', capturedAt: '1' };
+    expect(preview(clearSyncedReferenceOverrides(cleared, baseline)).references).toEqual(library.references);
+    expect(clearSyncedReferenceOverrides(edited, baseline).setlistReferenceOverrides).toEqual({ band: true });
+  });
 });
 
 describe('shared setlist display identity', () => {

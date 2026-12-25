@@ -229,6 +229,9 @@ it('saves a joined manager’s song map and metadata through the shared entry on
   settings.focus();
   fireEvent.change(settings, { target: { value: 'info' } });
   const info = await screen.findByRole('dialog', { name: '歌曲資訊' });
+  expect(within(info).queryByRole('tab', { name: '譜面設定' })).toBeNull();
+  expect(within(info).queryByRole('tab', { name: '參考音源' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '預覽歌單 → 歌曲庫' })).toBeNull();
   await waitFor(() => expect(within(info).getByRole('button', { name: '取消' })).toHaveFocus());
   const title = within(info).getByDisplayValue('測試歌曲');
   fireEvent.change(title, { target: { value: '本場歌名' } });

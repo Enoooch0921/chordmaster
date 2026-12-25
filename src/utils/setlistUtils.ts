@@ -1,5 +1,5 @@
 import type { Bar } from '../types';
-import { JoinedProject, JoinedSetlist, Key, Section, Setlist, SetlistSong, Song } from '../types';
+import { JoinedProject, JoinedSetlist, Key, Section, Setlist, SetlistSong, Song, SongReference } from '../types';
 import { getSongTimeSignatureStates } from '../lib/songEditing';
 import { getEffectiveTimeSignature } from './rhythmUtils';
 import { getSuggestedGuitarCapo } from './musicUtils';
@@ -207,6 +207,44 @@ export const resolveSetlistSongCapo = (
     : base;
 };
 
+const sameRecording = (a?: SongReference, b?: SongReference) =>
+  a?.url === b?.url && a?.key === b?.key && a?.bpm === b?.bpm;
+
+// The server merges only score fields, so an old marker can remain after a
+// reconciliation. A recording matching the agreed baseline follows the library.
+export function clearSyncedReferenceOverrides(song: Song, baseline?: SetlistSong['sourceBaseline']) {
+  if (!song.setlistReferenceOverrides || !baseline?.entryContent) return song;
+  const flags = { ...song.setlistReferenceOverrides };
+  for (const kind of ['band', 'vocal'] as const) {
+    if (baseline.entryContent.setlistReferenceOverrides?.[kind]
+      && sameRecording(song.references?.[kind], baseline.entryContent.references?.[kind])) delete flags[kind];
+  }
+  return { ...song, setlistReferenceOverrides: flags.band || flags.vocal ? flags : undefined };
+}
+
+// Older copies include the references that happened to exist at copy time. Keep
+// following the library for each recording until it is edited on this entry.
+const resolveSetlistReferences = (song: Song, library: Song) => {
+  const band = song.setlistReferenceOverrides?.band ? song.references?.band : library.references?.band;
+  const vocal = song.setlistReferenceOverrides?.vocal ? song.references?.vocal : library.references?.vocal;
+  return band || vocal ? { band, vocal } : undefined;
+};
+
+/** The panel shows effective values, but unrelated edits must not pin inherited settings. */
+export function applySetlistMetadataEdit(stored: Song, displayed: Song, next: Song): Song {
+  const updated = { ...next, barRowCount: stored.barRowCount, references: stored.references };
+  if (displayed.barRowCount !== next.barRowCount) {
+    updated.barRowCount = updated.setlistBarRowCount = next.barRowCount;
+  }
+  for (const kind of ['band', 'vocal'] as const) {
+    const before = displayed.references?.[kind], after = next.references?.[kind];
+    if (sameRecording(before, after)) continue;
+    updated.references = next.references;
+    updated.setlistReferenceOverrides = { ...updated.setlistReferenceOverrides, [kind]: true };
+  }
+  return updated;
+}
+
 export const deriveSetlistPreview = (
   song: Song,
   setlist: Setlist & { barRowCount?: 1 | 2 | 3 },
@@ -247,6 +285,7 @@ export const deriveSetlistPreview = (
 
   return {
     ...song,
+    references: resolveSetlistReferences(song, librarySong),
     currentKey: (setlistSong.overrideKey ?? song.currentKey) as Key,
     capo: resolveSetlistSongCapo(setlistSong, song, capoOptions),
     showNashvilleNumbers: setlist.displayMode === 'nashville-number-system',

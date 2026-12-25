@@ -192,6 +192,8 @@ export interface Song {
   chordFontPreset?: ChordFontPreset;
   capo?: number;
   references?: SongReferences;
+  /** A missing reference with a true flag is an intentional clear on this occurrence. */
+  setlistReferenceOverrides?: Partial<Record<SongReferenceKind, true>>;
   pickup?: PickupMeasure;
   lyricsDoc?: LyricsDoc;
   sections: Section[];

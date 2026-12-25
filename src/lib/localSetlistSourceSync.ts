@@ -63,6 +63,7 @@ export function applyLocalSetlistSource(workspace: WorkspaceSnapshot, preview: S
     nextEntry = { ...nextEntry, songData: normalizeSongBars(mergeSetlistSourceScore(entry.songData ?? source, source)),
       sectionOrder: !order.length || equal(order, oldDefault) || !retained.length ? nextDefault : retained, scoreUpdatedAt: now };
   }
+  if (nextEntry.songData) delete nextEntry.songData.setlistReferenceOverrides;
   nextEntry.sourceBaseline = baseline(nextSource, nextEntry.songData ?? nextSource, now);
   const nextSetlist = { ...setlist, updatedAt: now, songs: setlist.songs.map(item => item.id === entry.id ? nextEntry : item) };
   const nextWorkspace = { ...workspace, songs: workspace.songs.map(song => song.id === source.id ? nextSource : song),

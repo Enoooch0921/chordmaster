@@ -116,7 +116,7 @@ export default function SetlistSourceSyncControl({ libraryId, entryId, language,
     : direction === 'to-setlist'
       ? (zh ? `將用歌曲庫版本，覆蓋「${preview?.setlistName}」中這首歌的譜面。` : `Replace this song’s score in “${preview?.setlistName}” with the library version.`)
       : direction === 'to-library'
-        ? (zh ? `將用「${preview?.setlistName}」的譜面，覆蓋歌曲庫中的這首歌。` : `Replace this song’s library score with the version from “${preview?.setlistName}”.`)
+        ? (zh ? `將用「${preview?.setlistName}」的譜面覆蓋歌曲庫原曲，包含所有譜面和歌曲資訊差異。` : `Replace the library song with “${preview?.setlistName}”, including all score and song information differences.`)
         : (zh ? '以這份歌單的譜面建立新歌曲，保留兩份原版本。' : 'Create a new song from this setlist score and keep both originals.');
   const openBackups = () => {
     const details = backupDetails.current;

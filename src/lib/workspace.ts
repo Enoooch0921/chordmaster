@@ -14,7 +14,7 @@ import { DEFAULT_CHORD_FONT_PRESET } from '../constants/chordFonts';
 import { DEFAULT_NASHVILLE_FONT_PRESET } from '../constants/nashvilleFonts';
 import { Key, Project, Setlist, SetlistDisplayMode, SetlistSong, Song, StoredSong, WorkspaceSnapshot } from '../types';
 import { ALL_KEYS } from '../utils/musicUtils';
-import { getDefaultSectionOrder } from '../utils/setlistUtils';
+import { clearSyncedReferenceOverrides, getDefaultSectionOrder } from '../utils/setlistUtils';
 import { normalizeBarChords } from '../utils/barUtils';
 import { normalizeSongReferences } from '../utils/referenceUtils';
 import { normalizeTempoBpm } from '../utils/tempoUtils';
@@ -390,7 +390,7 @@ const normalizeSetlistSong = (
     sectionOrder: sectionOrderSourceSong
       ? sanitizeSetlistSectionOrder(rawSectionOrder, sectionOrderSourceSong)
       : rawSectionOrder,
-    songData: normalizedSongData,
+    songData: normalizedSongData && clearSyncedReferenceOverrides(normalizedSongData, setlistSong.sourceBaseline),
     scoreUpdatedAt: typeof setlistSong.scoreUpdatedAt === 'number' && Number.isFinite(setlistSong.scoreUpdatedAt) ? setlistSong.scoreUpdatedAt : undefined,
     sourceBaseline: setlistSong.sourceBaseline?.songId === songId
       && setlistSong.sourceBaseline.sourceContent && setlistSong.sourceBaseline.entryContent

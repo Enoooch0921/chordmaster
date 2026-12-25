@@ -79,8 +79,9 @@ export interface SetlistSourceSyncPreview {
 /** A new library identity, containing the edited score rather than the source. */
 export const createSetlistSourceCopy = (preview: SetlistSourceSyncPreview, title: string, id: string, now = Date.now()): StoredSong => {
   if (!title.trim() || !id || id === preview.source.id) throw new Error('A new song needs its own name and identity.');
+  const { setlistReferenceOverrides, ...score } = preview.overrideJson.songData;
   return {
-    ...normalizeSongBars(structuredClone(preview.overrideJson.songData)),
+    ...normalizeSongBars(structuredClone(score)),
     id, title: title.trim(), createdAt: now, updatedAt: now,
     createdBy: undefined, updatedBy: undefined, archivedAt: null, archivedBy: null, teamSource: undefined
   };
@@ -134,10 +135,12 @@ export const reconcileSetlistSource = async (preview: SetlistSourceSyncPreview, 
     override_json: SetlistSourceSyncPreview['overrideJson']; source_baseline: SetlistSourceBaseline | null }; setlistUpdatedAt: string };
   if (result?.source?.id !== preview.source.id || result.source.library_id !== preview.libraryId || result.source.archived_at
     || result.entry?.id !== preview.entryId || result.entry.song_id !== result.source.id) throw new Error('The setlist/source identity changed. Please reload.');
+  const songData = normalizeSongBars(structuredClone(result.entry.override_json.songData));
+  delete songData.setlistReferenceOverrides;
   return { source: mapSource(result.source), direction, setlistUpdatedAt: Date.parse(result.setlistUpdatedAt),
     entry: { id: result.entry.id, setlistId: result.entry.setlist_id, songId: result.entry.song_id, order: result.entry.order_index,
       overrideKey: result.entry.override_json.overrideKey as SetlistSong['overrideKey'],
-      sectionOrder: result.entry.override_json.sectionOrder as string[], songData: normalizeSongBars(result.entry.override_json.songData),
+      sectionOrder: result.entry.override_json.sectionOrder as string[], songData,
       sourceBaseline: result.entry.source_baseline } };
 };
 

@@ -25,6 +25,62 @@ beforeEach(()=>{
 });
 const live=()=> (state.refresh.mock.calls.at(-1) as unknown as [{workspace:WorkspaceSnapshot}])[0].workspace;
 const mount=async()=>{if(state.cloud)localStorage.setItem('chordmaster.active-library.personal-user.v1','personal');render(<MemoryRouter><ToastProvider><App/></ToastProvider></MemoryRouter>);await screen.findByRole('button',{name:'預覽歌單 → 歌曲庫'}, {timeout:6000});};
+it('edits the selected occurrence in the full song panel and only updates the library after a comparison', async () => {
+  const fixture = state.fixture!, entry = fixture.setlists[0].songs[0];
+  entry.overrideKey = 'E';
+  entry.capo = 2;
+  entry.songData = undefined;
+  entry.sourceBaseline = undefined;
+  fixture.songs[0].sections[0].bars[0].riff = '1';
+  fixture.setlists[0].songs.push({ ...entry, id: 'repeat', order: 1 });
+  render(<MemoryRouter><ToastProvider><App/></ToastProvider></MemoryRouter>);
+  const settings = await screen.findByRole('combobox', { name: '歌曲設定' }, { timeout: 6000 });
+  fireEvent.change(settings, { target: { value: 'info' } });
+  const info = await screen.findByRole('dialog', { name: '歌曲資訊' });
+  const panel = within(info);
+  expect(panel.getByText(/手動同步/)).toBeInTheDocument();
+  fireEvent.change(panel.getByDisplayValue('個人歌曲'), { target: { value: '本場版本' } });
+  const keyButton = info.querySelector<HTMLButtonElement>('[data-song-metadata-field="key"] button')!;
+  keyButton.getBoundingClientRect = () => new DOMRect(20, 50, 80, 36);
+  fireEvent.click(keyButton);
+  const key = within(await screen.findByRole('dialog', { name: '原調' }));
+  fireEvent.click(key.getByRole('button', { name: '小調' }));
+  fireEvent.click(key.getByRole('button', { name: 'Dm' }));
+  const selected = () => live().setlists[0].songs[0];
+  expect(selected()).toMatchObject({ overrideKey: 'E', capo: 2, sectionOrder: ['verse'],
+    songData: { originalKey: 'D', originalKeyMode: 'minor', currentKey: 'C', title: '本場版本' } });
+  expect(selected().songData!.sections[0].bars[0]).toMatchObject({ chords: ['C'], riff: '1' });
+  fireEvent.click(panel.getByRole('tab', { name: '譜面設定' }));
+  fireEvent.click(panel.getByRole('button', { name: '固定' }));
+  // E with capo 2 plays as D, independently of the stored current key C.
+  expect(selected().songData!.sections[0].bars[0].riff).toBe('#6,');
+  fireEvent.click(panel.getByRole('button', { name: '首調' }));
+  expect(selected().songData!.sections[0].bars[0].riff).toBe('1');
+  fireEvent.click(panel.getByRole('button', { name: '固定' }));
+  fireEvent.click(panel.getByRole('button', { name: '每小節' }));
+  fireEvent.click(panel.getByRole('button', { name: '3 行・手寫' }));
+  fireEvent.click(panel.getByRole('tab', { name: '參考音源' }));
+  const url = 'https://youtu.be/12345678901';
+  fireEvent.change(within(panel.getByRole('group', { name: '樂團版本' })).getByPlaceholderText('貼上 YouTube 連結'), { target: { value: url } });
+  fireEvent.click(panel.getByRole('button', { name: /關閉|完成/ }));
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '歌曲資訊' })).toBeNull());
+  expect(selected().songData).toMatchObject({ setlistBarRowCount: 3, jianpuInputAbsolute: true,
+    references: { band: { url } }, setlistReferenceOverrides: { band: true } });
+  expect(live().songs[0]).toMatchObject({ title: '個人歌曲', originalKey: 'C' });
+  expect(live().setlists[0].songs[1].songData).toBeUndefined();
+  expect(screen.getByRole('combobox', { name: '歌曲設定' })).toBeInTheDocument();
+  fireEvent.click(await screen.findByRole('button', { name: '預覽歌單 → 歌曲庫' }));
+  const comparison = within(await screen.findByRole('dialog'));
+  for (const name of ['原調', '大小調', '簡譜輸入模式', '參考音源']) expect(comparison.getByRole('row', { name })).toBeInTheDocument();
+  expect(live().songs[0].references).toBeUndefined();
+  fireEvent.click(comparison.getByRole('button', { name: '用歌單版本覆蓋歌曲庫' }));
+  await waitFor(() => expect(live().songs[0].references?.band?.url).toBe(url));
+  expect(live().songs[0].setlistReferenceOverrides).toBeUndefined();
+  expect(live().songs[0].setlistBarRowCount).toBeUndefined();
+  expect(selected().songData?.setlistReferenceOverrides).toBeUndefined();
+  expect(selected()).toMatchObject({ overrideKey: 'E', capo: 2 });
+  expect(live().setlists[0].songs[1].songData).toBeUndefined();
+}, 20000);
 it('compares graphical changes and uploads a local personal setlist with a durable backup and no cloud calls',async()=>{
  await mount();expect(document.querySelector('[data-setlist-source-sync]')).toHaveAttribute('data-source-sync-status','setlist-changed');
  fireEvent.click(screen.getByRole('button',{name:'預覽歌單 → 歌曲庫'}));

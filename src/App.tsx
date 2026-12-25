@@ -223,6 +223,7 @@ import SetlistNavigator, {
   validateSetlistProjectFilter
 } from './components/SetlistNavigator';
 import {
+  applySetlistMetadataEdit,
   applySetlistSongOverrides,
   dedupeJoinedSetlists,
   getDefaultSectionOrder,
@@ -2586,7 +2587,6 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
           setlistCapoResolutionOptions,
           selectedSetlistSourceSong
         ),
-        references: selectedSetlistSourceSong.references,
         ...(isJoinedSetlist && joinedSetlistBarNumberMode
           ? { barNumberMode: joinedSetlistBarNumberMode }
           : {}),
@@ -2656,7 +2656,6 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
               setlistCapoResolutionOptions,
               selectedSetlistSourceSong
             ),
-            references: selectedSetlistSourceSong.references,
             ...(isJoinedSetlist && joinedSetlistBarNumberMode
               ? { barNumberMode: joinedSetlistBarNumberMode }
               : {}),
@@ -3616,7 +3615,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     nextSongs: StoredSong[],
     nextSetlists: Setlist[],
     nextProjects: Project[],
-    request: { queued: boolean; manual: boolean; leavingLibrary: boolean; epoch: number; startedOnline: boolean; repository: ReturnType<typeof createCloudRepository> | null }
+    request: { queued: boolean; manual: boolean; preparingSourceSync?: boolean; leavingLibrary: boolean; epoch: number; startedOnline: boolean; repository: ReturnType<typeof createCloudRepository> | null }
   ) => {
     const { leavingLibrary, repository } = request;
     if (!isCurrentSaveWorkspace(repository)) {
@@ -3684,7 +3683,10 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
           ? `本機儲存失敗，畫面中的變更尚未安全保存。${detail ? `\n\n${detail}` : ''}`
           : `Local save failed. The changes visible on screen have not been stored safely.${detail ? `\n\n${detail}` : ''}`);
       }
-      adoptSavedTimes();
+      // A local comparison immediately reads the live refs and checks them
+      // against IndexedDB. Commit the saved timestamps before taking its snapshot.
+      if (request.preparingSourceSync) flushSync(adoptSavedTimes);
+      else adoptSavedTimes();
       setSavedSongs(cloneSong(nextSongs));
       setSavedSetlists(cloneSong(nextSetlists));
       setSavedProjects(cloneSong(nextProjects));
@@ -3872,7 +3874,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     nextSongs: StoredSong[],
     nextSetlists: Setlist[],
     nextProjects: Project[] = projects,
-    options: { allowDuringLibraryTransition?: boolean; manual?: boolean } = {}
+    options: { allowDuringLibraryTransition?: boolean; manual?: boolean; preparingSourceSync?: boolean } = {}
   ): Promise<void> => {
     if (libraryTransitionOwnerRef.current && !options.allowDuringLibraryTransition) {
       return Promise.reject(new Error(language === 'zh'
@@ -3900,7 +3902,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     const previousPersistence = workspacePersistenceInFlightRef.current;
     const request = { queued: Boolean(previousPersistence), epoch: connectionEpoch.current, startedOnline: navigator.onLine !== false,
       repository: cloudRepositoryRef.current, manual: options.manual === true,
-      leavingLibrary: options.allowDuringLibraryTransition === true };
+      leavingLibrary: options.allowDuringLibraryTransition === true, preparingSourceSync: options.preparingSourceSync };
     const operation = (async () => {
       if (previousPersistence) {
         await previousPersistence.catch(() => undefined);
@@ -7241,7 +7243,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     window.requestAnimationFrame(() => resolve());
   });
 
-  const flushTeamSongDraftsBeforeMutation = async (ensureCurrent?: () => void) => {
+  const flushTeamSongDraftsBeforeMutation = async (ensureCurrent?: () => void, preparingSourceSync = false) => {
     const pendingPreviewSession = previewEditSessionRef.current;
     if (pendingPreviewSession?.dirty) {
       commitPreviewEditSession(pendingPreviewSession);
@@ -7251,7 +7253,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     ensureCurrent?.();
     const nextSongs = songsRef.current;
     const nextSetlists = setlistsRef.current;
-    await persistWorkspace(nextSongs, nextSetlists);
+    await persistWorkspace(nextSongs, nextSetlists, projects, { preparingSourceSync });
     ensureCurrent?.();
     return { songs: nextSongs, setlists: nextSetlists };
   };
@@ -11274,13 +11276,26 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
     window.requestAnimationFrame(() => window.requestAnimationFrame(refreshPreviewEditAnchorRect));
   }, [activeEditorSong, activeNavigationPreviewSong, canEditSelectedSetlistContent, canEditTeamSongs, findPreviewAnchorRect, getPreviewIdentityForCurrentMode, isSetlistMode, refreshPreviewEditAnchorRect]);
 
-  const handlePreviewWysiwygEditorChange = React.useCallback((nextSong: Song) => {
-    if (isSetlistMode) {
+  const editingSetlistMetadata = isSetlistMode && canEditSelectedSetlistContent
+    && previewMetaEditTarget?.field === 'metadata';
+  const fullSongSettings = !isSetlistMode || editingSetlistMetadata;
+  const previewEditorSong = editingSetlistMetadata && activeEditorSong && activeSetlistPreviewSong
+    ? { ...activeEditorSong, references: activeSetlistPreviewSong.references, barRowCount: activeSetlistPreviewSong.barRowCount }
+    : activeEditorSong;
+
+  const handlePreviewWysiwygEditorChange = (nextSong: Song) => {
+    if (editingSetlistMetadata && selectedSetlistSong && activeEditorSong && previewEditorSong) {
+      // Keep performance key, local/personal capo and section order on the entry.
+      const edited = applySetlistMetadataEdit(activeEditorSong, previewEditorSong, nextSong);
+      handleUpdateSetlistSong(selectedSetlistSong.id, current => ({
+        ...current, songData: cloneSong(normalizeSongBars(edited))
+      }));
+    } else if (isSetlistMode) {
       handleSetlistSongContentChange(nextSong);
     } else {
       handleSongChange(nextSong);
     }
-  }, [handleSetlistSongContentChange, handleSongChange, isSetlistMode]);
+  };
 
   const previewSheet = React.useMemo(() => {
     if (!hasSongs) {
@@ -11412,7 +11427,6 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
           setlistCapoResolutionOptions,
           sourceSong
         ),
-        references: sourceSong.references,
         ...(isJoinedSetlist && joinedSetlistBarNumberMode
           ? { barNumberMode: joinedSetlistBarNumberMode }
           : {}),
@@ -15546,7 +15560,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
               <div data-source-sync-overlay className="pointer-events-none absolute bottom-16 left-3 z-30 max-w-[calc(100%-1.5rem)] sm:bottom-20 sm:left-4 lg:left-6"><div className="pointer-events-auto">
               <SetlistSourceSyncControl compact key={`${activeLibraryId}|${selectedSetlistSong.id}`}
                 libraryId={activeLibraryId ?? 'local'} entryId={selectedSetlistSong.id} language={language} status={selectedSetlistSourceStatus}
-                prepare={flushTeamSongDraftsBeforeMutation}
+                prepare={() => flushTeamSongDraftsBeforeMutation(undefined, true)}
                 loadPreview={!isCloudMode ? async () => previewLocalSetlistSource(localSourceSyncWorkspace(), selectedSetlistSong.id) : undefined}
                 reconcile={!isCloudMode ? async (preview, direction) => {
                   const scope = historyScope;
@@ -15904,11 +15918,11 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
             })()}
             </AnimatePresence>
             <AnimatePresence initial={false} custom={uiMotion}>
-            {activeEditorSong && previewMetaEditTarget && previewMetaEditTarget.previewIdentity === activePreviewIdentity
+            {previewEditorSong && previewMetaEditTarget && previewMetaEditTarget.previewIdentity === activePreviewIdentity
                 && (canOpenEditor || (isSetlistMode && canArrangeJoinedSetlist && previewMetaEditTarget.field === 'metadata')) && !isLyricsMode && (
               <RecoveryBoundary key={`${activePreviewIdentity ?? 'song'}:${previewMetaEditTarget.field}`} label="編輯器"><React.Suspense fallback={<div role="status" className="p-4">正在載入編輯器…</div>}><PreviewWysiwygEditor
                 key={activePreviewIdentity}
-                song={activeEditorSong}
+                song={previewEditorSong}
                 language={language}
                 target={previewMetaEditTarget}
                 deviceLayout={previewEditorDeviceLayout}
@@ -15917,19 +15931,19 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
                 originalKey={isSetlistMode ? selectedSetlistSourceSong?.currentKey ?? null : song.originalKey}
                 canEditMode={!isSetlistMode}
                 canEditKey={isSetlistMode ? canEditSelectedSetlistKey : canEditTeamSongs}
-                metadataKeyValue={!isSetlistMode ? activeEditorSong.originalKey : undefined}
-                onMetadataKeyChange={!isSetlistMode ? (key, mode) => handlePreviewWysiwygEditorChange({
-                  ...activeEditorSong,
-                  originalKey: key, originalKeyMode: mode ?? activeEditorSong.originalKeyMode
+                metadataKeyValue={fullSongSettings ? previewEditorSong.originalKey : undefined}
+                onMetadataKeyChange={fullSongSettings ? (key, mode) => handlePreviewWysiwygEditorChange({
+                  ...previewEditorSong,
+                  originalKey: key, originalKeyMode: mode ?? previewEditorSong.originalKeyMode
                 }) : undefined}
                 metadataSuggestions={metadataSuggestions}
-                jianpuInputAbsolute={!isSetlistMode ? (activeEditorSong.jianpuInputAbsolute ?? false) : undefined}
-                onJianpuInputAbsoluteChange={!isSetlistMode ? (value) => handlePreviewWysiwygEditorChange(
-                  value === Boolean(activeEditorSong.jianpuInputAbsolute)
-                    ? { ...activeEditorSong, jianpuInputAbsolute: value }
-                    : reinterpretSongJianpuInput(activeEditorSong, value)
+                jianpuInputAbsolute={fullSongSettings ? (previewEditorSong.jianpuInputAbsolute ?? false) : undefined}
+                onJianpuInputAbsoluteChange={fullSongSettings ? (value) => handlePreviewWysiwygEditorChange(
+                  reinterpretSongJianpuInput(previewEditorSong, value, editingSetlistMetadata && activeSetlistPreviewSong
+                    ? buildJianpuPitchContext(activeSetlistPreviewSong) : undefined)
                 ) : undefined}
-                showReferenceFields={!isSetlistMode}
+                showReferenceFields={fullSongSettings}
+                setlistSongInfo={isSetlistMode && previewMetaEditTarget.field === 'metadata'}
                 onChange={handlePreviewWysiwygEditorChange}
                 saveMetadata={isSetlistMode && canArrangeJoinedSetlist ? saveJoinedSongMetadata : undefined}
                 onKeyChange={(key, mode) => {
