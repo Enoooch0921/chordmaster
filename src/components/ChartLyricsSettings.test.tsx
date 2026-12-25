@@ -36,6 +36,8 @@ it('uses one extra fixed line only on the row where both verses sing and restore
   fireEvent.click(within(chars).getByRole('button', { name: '停' }));
   expect(container.querySelector('[data-chart-lyrics=pickup]')).toHaveTextContent('雨');
   expect(container.querySelector('.chart-pair-editor input[type=text]')).toBeNull();
+  expect(screen.queryByRole('checkbox')).toBeNull();
+  press('配對設定');
   fireEvent.click(screen.getByRole('checkbox', { name: 'Verse 2' }));
   expect(double()).toHaveLength(0);
   press('復原');
@@ -67,6 +69,9 @@ it('allows direct pairing with the display off and does not turn it on when edit
   }
   render(<Direct />);
   const toggle = screen.getByRole('button', { name: '顯示歌詞' });
+  expect(screen.getByRole('button', { name: 'Verse 2' })).toBeVisible();
+  expect(screen.getByText('第 1 小節')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: '配對設定' }));
   fireEvent.click(screen.getByRole('checkbox', { name: 'Verse 2' }));
   expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ enabled: false }));
   expect(toggle).toHaveAttribute('aria-pressed', 'false');

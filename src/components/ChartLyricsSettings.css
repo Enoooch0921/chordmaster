@@ -1,17 +1,72 @@
-.chart-lyric-settings { min-width: 0; color: var(--color-text); font-size: 13px; }
+.chart-lyric-settings {
+  --pair-accent: #186547;
+  --pair-mint: #e5f5ed;
+  --pair-rule: #c8d2ce;
+  min-width: 0; color: var(--color-text); font-size: 14px; line-height: 1.5;
+  container-type: inline-size;
+}
+.dark .chart-lyric-settings { --pair-accent: #86dbac; --pair-mint: #183a30; --pair-rule: #47544f; }
+.dark .chart-lyric-settings .song-info-map-visibility button[aria-pressed=false] > span:first-child { background: #56626f; }
+.dark .chart-lyric-settings .song-info-map-visibility .ui-switch-thumb { background: #fff; }
+.dark .chart-lyric-settings .song-info-map-visibility button > span:last-child { color: var(--color-text); }
+.dark .chart-lyric-settings .chart-pair-chars button:disabled { opacity: .9; }
 .chart-lyric-settings .song-info-map-visibility { padding: 0; margin: 0; border: 0; }
-.chart-lyric-settings button { touch-action: manipulation; }
-.chart-lyric-settings .chart-pair-open { display: flex; justify-content: space-between; align-items: center; width: 100%; min-height: 42px; margin: 6px 0 10px; padding: 0 12px; border: 1px solid var(--color-border); border-radius: 10px; color: var(--color-indigo-700); background: var(--color-indigo-50); font-weight: 600; }
-.chart-pair-editor { display: grid; grid-template-columns: minmax(0,1fr); gap: 12px; border-top: 1px solid var(--color-border); padding-top: 12px; }
-.chart-pair-editor p, .chart-pair-editor small { color: var(--color-text-muted); }
-.chart-pair-editor select { display: block; width: 100%; margin-top: 4px; min-height: 40px; padding: 4px 8px; background: var(--color-surface-muted); border-radius: 8px; }
-.chart-pair-actions { display: flex; gap: 6px; flex-wrap: wrap; }
-.chart-pair-editor button, .chart-pair-actions label { display: inline-flex; align-items: center; justify-content: center; gap: 5px; padding: 4px 8px; border: 1px solid var(--color-border); border-radius: 8px; min-height: 36px; overflow-wrap: anywhere; }
-.chart-pair-editor button[aria-pressed="true"], .chart-pair-actions label:has(:checked) { background: var(--color-indigo-50); color: var(--color-indigo-800); border-color: var(--color-indigo-500); }
-.chart-pair-editor button:disabled { opacity: .48; }
-.chart-pair-measures { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 4px; }
-.chart-pair-measures button { flex-direction: column; gap: 2px; padding-inline: 2px; font-size: 12px; }
-.chart-pair-measures button span { max-width: 100%; }
-.chart-pair-measures button span:first-of-type { font-weight: 700; }
-.chart-pair-chars { white-space: pre-wrap; line-height: 2.75; overflow-wrap: anywhere; }
-.chart-pair-chars button { font-size: 16px; min-width: 31px; line-height: 1; padding: 3px; margin: 2px 1px; }
+.chart-lyric-settings[data-direct] .song-info-map-visibility { margin-top: 20px; padding-top: 8px; border-top: 1px solid var(--color-border); }
+.chart-lyric-settings button, .chart-pair-undo { touch-action: manipulation; }
+.chart-lyric-settings button:focus-visible, .chart-pair-section:focus-within { outline: 2px solid var(--pair-accent); outline-offset: 1px; }
+.chart-lyric-settings .chart-pair-open, .chart-pair-toolbar, .chart-pair-prompt, .chart-pair-hint {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+}
+.chart-lyric-settings .chart-pair-open { width: 100%; min-height: 44px; color: var(--pair-accent); font-weight: 600; }
+.chart-pair-open svg { transition: transform .15s ease; }
+.chart-pair-open[aria-expanded=true] svg { transform: rotate(90deg); }
+.chart-pair-editor { padding-top: 8px; }
+.chart-pair-editor p { font-size: 13px; color: var(--color-text-muted); margin: 8px 0; }
+.chart-pair-section { position: relative; display: flex; gap: 6px; align-items: center; min-width: 0; min-height: 44px; margin-right: auto; font-size: 21px; font-weight: 680; letter-spacing: -.025em; }
+.chart-pair-section span, .chart-pair-measures span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chart-pair-section select { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
+.chart-pair-undo, .chart-pair-config { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; gap: 7px; min-height: 42px; }
+.chart-pair-undo { width: 42px; color: var(--color-text); }
+.chart-pair-undo:disabled, .chart-pair-actions button:disabled, .chart-pair-prompt button:disabled { opacity: .36; }
+.chart-pair-config, .chart-pair-prompt button, .chart-pair-hint button, .chart-pair-actions button { color: var(--pair-accent); font-weight: 600; font-size: 13px; }
+.chart-pair-tabs { display: flex; align-items: center; gap: 24px; overflow-x: auto; border-bottom: 1px solid var(--color-border); }
+.chart-pair-tabs button { flex-shrink: 0; min-height: 44px; border-bottom: 2px solid transparent; font-weight: 550; color: var(--color-text-muted); }
+.chart-pair-tabs button[aria-pressed=true] { color: var(--pair-accent); border-color: currentColor; font-weight: 700; }
+.chart-pair-options { margin: 4px 0 12px; padding: 14px 12px 4px; background: var(--color-surface-muted); border-radius: 10px; }
+.chart-pair-options fieldset { min-width: 0; margin: 0 0 10px; }
+.chart-pair-options legend, .chart-pair-options > label { font-size: 13px; font-weight: 600; }
+.chart-pair-options select { width: 100%; min-height: 40px; padding: 0 8px; margin-top: 6px; background: var(--color-surface); border-radius: 6px; }
+.chart-pair-actions { display: flex; flex-wrap: wrap; column-gap: 16px; }
+.chart-pair-actions button, .chart-pair-actions label { display: inline-flex; gap: 6px; align-items: center; min-height: 40px; overflow-wrap: anywhere; }
+.chart-pair-actions input { width: 16px; height: 16px; accent-color: #236e48; }
+.chart-pair-measures { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); row-gap: 18px; margin: 24px 0; max-height: 296px; overflow-y: auto; }
+.chart-pair-measures button {
+  display: grid; align-content: center; text-align: left; grid-template-columns: minmax(0, 1fr); gap: 2px;
+  border-left: 1px solid var(--pair-rule); min-height: 80px; padding: 5px clamp(5px, 2.5cqi, 14px);
+}
+.chart-pair-measures button:nth-child(4n), .chart-pair-measures button:last-child { border-right: 1px solid var(--pair-rule); }
+.chart-pair-measures small { color: var(--color-text-muted); font-size: 11px; font-variant-numeric: tabular-nums; opacity: .8; }
+.chart-pair-measures span:first-of-type { font-size: clamp(16px, 5cqi, 19px); line-height: 1.4; font-weight: 670; letter-spacing: -.03em; }
+.chart-pair-measures span:last-child { color: var(--color-text-muted); font-size: clamp(13px, 4cqi, 15px); }
+.chart-pair-measures i { border-left: 1px solid currentColor; margin: 0 3px; opacity: .5; }
+.chart-pair-measures button[aria-pressed=true] { color: var(--pair-accent); background: var(--pair-mint); border-left: 2px solid currentColor; }
+.chart-pair-measures button[aria-pressed=true] > * { color: inherit; opacity: 1; }
+.chart-pair-prompt { padding-top: 12px; border-top: 1px solid var(--color-border); }
+.chart-pair-prompt strong { font-size: 15px; font-weight: 650; }
+.chart-pair-prompt strong span { font-size: 14px; font-weight: 450; color: var(--color-text-muted); }
+.chart-pair-prompt button, .chart-pair-hint button { min-height: 40px; }
+.chart-pair-hint button { flex-shrink: 0; }
+.chart-pair-hint button[aria-pressed=true] { text-decoration: underline; }
+.chart-pair-chars { margin-top: 6px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 18px; line-height: 44px; }
+.chart-pair-chars button { min-width: 24px; height: 40px; line-height: 40px; border-radius: 6px; font-weight: 500; }
+.chart-pair-chars button:disabled { color: var(--color-text-muted); opacity: .75; }
+.chart-pair-chars button[aria-pressed=true] { color: white; background: #206d4c; }
+@media (hover:hover) {
+  .chart-pair-chars button:enabled[aria-pressed=false]:hover, .chart-pair-measures button[aria-pressed=false]:hover { background: var(--color-surface-muted); }
+}
+@container (max-width: 320px) {
+  .chart-pair-toolbar { gap: 4px; }
+  .chart-pair-measures button { padding-inline: 4px; }
+  .chart-pair-measures span:first-of-type { font-size: 14px; }
+  .chart-pair-prompt strong, .chart-pair-prompt strong span { font-size: 13px; }
+}

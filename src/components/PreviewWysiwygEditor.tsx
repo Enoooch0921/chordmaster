@@ -349,6 +349,8 @@ export default function PreviewWysiwygEditor({
   const metadataBase = React.useRef(song);
   const [savingMetadata, setSavingMetadata] = React.useState(false);
   const [metadataError, setMetadataError] = React.useState('');
+  const [pairUndoSlot, setPairUndoSlot] = React.useState<HTMLDivElement | null>(null);
+  const pairing = target.field === 'metadata' && target.pairLyrics && showReferenceFields && !saveMetadata;
   const usesMetadataPanel = target.field === 'metadata'
     || target.field === 'groove'
     || (deviceLayout !== 'desktop' && target.field !== 'performanceKey');
@@ -660,12 +662,13 @@ export default function PreviewWysiwygEditor({
       <div data-sheet-drag-handle data-song-info-heading className={`sticky top-0 z-10 flex shrink-0 items-center justify-between gap-3 rounded-t-[inherit] border-b border-gray-100 bg-white ${fullMetadata && deviceLayout === 'phone' ? 'px-5 pb-4 pt-3' : 'px-4 py-3'}`}>
         <div className={`flex min-w-0 ${fullMetadata && deviceLayout === 'phone' ? 'flex-col items-start gap-1' : 'items-center gap-2'}`}>
           <div className={`truncate font-bold text-gray-900 ${fullMetadata && deviceLayout === 'phone' ? 'text-lg tracking-tight' : 'text-sm'}`}>{title}</div>
-          {fullMetadata && deviceLayout !== 'phone' ? (
+          {fullMetadata && !pairing && deviceLayout !== 'phone' ? (
             <span className="shrink-0 rounded-full bg-stone-100 px-2 py-0.5 text-[10px] font-semibold text-stone-500">
               {copy.editor.originalKey}: {song.originalKey}
             </span>
           ) : null}
         </div>
+        {pairing && <div ref={setPairUndoSlot} className="ml-auto mr-1 flex items-center" />}
         <button
           type="button"
           onClick={closeWithoutCommit}
@@ -684,7 +687,7 @@ export default function PreviewWysiwygEditor({
       <div data-preview-metadata-scroll={fullMetadata ? '' : undefined} inert={savingMetadata || undefined}
         className={`${fullMetadata ? 'min-h-0 flex-1 overflow-y-auto overscroll-contain' : ''} ${fullMetadata && deviceLayout === 'phone' ? 'bg-[color:var(--color-surface)] px-5 pb-5' : 'space-y-3 p-4'}`}
         style={fullMetadata && needsBottomInset && !saveMetadata ? { paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom, 0px))' } : undefined}>
-        {fullMetadata && setlistSongInfo && <p className="py-1 text-xs leading-5 text-gray-600">
+        {fullMetadata && !pairing && setlistSongInfo && <p className="py-1 text-xs leading-5 text-gray-600">
           {saveMetadata
             ? (zh ? '只修改這次演出的歌曲資訊，不會更動歌曲庫。' : 'These changes apply only to this setlist entry.')
             : (zh ? '只修改歌單中這一次的歌曲。更新歌曲庫原曲需手動同步。' : 'Changes apply only to this entry. Sync manually to update the library song.')}
@@ -978,8 +981,8 @@ export default function PreviewWysiwygEditor({
   );
 
   const usesFullSongInfoPanel = target.field === 'metadata' && showReferenceFields;
-  const renderMetadataPanel = () => usesFullSongInfoPanel && target.pairLyrics && !saveMetadata ? chrome(
-    <ChartLyricsSettings direct song={song} zh={zh} onChange={chartLyrics => onChange({ ...song, chartLyrics })} />,
+  const renderMetadataPanel = () => pairing ? chrome(
+    <ChartLyricsSettings direct undoSlot={pairUndoSlot} song={song} zh={zh} onChange={chartLyrics => onChange({ ...song, chartLyrics })} />,
     zh ? '歌詞配對' : 'Pair lyrics', true
   ) : chrome(
     <SongMetadataPanel
