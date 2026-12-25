@@ -1,0 +1,17 @@
+.chart-lyric-settings { min-width: 0; color: var(--color-text); font-size: 13px; }
+.chart-lyric-settings .song-info-map-visibility { padding: 0; margin: 0; border: 0; }
+.chart-lyric-settings button { touch-action: manipulation; }
+.chart-lyric-settings .chart-pair-open { display: flex; justify-content: space-between; align-items: center; width: 100%; min-height: 42px; margin: 6px 0 10px; padding: 0 12px; border: 1px solid var(--color-border); border-radius: 10px; color: var(--color-indigo-700); background: var(--color-indigo-50); font-weight: 600; }
+.chart-pair-editor { display: grid; grid-template-columns: minmax(0,1fr); gap: 12px; border-top: 1px solid var(--color-border); padding-top: 12px; }
+.chart-pair-editor p, .chart-pair-editor small { color: var(--color-text-muted); }
+.chart-pair-editor select { display: block; width: 100%; margin-top: 4px; min-height: 40px; padding: 4px 8px; background: var(--color-surface-muted); border-radius: 8px; }
+.chart-pair-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.chart-pair-editor button, .chart-pair-actions label { display: inline-flex; align-items: center; justify-content: center; gap: 5px; padding: 4px 8px; border: 1px solid var(--color-border); border-radius: 8px; min-height: 36px; overflow-wrap: anywhere; }
+.chart-pair-editor button[aria-pressed="true"], .chart-pair-actions label:has(:checked) { background: var(--color-indigo-50); color: var(--color-indigo-800); border-color: var(--color-indigo-500); }
+.chart-pair-editor button:disabled { opacity: .48; }
+.chart-pair-measures { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 4px; }
+.chart-pair-measures button { flex-direction: column; gap: 2px; padding-inline: 2px; font-size: 12px; }
+.chart-pair-measures button span { max-width: 100%; }
+.chart-pair-measures button span:first-of-type { font-weight: 700; }
+.chart-pair-chars { white-space: pre-wrap; line-height: 2.75; overflow-wrap: anywhere; }
+.chart-pair-chars button { font-size: 16px; min-width: 31px; line-height: 1; padding: 3px; margin: 2px 1px; }

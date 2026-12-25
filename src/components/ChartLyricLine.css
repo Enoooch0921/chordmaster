@@ -1,0 +1,12 @@
+.chart-lyric-box {
+  position: absolute; top: 0;
+  pointer-events: none; user-select: none; color: #1e293b;
+}
+.chart-lyric-box > div {
+  position: absolute; top: max(75%, 40px); transform: translateY(-0.5lh); width: 100%;
+  font-family: 'PingFang TC', 'Noto Sans TC', system-ui, sans-serif; font-size: 18.54px; font-weight: 500;
+}
+.chart-lyric-box span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chart-lyric-box[data-chart-lyrics="pickup"] { text-align: right; }
+.chart-lyric-box[data-below] > div { top: calc(100% + 7px); }
+[data-sheet-bar-row-count="1"] [data-sheet-content-area] > :last-child .chart-lyric-box[data-below] > div { top: calc(100% + 3px); }

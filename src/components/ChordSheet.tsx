@@ -13,6 +13,8 @@ import type { TonalMode } from '../types';
 import { hasUnmeteredChords } from '../utils/unmeteredChords';
 import { isClosedBar } from '../utils/closedBar';
 import { getScoreRows } from '../utils/scoreRows';
+import { chartLyricsForSong } from '../utils/chartLyrics';
+import { ChartLyricLine, LYRIC_LINE_HEIGHT } from './ChartLyricLine';
 import { hasDoubleBarline, lastOpenBarIndex } from '../utils/barlines';
 import { getChordPassEvents } from '../utils/chordPassVariants';
 import { getChordEvents, chordEventLabel } from '../utils/chordSubdivisions';
@@ -1339,6 +1341,7 @@ const ChordBeatGroup: React.FC<{
 
 const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMapEditor, onSongSettings, lastEditedAt, language, currentKey, practiceTuning, transposeFromOriginal = true, showWrittenKeyInMetadata = false, onElementClick, onMetaClick, onAddBarClick, onAddSectionAfterClick, onBarLabelLaneChange, highlightedSectionIds = [], activeSectionId = null, activeBar = null, previewEditing = false, activePreviewNotationTarget = null, activeChordSlot = null, selectedPreviewBars = [], onPreviewBarMetaClick, onPreviewBarContextMenu, previewIdentity = null, readerAudition = false, showPageBadges = true, excerpt, onSectionReorder, timingControls, onReviewEdit }) => {
   const pendingTitle = onReviewEdit && previewIdentity ? titleWithoutReviewMarker(song.title) : null;
+  const lyricSections = React.useMemo(() => chartLyricsForSong(song), [song.sections, song.lyricsDoc, song.chartLyrics]);
   const editedAt = lastEditedAt === undefined ? getChartEditedAt(song) : lastEditedAt;
   const primaryLabel = React.useMemo(() => primaryVoiceLabels(song, language), [song.sections, song.pickup, language]);
   const jianpuArcCarries = React.useMemo(() => {
@@ -2019,6 +2022,7 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
     extraRhythmRows?: number;
     extraJianpuRows?: number;
     extraChordPassRows?: number;
+    lyricHeight?: number;
     unmetered?: boolean;
   };
   const allRows: PreviewSheetRow[] = [];
@@ -2063,6 +2067,8 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
     if (!chunks.length) chunks.push({ start: 0, bars: [], splitLastBar: false });
     for (const [i, chunk] of chunks.entries()) {
       const rowBars = chunk.bars;
+      const lyricHeight = !excerpt && rowBars.some((_, offset) => lyricSections[sIdx]?.get(chunk.start + offset)?.text.length === 2)
+        ? LYRIC_LINE_HEIGHT : 0;
       const unmetered = hasUnmeteredChords(rowBars[0]);
       const extraRhythmRows = Math.max(0, ...rowBars.map(bar => visibleRhythmVoices(bar.rhythmVoices).length));
       const extraJianpuRows = Math.max(0,
@@ -2093,6 +2099,7 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
         extraRhythmRows,
         extraJianpuRows,
         extraChordPassRows,
+        lyricHeight,
         layoutWeight: unmetered ? Math.max(1.2, (rowBars[0].unmeteredChordLines?.length ?? 0) * 0.45 + 0.65) : extraChordPassRows * 0.55 + extraRhythmRows * 0.5 + extraJianpuRows * 0.5 + (barRowCount === 3
           ? 1
           : barRowCount === 1
@@ -2152,11 +2159,12 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
     Math.floor(singleLineSpaceLeft(rows, pageIndex) / (singleLineBlankHeight + singleLineMinGap));
   const canFitTwoLineRows = (rows: PreviewSheetRow[]) => barRowCount === 2
     && rows.every(row => row.kind !== 'closed-filler' && !row.unmetered && !row.bars.some(bar => bar.chordTimingUnspecified));
+  const lyricSpace = (rows: PreviewSheetRow[]) => rows.reduce((sum, row) => sum + (row.lyricHeight ?? 0), 0);
   const fitsPage = (rows: PreviewSheetRow[], pageIndex: number) => barRowCount === 1
-    ? singleLineSpaceLeft(rows, pageIndex) >= 0
+    ? singleLineSpaceLeft(rows, pageIndex) >= lyricSpace(rows)
     : canFitTwoLineRows(rows)
-    ? rows.length <= 10 && rows.reduce((sum, row) => sum + getNotationRowHeight(row), 0) + Math.max(0, rows.length - 1) * 20 <= getPageMusicHeight(pageIndex)
-    : rows.reduce((sum, row) => sum + row.layoutWeight, 0) <= (pageIndex === 0 ? ROWS_PER_PAGE_FIRST : ROWS_PER_PAGE_OTHER);
+    ? rows.length <= 10 && rows.reduce((sum, row) => sum + getNotationRowHeight(row), 0) + Math.max(0, rows.length - 1) * 20 + lyricSpace(rows) <= getPageMusicHeight(pageIndex)
+    : rows.reduce((sum, row) => sum + row.layoutWeight, 0) + lyricSpace(rows) / 90 <= (pageIndex === 0 ? ROWS_PER_PAGE_FIRST : ROWS_PER_PAGE_OTHER);
   const getPageRowGap = (rows: PreviewSheetRow[], pageIndex: number) => canFitTwoLineRows(rows) && rows.length > 1
     ? Math.max(20, Math.min(32, Math.floor((getPageMusicHeight(pageIndex) - rows.reduce((sum, row) => sum + getNotationRowHeight(row), 0)) / (rows.length - 1) / 4) * 4))
     : null;
@@ -2267,13 +2275,19 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
         const currentSectionRow = pageRows.find((row) => row.sectionTitle) ?? pageRows[0] ?? null;
         const currentSectionIndex = currentSectionRow ? currentSectionRow.sIdx + 1 : 0;
         const currentSectionTitle = currentSectionRow?.sectionTitle ?? song.sections[currentSectionRow?.sIdx ?? 0]?.title ?? '';
+        const extraHeight = lyricSpace(pageRows);
         const blankRows = excerpt || pIdx !== pages.length - 1 ? 0 : Math.max(0, Math.floor(barRowCount === 1
           ? singleLineBlankRows(pageRows, pIdx)
           : (pIdx === 0 ? ROWS_PER_PAGE_FIRST : ROWS_PER_PAGE_OTHER) - pageRows.reduce((sum, row) => sum + row.layoutWeight, 0)));
+        // Reserve the original flex allocation for every ordinary bar. Spend
+        // trailing blank paper first and omit only the displaced blank lines.
+        const blankAllowance = barRowCount === 1 ? singleLineBlankHeight + singleLineMinGap : 88;
+        const reclaimedSpace = Math.min(extraHeight, blankRows * blankAllowance);
+        const displacedBlanks = Math.ceil(reclaimedSpace / blankAllowance);
         const gapCount = pageRows.length + blankRows - 1;
         const pageRowGap = getPageRowGap(pageRows, pIdx);
         const rowGap = barRowCount === 1 && !excerpt && gapCount > 0
-          ? `clamp(0px, calc((100% - ${getSingleLineRowsHeight(pageRows) + blankRows * singleLineBlankHeight}px) / ${gapCount}), var(--sheet-row-gap))`
+          ? `clamp(0px, calc((100% - ${getSingleLineRowsHeight(pageRows) + blankRows * singleLineBlankHeight + extraHeight}px) / ${gapCount}), var(--sheet-row-gap))`
           : pageRowGap === null ? undefined : `min(var(--sheet-row-gap), ${pageRowGap}px)`;
 
         const credits = (hasCredits || onMetaClick) && (
@@ -2625,6 +2639,10 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                 row.hasLowerNotationRows
                 && (row.extraRhythmRows || row.extraJianpuRows || row.extraChordPassRows)
               );
+              const lyricMeasures = row.kind === 'music' && !excerpt ? lyricSections[row.sIdx] : null;
+              const lyricBelow = barRowCount === 1 || row.hasLowerNotationRows || !!row.extraChordPassRows
+                || !!row.hasSectionStartLowerGutter || row.bars.some(bar => bar.chordTimingUnspecified || bar.leftText || bar.rightText);
+              const rowPickup = lyricMeasures && row.bars.map((_, i) => lyricMeasures.get(row.startBIdx + i)?.pickup).find(p => p?.some(Boolean));
 
               return (
                 <div
@@ -2637,11 +2655,13 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                   data-preview-compact-notation-row={row.kind === 'music' && row.hasLowerNotationRows ? true : undefined}
                   data-preview-section-start-lower-gutter={row.hasSectionStartLowerGutter ? true : undefined}
                   data-preview-layout-weight={row.layoutWeight}
+                  data-chart-double-lyrics={row.lyricHeight || undefined}
                   data-preview-section-drop-target={row.startBIdx === 0 ? section?.id || '' : undefined}
                   style={{
-                    ...(row.kind === 'music' && constrainNotationHeight && !row.unmetered && !row.bars.some(bar => bar.chordTimingUnspecified) ? { maxHeight: notationRowHeight } : {}),
+                    ...(row.lyricHeight ? { flexBasis: row.lyricHeight, minHeight: (row.hasThreeNotationRows ? 94 : row.hasLowerNotationRows ? 68 : barRowCount === 1 ? 34 : 56) + row.lyricHeight } : {}),
+                    ...(row.kind === 'music' && constrainNotationHeight && !row.unmetered && !row.bars.some(bar => bar.chordTimingUnspecified) ? { maxHeight: notationRowHeight + (row.lyricHeight ?? 0) } : {}),
                     ...(row.extraRhythmRows || row.extraJianpuRows || row.extraChordPassRows || row.bars.some(bar=>bar?.chordTimingUnspecified) ? {
-                    minHeight: notationRowHeight,
+                    minHeight: notationRowHeight + (row.lyricHeight ?? 0),
                     flexGrow: row.layoutWeight
                   } : {}),
                     backgroundColor: isHighlighted
@@ -2679,6 +2699,7 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                   {/* Left Column: Section Title */}
                 <div data-preview-bar-gutter className="relative w-16 min-w-16 sm:w-20 sm:min-w-20 [--bar-gutter-width:64px] sm:[--bar-gutter-width:80px] shrink-0 flex flex-col items-center justify-start pr-2 pt-1 overflow-visible"
                   style={{ width: 'var(--pickup-gutter-width, var(--bar-gutter-width))' }}>
+                    <ChartLyricLine lines={rowPickup} pickup below={lyricBelow} />
                     {(row.startBIdx === 0 || row.addSectionAfter || (onElementClick && row.startBIdx > 0 && Boolean(row.bars[0]))) && (() => {
                       const isSectionStartRow = row.startBIdx === 0;
                       const title = isSectionStartRow ? section?.title ?? '' : '';
@@ -2826,6 +2847,7 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                               : 'bottom-[6px] gap-0.5'
                         } ${canDragSectionStartLabelLane ? 'active:cursor-grabbing sm:cursor-grab' : ''}`}
                         style={{ ...(canDragSectionStartLabelLane ? { WebkitUserSelect: 'none', userSelect: 'none' } : {}),
+                          ...(row.lyricHeight ? { marginBottom: row.lyricHeight } : {}),
                           ...(usesCompactNotationAnchor(sectionStartBar) && (sectionStartHasRhythm || sectionStartHasRiff) ? {
                             top: sectionStartLowerTop + (sectionStartLabelLane === 'riff' && sectionStartHasChords && sectionStartHasRhythm && sectionStartHasRiff ? sectionStartRhythmHeight + 6 : 0)
                               - (showSectionStartGutterTimeSignature && sectionStartLabelLane !== 'rhythm' ? 28 : 0), bottom: 'auto'
@@ -3222,7 +3244,8 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                         data-preview-label-lane={labelLane}
                         data-preview-suppress-pan={canDragLabelLane ? true : undefined}
                         className={`${className} select-none ${canDragLabelLane ? 'active:cursor-grabbing sm:cursor-grab' : ''}`}
-                        style={canDragLabelLane ? { WebkitUserSelect: 'none', userSelect: 'none' } : undefined}
+                        style={{ ...(canDragLabelLane ? { WebkitUserSelect: 'none', userSelect: 'none' } : {}),
+                          ...(row.lyricHeight && !options?.shrink ? { marginBottom: row.lyricHeight } : {}) }}
                         onMouseDown={canDragLabelLane ? (event) => event.stopPropagation() : undefined}
                         onPointerDown={canDragLabelLane ? (event) => handleLabelLanePointerDown(event, row.sIdx, row.startBIdx + bIdx, labelLane) : undefined}
                         onPointerMove={canDragLabelLane ? handleLabelLanePointerMove : undefined}
@@ -3316,7 +3339,7 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                       '--section-selection-hover-fill': activeTone.fill,
                       '--section-selection-hover-stroke': activeTone.barStroke,
                       gridColumn: excerpt ? '1 / -1' : `${bIdx + 1} / span ${restSpan}`,
-                      paddingBottom: `${barPaddingBottom + extraRhythmHeight + extraJianpuHeight}px`,
+                      paddingBottom: `${barPaddingBottom + extraRhythmHeight + extraJianpuHeight + (row.lyricHeight ?? 0)}px`,
                       ...((isActiveBar || isPreviewSelectedBar) ? { backgroundColor: activeTone.barFill } : {})
                     };
 
@@ -3347,6 +3370,8 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                         onClickCapture={(event) => emitPreviewBarMetaClick(event, previewBarSectionId, previewBarId)}
                         onContextMenu={(event) => emitPreviewBarContextMenu(event, previewBarSectionId, previewBarId)}
                       >
+                        {lyricMeasures && <ChartLyricLine lines={lyricMeasures.get(globalBarIndex)?.text} below={lyricBelow}
+                          inset={bar?.repeatStart || previousBar?.repeatEnd} endInset={bar?.repeatEnd} />}
                         {(isActiveBar || isPreviewSelectedBar) && <span data-preview-edit-ui data-preview-bar-selection aria-hidden="true"
                           className="pointer-events-none absolute inset-y-[2px] z-[1] rounded-[4px] border border-dashed opacity-70"
                           style={{ left: bar?.repeatStart ? 12 : bar?.doubleBarStart || previousBar?.repeatEnd || previousBar?.finalBar || previousBar?.doubleBar ? 6 : 3, right: bar?.repeatEnd ? 12 : bar?.finalBar ? 8 : bar?.doubleBar ? 6 : 3, borderColor: isActivePreviewEditBar || isPreviewSelectedBar ? 'var(--section-selection-stroke)' : activeTone.barStroke }} />}
@@ -3968,7 +3993,7 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
                               <div
                                 data-preview-bottom-lane
                                 className={`absolute left-1 right-1 ${contentLeftInsetClass}`}
-                                style={usesCompactNotationAnchor(bar) ? { top: compactNotationTop(bar) } : { bottom: '4px' }}
+                                style={usesCompactNotationAnchor(bar) ? { top: compactNotationTop(bar) } : { bottom: 4 + (row.lyricHeight ?? 0) }}
                               >
 	                                {showBottomRhythmLane && hasRiff ? (
 	                                  <div className={`flex gap-1 ${hasThreeNotationRows ? 'items-stretch' : ''}`}>
@@ -4208,7 +4233,8 @@ const ChordSheet: React.FC<ChordSheetProps> = ({ song, setlistSongNumber, songMa
 
             {/* Keep the remaining page as writable ruled chart space. */}
             {Array.from({ length: blankRows }).map((_, i) => (
-              <div key={`empty-${i}`} className="flex-1 flex w-full min-h-0">
+              <div key={`empty-${i}`} className="flex-1 flex w-full min-h-0" style={i >= blankRows - displacedBlanks
+                ? { visibility: 'hidden', marginBottom: -reclaimedSpace / displacedBlanks } : undefined}>
                 <div data-preview-bar-gutter className="w-16 sm:w-20 [--bar-gutter-width:64px] sm:[--bar-gutter-width:80px] shrink-0"
                   style={{ width: 'var(--pickup-gutter-width, var(--bar-gutter-width))' }} />
                 <div className="flex-1 grid min-h-0 grid-cols-4 w-full">

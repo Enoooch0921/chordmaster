@@ -1,0 +1,224 @@
+import type { ChartLyricCuts, LyricsBlock, Section, Song } from '../types';
+import { getLyricsBlocks } from './lyricsDocument';
+import { lyricsSectionLabel, sortLyricsSections } from './lyricsSections';
+import { getScoreRows } from './scoreRows';
+import { isClosedBar } from './closedBar';
+import { hasUnmeteredChords } from './unmeteredChords';
+
+const families: Record<string, string> = {
+  v: 'verse', 主歌: 'verse', c: 'chorus', 副歌: 'chorus', b: 'bridge', 橋段: 'bridge', 桥段: 'bridge', 橋歌: 'bridge', 橋: 'bridge',
+  pc: 'prechorus', 導歌: 'prechorus', 預副歌: 'prechorus', 前奏: 'intro', 間奏: 'interlude', 尾奏: 'outro',
+};
+const numerals = ['one','two','three','four','five','six','seven','eight','nine','ten'];
+const familyLabels: Record<string, string> = { verse: 'Verse', chorus: 'Chorus', bridge: 'Bridge', prechorus: 'Pre-Chorus', intro: 'Intro', interlude: 'Interlude', outro: 'Outro' };
+function heading(label: string) {
+  const value = lyricsSectionLabel(label.normalize('NFKC')).toLowerCase().replace(/[\s_.:：-]/g, '');
+  const match = /^(verse|v|主歌|chorus|c|副歌|bridge|b|橋段|桥段|橋歌|橋|prechorus|pc|導歌|預副歌)(?:第)?(\d+|one|two|three|four|five|six|seven|eight|nine|ten|[一二三四五六七八九十])?段?$/.exec(value);
+  if (!match) return { family: families[value] ?? value, number: 0 };
+  const suffix = match[2];
+  const number = suffix ? Number(suffix) || numerals.indexOf(suffix) + 1 || '一二三四五六七八九十'.indexOf(suffix) + 1 : 0;
+  return { family: families[match[1]] ?? match[1], number };
+}
+
+/** Presentation only. Custom headings and stored block references stay intact. */
+export function chartLyricLabel(marker: string) {
+  const { family, number } = heading(marker);
+  return Object.hasOwn(familyLabels, family) ? `${familyLabels[family]}${number ? ` ${number}` : ''}` : marker;
+}
+
+const segmenter = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
+function lyricText(block: LyricsBlock) {
+  const zh = block.chinese.split('\n'), en = block.english.split('\n');
+  const language = block.singingLanguage ?? (block.chinese.trim() ? 'chinese' : 'english');
+  const lines = Array.from({ length: Math.max(zh.length, en.length) }, (_, i) =>
+    ((block.singingLineLanguages?.[i] ?? language) === 'english' ? en[i] : zh[i])?.trim() ?? '');
+  return lines.filter(Boolean).join('\n');
+}
+
+export function chartLyricBlocks(song: Song) {
+  const blocks = getLyricsBlocks(song.lyricsDoc);
+  if (!Array.isArray(blocks)) return [];
+  const valid = blocks.filter(b => b && typeof b.id === 'string' && typeof b.marker === 'string'
+    && typeof b.chinese === 'string' && typeof b.english === 'string');
+  const sorted = sortLyricsSections(valid, song.lyricsDoc?.sectionOrder)
+    .map(block => ({ ...block, text: lyricText(block), heading: heading(block.marker) })).filter(block => block.text);
+  const labels = sorted.map(block => chartLyricLabel(block.marker) || block.text.slice(0, 12));
+  return sorted.map((block, i) => {
+    const label = labels[i];
+    const duplicate = labels.indexOf(label) !== labels.lastIndexOf(label);
+    return { ...block, label: duplicate ? `${label} (${labels.slice(0, i + 1).filter(l => l === label).length})` : label };
+  });
+}
+export type ChartBlock = ReturnType<typeof chartLyricBlocks>[number];
+
+export function chartSectionId(section: Section, index: number) {
+  return section.id || `section:${section.title}:${index}`;
+}
+
+export function chartMeasures(section: Section) {
+  const rows = getScoreRows(section.bars).map(row => row.bars.flatMap((bar, offset) =>
+    isClosedBar(bar) || hasUnmeteredChords(bar) ? [] : [row.start + offset])).filter(indices => indices.length);
+  return rows.flatMap((indices, row) => indices.map((index, i) => ({ index, row, first: i === 0 })));
+}
+type Measure = ReturnType<typeof chartMeasures>[number];
+
+export function chartPairing(song: Song, index: number, blocks: ChartBlock[]) {
+  const section = song.sections[index];
+  const id = chartSectionId(section, index);
+  const settings = Array.isArray(song.chartLyrics?.sections) ? song.chartLyrics.sections.find(s => s?.sectionId === id) : undefined;
+  const name = heading(section.title);
+  const related = song.sections.map(s => heading(s.title)).filter(item => item.family === name.family);
+  const matches = blocks.filter(block => {
+    if (Array.isArray(settings?.blockIds)) return settings.blockIds.includes(block.id);
+    if (!name.family || block.heading.family !== name.family) return false;
+    if (name.number) return name.number === block.heading.number || (!block.heading.number && name.number === 1);
+    return !block.heading.number || !related.some(other => other.number === block.heading.number);
+  });
+  return { id, section, matches, settings, measures: chartMeasures(section) };
+}
+export type ChartPairing = ReturnType<typeof chartPairing>;
+
+// A layout fingerprint prevents a cut from silently attaching to different words
+// after an edit, a moved measure, or a changed line break. It contains no lyrics.
+function sourceKey(section: Section, measures: Measure[], text: string) {
+  const source = JSON.stringify([text, measures.map(({ index, row }) => [section.bars[index].id ?? index, row])]);
+  let hash = 0;
+  for (let i = 0; i < source.length; i++) hash = (Math.imul(hash, 31) + source.charCodeAt(i)) | 0;
+  return `${source.length}:${hash}`;
+}
+
+const punctuation = /[，。！？、；：,.!?;:]/u;
+const isSpace = (char?: string) => !!char && /\s/u.test(char);
+function split(chars: string[], from: number, to: number, count: number) {
+  const starts = [from];
+  const breaks: number[] = [];
+  for (let i = from + 1; i < to; i++) {
+    if (!isSpace(chars[i]) && (isSpace(chars[i-1]) || punctuation.test(chars[i-1]))) breaks.push(i);
+  }
+  if (breaks.length === count - 1) return starts.concat(breaks);
+  for (let i = 1; i < count; i++) {
+    const target = from + (to - from) * i / count;
+    const min = Math.min(to, starts[i-1] + 1);
+    const max = Math.max(min, to - count + i);
+    let best = Math.max(min, Math.min(max, Math.round(target)));
+    let distance = Infinity;
+    const span = Math.max(3, Math.ceil((to - from) / count));
+    for (let j = Math.max(min, best - span), end = Math.min(max, best + span); j <= end; j++) {
+      if (isSpace(chars[j]) || punctuation.test(chars[j])) continue;
+      const score = Math.abs(j - target) - (chars[j-1] === '\n' ? span : isSpace(chars[j-1]) || punctuation.test(chars[j-1]) ? span * 0.55 : 0)
+        + (/\p{Script=Latin}/u.test(chars[j - 1]) && /\p{Script=Latin}/u.test(chars[j]) ? span : 0);
+      if (score < distance) { best = j; distance = score; }
+    }
+    starts.push(best);
+  }
+  return starts;
+}
+
+function validCuts(cuts: ChartLyricCuts, measures: Measure[], length: number) {
+  if (!Array.isArray(cuts.starts) || !Array.isArray(cuts.rowStarts) || cuts.starts.length !== measures.length
+    || cuts.rowStarts.length !== (measures.at(-1)?.row ?? -1) + 1 || cuts.rowStarts[0] !== 0) return false;
+  return measures.every(({ first, row }, i) => {
+    const start = cuts.starts[i], before = cuts.starts[i-1] ?? 0;
+    return Number.isInteger(start) && start >= before && start <= length && (!first || (Number.isInteger(cuts.rowStarts[row])
+      && cuts.rowStarts[row] >= before && cuts.rowStarts[row] <= start));
+  });
+}
+
+export function lyricPlan(pair: ChartPairing, block: ChartBlock) {
+  const { measures, settings, section } = pair;
+  const chars = segmenter ? Array.from(segmenter.segment(block.text), v => v.segment) : Array.from(block.text);
+  const source = sourceKey(section, measures, block.text);
+  const stored = Array.isArray(settings?.cuts) ? settings.cuts.find(c => c?.blockId === block.id) : undefined;
+  const manual = stored?.source === source && validCuts(stored, measures, chars.length);
+  let cuts: ChartLyricCuts;
+  if (manual) cuts = stored;
+  else {
+    const rows = measures.filter(m => m.first).length;
+    const lines = [0, ...chars.flatMap((c, i) => c === '\n' ? [i + 1] : [])];
+    const words = block.text.split(/\s+/u);
+    const firstRowBars = measures.filter(m => m.row === 0).length;
+    const fitsFirstRow = lines.length === 1 && (chars.length <= firstRowBars || words.length === firstRowBars);
+    const rowStarts = fitsFirstRow ? [0, ...Array(Math.max(0, rows - 1)).fill(chars.length)]
+      : lines.length === rows ? lines : split(chars, 0, chars.length, rows);
+    const starts = rowStarts.flatMap((from, row) => split(chars, from, rowStarts[row + 1] ?? chars.length,
+      measures.filter(m => m.row === row).length));
+    cuts = { blockId: block.id, source, starts, rowStarts };
+  }
+  const portion = (start: number, end: number) => chars.slice(start, end).join('').replace(/\s+/g, ' ').trim();
+  const cells = measures.map(({ row, first, index }, i) => ({ index,
+    pickup: first ? portion(cuts.rowStarts[row], cuts.starts[i]) : '',
+    text: portion(cuts.starts[i], measures[i+1]?.first ? cuts.rowStarts[row+1] : cuts.starts[i+1] ?? chars.length)
+  }));
+  return { chars, cuts, cells, manual, outdated: !!stored && !manual };
+}
+export type LyricPlan = ReturnType<typeof lyricPlan>;
+
+export function moveLyricStart(plan: LyricPlan, measures: Measure[], index: number, position: number, moveRow = false): ChartLyricCuts {
+  const starts = [...plan.cuts.starts], rowStarts = [...plan.cuts.rowStarts];
+  const { row, first } = measures[index];
+  const previous = starts[index - 1] ?? 0;
+  const next = measures[index+1]?.first ? rowStarts[row+1] : starts[index+1] ?? plan.chars.length;
+  if (first && row > 0 && (moveRow || position < rowStarts[row])) rowStarts[row] = Math.max(previous, Math.min(next, position));
+  starts[index] = Math.max(first ? rowStarts[row] : previous, Math.min(next, position));
+  return { ...plan.cuts, starts, rowStarts };
+}
+
+export function copyLyricCuts(from: LyricPlan, to: LyricPlan, measures: Measure[]): ChartLyricCuts {
+  const starts = measures.map(({ row }, index) => {
+    const source = from.cuts.rowStarts[row], target = to.cuts.rowStarts[row];
+    const originalLength = (from.cuts.rowStarts[row+1] ?? from.chars.length) - source;
+    const length = (to.cuts.rowStarts[row+1] ?? to.chars.length) - target;
+    return target + Math.round((from.cuts.starts[index] - source) * length / Math.max(originalLength, 1));
+  });
+  return { ...to.cuts, starts };
+}
+
+export function skipLyricBar(plan: LyricPlan, measures: Measure[], index: number): ChartLyricCuts {
+  const starts = [...plan.cuts.starts], rowStarts = [...plan.cuts.rowStarts];
+  // Move to the nearest *singing* bar so clearing consecutive bars never
+  // silently fills one that was just cleared. Preserve every grapheme.
+  const following = plan.cells.findIndex((cell, i) => i > index && !!cell.text);
+  let preceding = index - 1;
+  while (preceding >= 0 && !plan.cells[preceding].text) preceding--;
+  const { row, first } = measures[index];
+  if (following >= 0 && (measures[following].row === row || preceding < 0)) {
+    const from = first ? rowStarts[row] : starts[index];
+    for (let i = index; i <= following; i++) {
+      starts[i] = from;
+      if (measures[i].first) rowStarts[measures[i].row] = from;
+    }
+  } else if (preceding >= 0) {
+    const to = measures[index+1]?.first ? rowStarts[row+1] : starts[index+1] ?? plan.chars.length;
+    for (let i = preceding + 1; i <= index; i++) {
+      starts[i] = to;
+      if (measures[i].first) rowStarts[measures[i].row] = to;
+    }
+  }
+  return { ...plan.cuts, starts, rowStarts };
+}
+
+export function chartLyricsForSong(song: Song) {
+  if (song.chartLyrics?.enabled !== true || !song.lyricsDoc) return [];
+  const blocks = chartLyricBlocks(song);
+  const visits = new Map<string, number>();
+  return song.sections.map((section, index) => {
+    const pair = chartPairing(song, index, blocks);
+    if (!pair.matches.length || !pair.measures.length) return null;
+    const visit = visits.get(pair.id) ?? 0;
+    visits.set(pair.id, visit + 1);
+    const repeated = section.id && song.sections.some((s, i) => i !== index && s.id === section.id);
+    const selected = pair.matches.find(b => b.id === pair.settings?.selectedId);
+    const visible = selected ? [selected] : repeated ? [pair.matches[visit % pair.matches.length]] : pair.matches.slice(0, 2);
+    const plans = visible.map(block => lyricPlan(pair, block));
+    const cells = new Map<number, { text: string[]; pickup: string[] }>();
+    // Keep the same lyric lanes across an entire printed row, including silent
+    // bars. A verse with no words anywhere on this row uses no vertical space.
+    const activeRows = plans.map(plan => new Set(plan.cells.flatMap((cell, i) =>
+      cell.text || cell.pickup ? [pair.measures[i].row] : [])));
+    pair.measures.forEach(({ index, row }, i) => {
+      const active = plans.filter((_, j) => activeRows[j].has(row));
+      if (active.length) cells.set(index, { text: active.map(p => p.cells[i].text), pickup: active.map(p => p.cells[i].pickup) });
+    });
+    return cells;
+  });
+}

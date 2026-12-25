@@ -1,0 +1,87 @@
+import React from 'react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { expect, it, vi } from 'vitest';
+import type { Song } from '../types';
+import ChartLyricsSettings from './ChartLyricsSettings';
+import ChordSheet from './ChordSheet';
+
+vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+
+const sample: Song = {
+  title: '練習', originalKey: 'C', currentKey: 'C', timeSignature: '4/4',
+  sections: [{ id: 's1', title: 'Verse', bars: Array.from({ length: 8 }, (_, i) => ({ id: `b${i}`, chords: ['C'] })) }],
+  lyricsDoc: { chinese: '', blocks: [
+    { id: 'l1', marker: 'V1', chinese: '雨停了 你推開窗 晨光落在 琴上\n我輕輕 撥動琴弦 你跟著我 唱', english: '' },
+    { id: 'l2', marker: '主歌二', chinese: '風吹來 你笑著說 街角開了 花朵', english: '' }
+  ] }
+};
+
+function Editor() {
+  const [song, setSong] = React.useState(sample);
+  return <><ChartLyricsSettings song={song} zh onChange={chartLyrics => setSong({ ...song, chartLyrics })} />
+    <ChordSheet song={song} currentKey="C" language="zh" /></>;
+}
+
+it('uses one extra fixed line only on the row where both verses sing and restores it on undo', () => {
+  const { container } = render(<Editor />);
+  const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+  const double = () => container.querySelectorAll('[data-chart-double-lyrics]');
+  expect(container.querySelector('[data-chart-lyrics]')).toBeNull();
+  press('顯示歌詞');
+  expect(double()).toHaveLength(1);
+  expect(double()[0]).toHaveStyle({ flexBasis: '24px' });
+  expect(double()[0].querySelectorAll('[data-chart-lyrics=measure][data-rows="2"]')).toHaveLength(4);
+  press('歌詞配對');
+  const chars = screen.getByRole('group', { name: '點選小節首字' });
+  fireEvent.click(within(chars).getByRole('button', { name: '停' }));
+  expect(container.querySelector('[data-chart-lyrics=pickup]')).toHaveTextContent('雨');
+  expect(container.querySelector('.chart-pair-editor input[type=text]')).toBeNull();
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Verse 2' }));
+  expect(double()).toHaveLength(0);
+  press('復原');
+  expect(double()).toHaveLength(1);
+  fireEvent.change(screen.getByLabelText('譜上顯示'), { target: { value: 'l1' } });
+  expect(double()).toHaveLength(0);
+  expect(container.querySelector('[data-chart-lyrics=pickup]')).toHaveTextContent('雨');
+  press('重設此段切分');
+  expect(container.querySelector('[data-chart-lyrics=pickup]')).toBeNull();
+  press('顯示歌詞');
+  expect(container.querySelector('[data-chart-lyrics]')).toBeNull();
+});
+
+it('allows a page break for a full page of paired verses without dropping any words', () => {
+  const song: Song = { ...sample, chartLyrics: { enabled: true },
+    sections: [{ ...sample.sections[0], bars: Array.from({ length: 40 }, (_, i) => ({ id: `b${i}`, chords: ['C'] })) }],
+    lyricsDoc: { chinese: '', blocks: sample.lyricsDoc!.blocks!.map(b => ({ ...b, chinese: Array(10).fill('雨 落 天 青').join('\n') })) } };
+  const { container } = render(<ChordSheet song={song} currentKey="C" language="zh" />);
+  expect(container.querySelectorAll('[data-print-page]')).toHaveLength(2);
+  expect(container.querySelectorAll('[data-chart-double-lyrics]')).toHaveLength(10);
+  expect(container.querySelectorAll('[data-chart-lyrics=measure] span')).toHaveLength(80);
+});
+
+it('allows direct pairing with the display off and does not turn it on when editing or undoing', () => {
+  const update = vi.fn();
+  function Direct() {
+    const [song, setSong] = React.useState(sample);
+    return <ChartLyricsSettings song={song} zh direct onChange={chartLyrics => { update(chartLyrics); setSong({ ...song, chartLyrics }); }} />;
+  }
+  render(<Direct />);
+  const toggle = screen.getByRole('button', { name: '顯示歌詞' });
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Verse 2' }));
+  expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ enabled: false }));
+  expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  fireEvent.click(toggle);
+  fireEvent.click(screen.getByRole('button', { name: '復原' }));
+  expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByRole('checkbox', { name: 'Verse 2' })).toBeChecked();
+});
+
+it('offers pairing when hidden, including an empty-lyrics hint, without writing to the song', () => {
+  const update = vi.fn();
+  render(<ChartLyricsSettings song={{ ...sample, lyricsDoc: undefined }} zh onChange={update} />);
+  const button = screen.getByRole('button', { name: '歌詞配對' });
+  fireEvent.click(button);
+  expect(screen.getByText(/請先在「歌詞」/)).toBeVisible();
+  fireEvent.click(button);
+  expect(update).not.toHaveBeenCalled();
+});

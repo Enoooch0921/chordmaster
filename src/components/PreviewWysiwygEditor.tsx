@@ -18,10 +18,12 @@ import { formatInitialCaps } from '../utils/textUtils';
 import { formatTempoBpm, isValidTempoDraft, normalizeTempoBpm, sanitizeTempoInput } from '../utils/tempoUtils';
 import { getChordFontFamily } from '../constants/chordFonts';
 import SongMetadataPanel from './SongMetadataPanel';
+import ChartLyricsSettings from './ChartLyricsSettings';
 import type { PreviewEditorDeviceLayout } from '../lib/previewEditorLayout';
 import { canOpenSoftwareKeyboard, getVisibleBounds, subscribeVisibleBounds } from '../hooks/viewportBounds';
 
 export interface PreviewWysiwygTarget {
+  pairLyrics?: boolean;
   field: ChordSheetMetaField;
   anchorRect: PreviewAnchorRect;
   anchorKey: string;
@@ -976,7 +978,10 @@ export default function PreviewWysiwygEditor({
   );
 
   const usesFullSongInfoPanel = target.field === 'metadata' && showReferenceFields;
-  const renderMetadataPanel = () => chrome(
+  const renderMetadataPanel = () => usesFullSongInfoPanel && target.pairLyrics && !saveMetadata ? chrome(
+    <ChartLyricsSettings direct song={song} zh={zh} onChange={chartLyrics => onChange({ ...song, chartLyrics })} />,
+    zh ? '歌詞配對' : 'Pair lyrics', true
+  ) : chrome(
     <SongMetadataPanel
       song={saveMetadata ? metadataDraft : song}
       language={language}

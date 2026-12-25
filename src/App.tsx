@@ -10984,7 +10984,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
 
   }, [activeDraftEditorSong, activeDraftNavigationPreviewSong, activeEditorSong, activeNavigationPreviewSong, activePreviewEditSession, activeSectionId, canOpenEditor, clearPendingPreviewSectionAction, commitPreviewEditSession, findPreviewAnchorRect, getPreviewIdentityForCurrentMode, hasFinePointer, lastPreviewNonChordMode, makePreviewTargetAnchorKey, previewEditorDeviceLayout, previewSectionActionTarget, refreshPreviewEditAnchorRect, rememberPreviewNonChordMode, preferredChordInputMode]);
 
-  const handleMetaClick = React.useCallback((field: ChordSheetMetaField, meta: ChordSheetElementClickMeta) => {
+  const handleMetaClick = React.useCallback((field: ChordSheetMetaField, meta: ChordSheetElementClickMeta, pairLyrics = false) => {
     if (!canOpenEditor && !(field === 'metadata' && canArrangeJoinedSetlist)) {
       return;
     }
@@ -11000,7 +11000,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
           proxyInput?.focus({ preventScroll: true });
         }
         setPreviewEditSession(null);
-        setPreviewMetaEditTarget({ field, anchorKey, anchorRect, previewIdentity });
+        setPreviewMetaEditTarget({ field, anchorKey, anchorRect, previewIdentity, pairLyrics });
       };
       setIsPreviewEditExitPromptOpen(true);
       return;
@@ -11036,6 +11036,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
 
     setPreviewMetaEditTarget({
       field,
+      pairLyrics,
       anchorKey,
       anchorRect,
       previewIdentity
@@ -11043,6 +11044,13 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   }, [canArrangeJoinedSetlist, canOpenEditor, findPreviewAnchorRect, getPreviewIdentityForCurrentMode, hasFinePointer, previewEditSession]);
 
   const openJoinedSongSettings = useStableEvent((meta: ChordSheetElementClickMeta) => handleMetaClick('metadata', meta));
+  const pairLyricsButton = isSheetView && canOpenEditor && activeEditorSong && !isHandwriting && !isPerformanceMode && !isLyricsMode && (
+    <button type="button" data-chart-pairing-trigger data-preview-edit-anchor="toolbar-pair-lyrics"
+      className="ui-press inline-flex h-10 shrink-0 items-center justify-center whitespace-nowrap rounded-xl border border-indigo-200 bg-indigo-50 px-2.5 text-xs font-bold text-indigo-800 hover:bg-indigo-100"
+      onClick={event => handleMetaClick('metadata', { anchorKey: 'toolbar-pair-lyrics', anchorRect: event.currentTarget.getBoundingClientRect() }, true)}>
+      {language === 'zh' ? '歌詞配對' : 'Pair lyrics'}
+    </button>
+  );
 
   // In setlist mode the preview stacks every song. Clicking a section/chord of a
   // song that isn't the currently focused one should (1) switch the focused
@@ -14530,6 +14538,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
               {isSheetView && !(isLyricsWorkspace && isLyricsReading && isLyricsContinuous) ? (
                 <div data-mobile-toolbar-row data-tucked={phoneToolbarTucked || undefined} inert={phoneToolbarTucked || undefined}>
                 <ScrollFadeRow className="flex items-center gap-2">
+                  {pairLyricsButton}
                   <button type="button" onClick={handleToggleHandwriting} disabled={!authenticatedUser}
                     title={handwritingLabel} aria-label={handwritingLabel} aria-pressed={isHandwriting}
                     className={`${getMobileTopbarActionClassName(isHandwriting ? 'primary' : 'default')} shrink-0 disabled:opacity-40`}>
@@ -14660,6 +14669,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
               <div className="flex min-w-0 flex-1 items-center justify-end gap-2">
                 <div ref={toolbarActionLabelsRef} className="flex min-w-0 flex-1 overflow-x-auto no-scrollbar">
                   <div data-toolbar-label-content className="ml-auto flex w-max shrink-0 items-center gap-2">
+                  {pairLyricsButton}
                   <button
                     type="button"
                     onClick={handleToggleHandwriting}
@@ -14946,6 +14956,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
               <div className="flex min-w-0 items-center justify-end">
                 <div ref={toolbarActionLabelsRef} className="flex min-w-0 flex-1 overflow-x-auto no-scrollbar">
                   <div data-toolbar-label-content className="ml-auto flex w-max shrink-0 items-center gap-2">
+                  {pairLyricsButton}
                   <button
                     type="button"
                     onClick={handleToggleHandwriting}
@@ -15326,6 +15337,7 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
               <div className="flex min-w-0 flex-col gap-2.5">
                 <div className="flex min-w-0 flex-col gap-2.5">
                   <div className={`grid min-w-0 gap-2 ${toolbarPrimaryGridClassName}`}>
+                    {pairLyricsButton}
                     <button
                       type="button"
                       onClick={handleToggleHandwriting}

@@ -153,6 +153,8 @@ export type SharedSetlistSongSettings = {
 };
 
 export interface Song {
+  /** Layout only. Never copied by source-score reconciliation. */
+  chartLyrics?: ChartLyrics;
   songMap?: SongMapStep[];
   showSongMap?: boolean;
   /** A service-specific roadmap, stored only on its setlist score copy. */
@@ -197,6 +199,27 @@ export interface Song {
   pickup?: PickupMeasure;
   lyricsDoc?: LyricsDoc;
   sections: Section[];
+}
+
+export interface ChartLyrics {
+  enabled: boolean;
+  sections?: ChartLyricSection[];
+}
+
+export interface ChartLyricSection {
+  sectionId: string;
+  /** Undefined follows matching headings. An empty list explicitly unpairs. */
+  blockIds?: string[];
+  selectedId?: string;
+  cuts?: ChartLyricCuts[];
+}
+
+export interface ChartLyricCuts {
+  blockId: string;
+  source: string;
+  /** Grapheme offsets ordered by open measure, and by printed row. */
+  starts: number[];
+  rowStarts: number[];
 }
 
 // Bilingual sections are the editable source; legacy text bodies remain populated

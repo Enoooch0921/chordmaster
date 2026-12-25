@@ -13,6 +13,7 @@ import KeyPicker from './KeyPicker';
 import CapoPicker from './CapoPicker';
 import { CompactSegmentedControl, CompactToggleSwitch } from './SetlistCompactControls';
 import ReferenceCard from './ReferenceCard';
+import ChartLyricsSettings from './ChartLyricsSettings';
 import { sameVideoSegment } from '../utils/referenceUtils';
 import { currentKeyMode } from '../utils/keyMode';
 import { formatInitialCaps } from '../utils/textUtils';
@@ -978,6 +979,10 @@ const SongMetadataPanel: React.FC<SongMetadataPanelProps> = ({
     </div>
   );
 
+  const chartLyricsField = !isPreviewHeader && showReferenceFields && (
+    <ChartLyricsSettings key={song.id} song={song} zh={language === 'zh'} onChange={value => updateField('chartLyrics', value)} />
+  );
+
   const referencesField = (
     <div className={isPhoneLayout ? 'space-y-4 rounded-xl border border-gray-200 bg-gray-50 p-3 [&_input:not([type=checkbox])]:h-11 [&_input:not([type=checkbox])]:text-base [&_button]:min-h-11' : 'rounded-xl border border-gray-200 bg-gray-50/70 px-2.5 py-2'}>
       <div className="flex items-center gap-2 px-0.5">
@@ -1076,7 +1081,7 @@ const SongMetadataPanel: React.FC<SongMetadataPanelProps> = ({
               {isPhoneLayout && !isLibraryInputMode && capoField}
             </div>
           </> : activeSection === 'layout' ? <div className="song-info-layout">
-            {!isPreviewHeader && <>{displayOrInputField}{barNumbersField}{barHeightField}</>}
+            {!isPreviewHeader && <>{chartLyricsField}{displayOrInputField}{barNumbersField}{barHeightField}</>}
           </div> : <div className="song-info-references">
             {renderReferenceEditor('band')}{renderReferenceEditor('vocal')}
           </div>}
@@ -1145,6 +1150,7 @@ const SongMetadataPanel: React.FC<SongMetadataPanelProps> = ({
                 {!isLibraryInputMode && capoField}
               </div>
 
+              {chartLyricsField}
               <div className="grid items-start gap-2 [grid-template-columns:minmax(7rem,1.35fr)_minmax(7rem,1.15fr)_minmax(7rem,1fr)]">
                 {displayOrInputField}
                 {barNumbersField}
@@ -1176,6 +1182,7 @@ const SongMetadataPanel: React.FC<SongMetadataPanelProps> = ({
 
               {!isLibraryInputMode && capoField}
 
+              {chartLyricsField}
               {displayOrInputField}
               {barNumbersField}
               {barHeightField}
@@ -1201,6 +1208,7 @@ const SongMetadataPanel: React.FC<SongMetadataPanelProps> = ({
                 {!isLibraryInputMode && <div className="col-span-4">{capoField}</div>}
               </div>
 
+              {chartLyricsField}
               <div className="grid grid-cols-12 gap-2">
                 <div className="col-span-4">{displayOrInputField}</div>
                 <div className="col-span-4">{barNumbersField}</div>
