@@ -35,12 +35,12 @@
 .ref-inline-player { width: 100%; }
 .ref-inline-player iframe { width: 100%; min-height: 200px; aspect-ratio: 16 / 9; border: none; border-radius: 10px; background: #121b18; }
 .ref-controls { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); margin-top: 12px; align-items: end; gap: 8px; }
-.ref-controls:has(.ref-start) { grid-template-columns: 1fr 1.1fr 1fr 1.65fr; }
+.ref-controls:has(.ref-start) { grid-template-columns: minmax(76px,1.15fr) 1fr 1fr 1.6fr; }
 .ref-controls > *, .ref-controls label { min-width: 0; color: var(--color-text-muted); font-size: 11px; font-weight: 600; }
 .ref-controls > div > span, .ref-controls input { display: block; }
 .ref-controls input, .ref-controls > div > :is(button,div) { margin-top: 5px; }
 .ref-controls input { text-align: center; }
-.ref-controls button[aria-haspopup] { justify-content: space-between; }
+.ref-controls button[aria-haspopup] { justify-content: space-between; gap: 2px; padding-inline: 5px; }
 .ref-controls button.reference-tap { color: var(--ref-green); background: var(--color-indigo-50); border-color: var(--color-indigo-100); font-size: 12px; font-weight: 700; }
 .ref-start { display: flex; align-items: end; gap: 2px; }
 .ref-start label { flex: 1; }
@@ -55,6 +55,11 @@
 }
 .ref-tempo { border-top: 1px solid var(--color-border); margin: 12px 0 -8px; padding-top: 2px; }
 .ref-tempo[data-dragging] { outline: 2px dashed var(--ref-green); border-radius: 8px; }
+.ref-link-hint { display: flex; width: 100%; align-items: center; justify-content: space-between; color: var(--color-text-muted); font-size: 12px; line-height: 1.45; }
+.ref-link-hint:not(:empty) { padding: 4px 0; }
+.ref-link-hint button { min-width: 48px; min-height: 36px; background: var(--color-surface-muted); }
+.ref-lookup-pair { display: flex; flex-wrap: wrap; gap: 4px 14px; font-weight: 600; }
+.ref-lookup-pair .ref-result { color: var(--color-text); }
 .ref-card .ref-file { width: 100%; justify-content: start; }
 .ref-file span { margin-left: auto; font-size: 11px; font-weight: 400; color: var(--color-text-muted); }
 .ref-result, .ref-speed { display: flex; align-items: center; gap: 4px; }

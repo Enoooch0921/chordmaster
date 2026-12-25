@@ -54,6 +54,16 @@ export function parseYouTubeVideoId(url: string | undefined) {
   return parseYouTubeReference(url)?.videoId ?? null;
 }
 
+/** Keep the strict URL parser for stored data. A mobile share may also contain
+ * a caption and punctuation. Never extract a nested URL from a redirect. */
+export function youtubeShareInput(text: string): string {
+  const plain = text.trim();
+  const links = [...plain.matchAll(/(?:^|[\s「『【（(<“"：])((?:https?:\/\/|(?:www\.|m\.|music\.)?youtube\.com\/|youtu\.be\/)[^\s<>「」『』【】（）“”"，。！？]+)/gi)];
+  if (links.length !== 1) return plain;
+  const url = links[0][1].replace(/[.,!?;:)\]]+$/, '');
+  return parseYouTubeReference(url) ? url : plain;
+}
+
 export function sameVideoSegment(a?: string, b?: string): boolean {
   const first = parseYouTubeReference(a), second = parseYouTubeReference(b);
   return Boolean(first && second && first.start !== null && first.videoId === second.videoId && first.start === second.start);

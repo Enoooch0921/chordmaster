@@ -1,7 +1,17 @@
 import { expect, it } from 'vitest';
-import { getYouTubeEmbedUrl, getYouTubeWatchUrl, parseReferenceTime, parseYouTubeReference, withReferenceStart } from './referenceUtils';
+import { getYouTubeEmbedUrl, getYouTubeWatchUrl, parseReferenceTime, parseYouTubeReference, withReferenceStart, youtubeShareInput } from './referenceUtils';
 
 const videoId = 'AbCdEf12_-3';
+it.each([`分享文字\nhttps://youtu.be/${videoId}?si=abc&t=1m15s`, `影片：https://music.youtube.com/watch?v=${videoId}&start=75。`,
+  `分享「https://youtube.com/live/${videoId}#t=75」`, `分享 (https://m.youtube.com/shorts/${videoId}?t=75s)`,
+  `Demo https://www.youtube.com/watch?v=${videoId}&t=75s - YouTube`])('extracts a single shared link from %s', text => {
+  expect(parseYouTubeReference(youtubeShareInput(text))).toEqual({ videoId, start: 75 });
+});
+it.each([`https://bad.invalid/?url=https://youtu.be/${videoId}`, `https://evil.youtube.com/watch?v=${videoId}`,
+  `分享 https://youtu.be/${videoId}extra`, `https://youtu.be/${videoId} https://youtu.be/00000000001`,
+  `分享 https://youtube.com.evil.invalid/watch?v=${videoId}`])('does not accept disguised or ambiguous shares %s', text => {
+  expect(parseYouTubeReference(youtubeShareInput(text))).toBeNull();
+});
 it.each([
   [videoId, 0], [`https://www.youtube.com/watch?v=${videoId}&t=1h2m3s`, 3723],
   [`https://youtu.be/${videoId}?si=example&t=75s`, 75], [`youtube.com/shorts/${videoId}#t=2m`, 120],

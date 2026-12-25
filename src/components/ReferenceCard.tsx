@@ -7,7 +7,7 @@ import { videoTempo } from '../lib/referenceTempo';
 import { videoKey } from '../lib/referenceKey';
 import ReferenceTempo from './ReferenceTempo';
 import type { AppLanguage, Key, SongReference, SongReferenceKind, TonalMode } from '../types';
-import { getYouTubeEmbedUrl, getYouTubeWatchUrl, parseReferenceTime, parseYouTubeReference, withReferenceStart } from '../utils/referenceUtils';
+import { getYouTubeEmbedUrl, getYouTubeWatchUrl, parseReferenceTime, parseYouTubeReference, withReferenceStart, youtubeShareInput } from '../utils/referenceUtils';
 import './ReferenceCard.css';
 
 interface Props {
@@ -26,28 +26,31 @@ interface Props {
 }
 
 function useVideoTitle(id?: string) {
-  const [result, setResult] = React.useState<{ id: string; title: string }>();
+  const [attempt, retry] = React.useReducer(n => n + 1, 0);
+  const [result, setResult] = React.useState<{ id: string; title: string; failure?: 'timeout' | 'failed' }>();
   React.useEffect(() => {
+    setResult(undefined);
     if (!id) return;
     const controller = new AbortController();
     const timeout = window.setTimeout(() => {
       controller.abort();
-      setResult({ id, title: '' });
+      setResult({ id, title: '', failure: 'timeout' });
     }, 5500);
     // Send only the validated video ID. Never include share tokens or song metadata.
     const query = new URLSearchParams({ url: getYouTubeWatchUrl(id), format: 'json' });
     void fetch(`https://www.youtube.com/oembed?${query}`, {
       credentials: 'omit', referrerPolicy: 'no-referrer', signal: controller.signal
     }).then(async response => {
-      if (!response.ok) return '';
+      if (!response.ok) throw new Error('oEmbed');
       const data = await response.json();
-      return typeof data?.title === 'string' ? data.title.trim() : '';
-    }).catch(() => '')
-      .then(title => { if (!controller.signal.aborted) setResult({ id, title }); })
+      if (typeof data?.title !== 'string' || !data.title.trim()) throw new Error('No title');
+      if (!controller.signal.aborted) setResult({ id, title: data.title.trim() });
+    }).catch(() => { if (!controller.signal.aborted) setResult({ id, title: '', failure: 'failed' }); })
       .finally(() => window.clearTimeout(timeout));
     return () => { controller.abort(); window.clearTimeout(timeout); };
-  }, [id]);
-  return result && result.id === id ? result.title : undefined;
+  }, [id, attempt]);
+  const current = result?.id === id ? result : undefined;
+  return { title: current?.title, failure: current?.failure, retry };
 }
 
 function VideoSummary({ id, zh, title }: { id: string; zh: boolean; title: string }) {
@@ -88,7 +91,7 @@ export default function ReferenceCard({ kind, language, reference, other, mode, 
   const input = React.useRef<HTMLInputElement>(null);
   const preview = React.useRef<HTMLDivElement>(null);
   const link = parseYouTubeReference(url);
-  const title = useVideoTitle(link?.videoId);
+  const { title, failure, retry } = useVideoTitle(link?.videoId);
   const start = link?.start ?? 0;
   const candidate = parseYouTubeReference(draft);
   const valid = candidate && candidate.start !== null;
@@ -114,6 +117,11 @@ export default function ReferenceCard({ kind, language, reference, other, mode, 
     setEditing(false);
   };
   const cancel = () => { setDraft(url); setEditing(false); };
+  const receiveInput = (text: string, pasted: boolean) => {
+    const value = pasted ? youtubeShareInput(text) : text;
+    setDraft(value);
+    if (!editing && pasted) saveUrl(value);
+  };
   const changeStart = (seconds: number) => {
     setTime(null);
     if (link?.start === seconds) return;
@@ -134,13 +142,18 @@ export default function ReferenceCard({ kind, language, reference, other, mode, 
       <input ref={input} type="url" inputMode="url" autoComplete="off" spellCheck={false} value={draft}
         aria-label={`${label} YouTube`} aria-invalid={Boolean(draft && !valid)}
         placeholder={zh ? '貼上 YouTube 連結' : 'Paste YouTube URL'}
+        onPaste={event => {
+          const text = event.clipboardData?.getData('text/plain') || event.clipboardData?.getData('text/uri-list');
+          if (!text) return;
+          event.preventDefault();
+          receiveInput(text, true);
+        }}
         onChange={e => {
           const value = e.currentTarget.value;
-          setDraft(value);
-          // A complete pasted link is immediately usable. Do not commit a
-          // partially typed replacement while its query string is being entered.
-          if (!editing && ((e.nativeEvent as InputEvent).inputType === 'insertFromPaste'
-            || (!draft && value.length > 1))) saveUrl(value);
+          const input = e.nativeEvent as InputEvent;
+          // Mobile keyboards sometimes insert the whole URL without a paste event.
+          receiveInput(value, input.inputType === 'insertFromPaste' || (input.data?.length ?? 0) > 1
+            || (value.length > 1 && (!draft || Math.abs(value.length - draft.length) > 1)));
         }}
         onBlur={() => { if (!editing && valid) saveUrl(draft); }}
         onKeyDown={e => {
@@ -150,6 +163,9 @@ export default function ReferenceCard({ kind, language, reference, other, mode, 
         }} />
       {editing && <button type="button" onClick={cancel}>{zh ? '取消' : 'Cancel'}</button>}
       {(editing || valid) && <button type="button" className="ref-apply" disabled={!valid} aria-label={zh ? '套用連結' : 'Apply link'} onClick={() => saveUrl(draft)}><Check size={17} /></button>}
+      {valid && editing && draft !== url && <span className="ref-link-hint" aria-live="polite">
+        {zh ? '已辨識新連結，按 ✓ 更換並查詢 BPM 與調性。' : 'Link recognized. Tap ✓ to replace and check BPM and key.'}
+      </span>}
       {draft && !valid && <p role="alert">{candidate ? (zh ? '請確認網址中的起播時間。' : 'Check the start time in the link.')
         : (zh ? '請貼上有效的 YouTube 影片連結。' : 'Enter a valid YouTube video link.')}</p>}
     </div>}
@@ -182,6 +198,7 @@ export default function ReferenceCard({ kind, language, reference, other, mode, 
     </div>
     {invalidTime && <p role="alert">{zh ? '請輸入秒數或分:秒，例如 1:15。' : 'Enter seconds or m:ss, e.g. 1:15.'}</p>}
     <ReferenceTempo key={url} zh={zh} label={label} draft={bpmDraft} onApply={onApplyTempo}
+      failure={failure} onRetry={retry}
       otherLabel={kind === 'band' ? (zh ? '歌手版本' : 'Vocal version') : (zh ? '樂團版本' : 'Band version')}
       unconfirmed={reference.bpmUnconfirmed && Number(bpmDraft) === reference.bpm}
       video={canSuggest ? videoTempo(reference, other, title) : null}
