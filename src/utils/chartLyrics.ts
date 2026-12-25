@@ -226,8 +226,24 @@ export function setLyricDelay(plan: LyricPlan, index: number, beats: number, val
   return { ...plan.cuts, delays: delays.some(Boolean) ? delays : undefined };
 }
 
+/** A legacy empty bar can share the next bar's start. Offer its first
+ * visible grapheme explicitly, without crossing a row or a saved rest. */
+export function sharedLyricStart(plan: LyricPlan, measures: Measure[], index: number) {
+  const cell = plan.cells[index], next = plan.cells[index+1];
+  if (cell.text || cell.silent || !next?.text || next.silent || measures[index+1].first) return -1;
+  const limit = measures[index+2]?.first ? plan.cuts.rowStarts[measures[index+2].row]
+    : plan.cuts.starts[index+2] ?? plan.chars.length;
+  return plan.chars.findIndex((c, i) => i >= plan.cuts.starts[index+1] && i < limit && !!c.trim());
+}
+
 export function moveLyricStart(plan: LyricPlan, measures: Measure[], index: number, position: number, moveRow = false): ChartLyricCuts {
+  if (plan.cells[index].silent) return plan.cuts;
   const starts = [...plan.cuts.starts], rowStarts = [...plan.cuts.rowStarts];
+  if (!moveRow && position >= 0 && position === sharedLyricStart(plan, measures, index)) {
+    starts[index] = position;
+    starts[index+1] = position + 1;
+    return { ...plan.cuts, starts };
+  }
   const { row, first } = measures[index];
   const previous = starts[index - 1] ?? 0;
   const next = measures[index+1]?.first ? rowStarts[row+1] : starts[index+1] ?? plan.chars.length;

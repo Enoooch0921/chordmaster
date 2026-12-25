@@ -41,6 +41,29 @@ function Editor() {
     <ChordSheet song={song} currentKey="C" language="zh" /></>;
 }
 
+it('does not highlight a borrowed start until tapped, then transfers only one character and preserves the next beat', () => {
+  const { container } = render(<Editor />);
+  const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+  press('歌詞配對');
+  const chars = within(screen.getByRole('group', { name: '點選小節首字' }));
+  press('第 3 小節');
+  press('第 4 拍');
+  press('第 2 小節');
+  const tapStart = () => fireEvent.click(chars.getByRole('button', { name: '晨' }));
+  tapStart();
+  expect(container.querySelector('.chart-pair-chars [aria-pressed=true]')).toBeNull();
+  expect(screen.getByRole('button', { name: '第 3 小節' })).toHaveTextContent('晨光落在');
+  tapStart();
+  expect(screen.getByRole('button', { name: '第 2 小節' })).toHaveTextContent('晨');
+  expect(screen.getByRole('button', { name: '第 3 小節' })).toHaveTextContent('光落在');
+  expect(chars.getByRole('button', { name: '晨' })).toHaveAttribute('aria-pressed', 'true');
+  press('第 3 小節');
+  expect(screen.getByText('第 4 拍')).toBeVisible();
+  press('復原');
+  press('第 2 小節');
+  expect(container.querySelector('.chart-pair-chars [aria-pressed=true]')).toBeNull();
+});
+
 it('uses one extra fixed line only on the row where both verses sing and restores it on undo', () => {
   const { container } = render(<Editor />);
   const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
