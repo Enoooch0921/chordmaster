@@ -11050,7 +11050,18 @@ function WorkspaceApp({ initialWorkspace: restoredWorkspace, startupCache, auth,
   }, [canArrangeJoinedSetlist, canOpenEditor, canPairLyrics, pairingScope, findPreviewAnchorRect, getPreviewIdentityForCurrentMode, hasFinePointer, previewEditSession]);
 
   const openJoinedSongSettings = useStableEvent((meta: ChordSheetElementClickMeta) => handleMetaClick('metadata', meta));
+  const toggleChartLyrics = useStableEvent((enabled: boolean, scope: string) => {
+    if (!canPairLyrics || scope !== pairingScope || !activeEditorSong) return;
+    const current = activePreviewEditSession?.draftSong ?? activeEditorSong;
+    const next = { ...current, chartLyrics: { ...current.chartLyrics, enabled } };
+    if (activePreviewEditSession) applyPreviewEditDraft(next);
+    else if (isSetlistMode && selectedSetlistSong && canEditSelectedSetlistContent) {
+      handleUpdateSetlistSong(selectedSetlistSong.id, entry => ({ ...entry, songData: cloneSong(normalizeSongBars(next)) }));
+    } else if (!isSetlistMode) handleSongChange(next);
+  });
   const lyricsToolbar = (button: React.ReactElement) => <LyricsToolbar key={pairingScope} zh={language === 'zh'}
+    song={activePreviewEditSession?.draftSong ?? activeNavigationPreviewSong}
+    onToggle={canPairLyrics ? enabled => toggleChartLyrics(enabled, pairingScope) : undefined}
     onPair={canPairLyrics ? anchor => handleMetaClick('metadata', { anchorKey: 'toolbar-pair-lyrics', anchorRect: anchor.getBoundingClientRect() }, true) : undefined}>
     {button}
   </LyricsToolbar>;
